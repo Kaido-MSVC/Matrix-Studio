@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
-$names = 'MatrixStudio-CLI-v0.1.0-win-x64-Portable.zip',
-    'MatrixStudio-v0.1.0-win-x64-Portable.zip', 'MatrixStudio-v0.1.0-win-x64.msi'
+$version = & (Join-Path $PSScriptRoot 'Get-ProductVersion.ps1')
+$names = "MatrixStudio-CLI-v$version-win-x64-Portable.zip",
+    "MatrixStudio-v$version-win-x64-Portable.zip", "MatrixStudio-v$version-win-x64.msi"
 $manifest = foreach ($name in $names) {
     $path = Join-Path $OutputDirectory $name
     if (Test-Path -LiteralPath $path -PathType Leaf) {

@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <!-- Single source of the product version: the apps read it from their assembly, packaging scripts from this file. -->
+    <Version>0.2.0</Version>
     <Authors>Kaido-MSVC</Authors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <NuGetAuditMode>all</NuGetAuditMode>

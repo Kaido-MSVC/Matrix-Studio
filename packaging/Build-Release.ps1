@@ -1,11 +1,13 @@
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../artifacts/v0.1.0'),
+    [string]$OutputDirectory,
     [string]$ExistingPayloadDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$version = & (Join-Path $PSScriptRoot 'Get-ProductVersion.ps1')
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root "artifacts/v$version" }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw "Output directory already exists: $output" }
 if ($ExistingPayloadDirectory) {
@@ -31,9 +33,9 @@ foreach ($project in 'GUI','CLI') {
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'licenses') -Destination $payload -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination (Join-Path $payload 'GUI') -Force
-$zip = Join-Path $output 'MatrixStudio-v0.1.0-win-x64-Portable.zip'
+$zip = Join-Path $output "MatrixStudio-v$version-win-x64-Portable.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
-$cliZip = Join-Path $output 'MatrixStudio-CLI-v0.1.0-win-x64-Portable.zip'
+$cliZip = Join-Path $output "MatrixStudio-CLI-v$version-win-x64-Portable.zip"
 $archive = [IO.Compression.ZipFile]::Open($cliZip, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($file in Get-ChildItem (Join-Path $payload 'CLI') -File -Recurse) {

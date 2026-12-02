@@ -1,10 +1,10 @@
-# Matrix Studio v0.1.0
+# Matrix Studio v0.2.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.1.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.1.0)
+[Download v0.2.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.2.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.1.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v0.2.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. An existing v0.1.0 installation is upgraded in place and keeps its folder. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -23,9 +23,7 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - Vector operations include addition, subtraction, scaling, dot products, outer products, cross products, length, normalization, angles, projection, and orthogonalization.
 - Equation operations include general solving, Gaussian elimination, Gauss–Jordan elimination, REF, RREF, and least squares. Decompositions include LU, QR, Cholesky, SVD, and eigendecomposition.
 
-### In development for v0.2.0
-
-These features are in the source code but not in the v0.1.0 download. Build from source to use them.
+### Visualization and results
 
 - **2D transform**: enter a 2 × 2 linear or 3 × 3 homogeneous matrix, or apply a rotation, scale, shear, reflection, or translation preset. The plot shows the original and transformed grids, the i and j basis vectors, and a sample shape, with the determinant, area scale, orientation reversal, and singular matrices called out. For projective transforms, lines break where points reach infinity (w near 0) and a notice explains why. Use the wheel to zoom, drag to pan, and double-click or press 0 to reset.
 - **Heatmap**: colors each entry of matrix A, B, or the latest result by its value, on a linear or symmetric-log scale. Hover a cell to read its value. Empty or non-numeric cells are gray and called out.
@@ -53,8 +51,8 @@ Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4
 - Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells. Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 and 16,384 bits per numerator or denominator.
 - LU and eigendecomposition require square matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
 - Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns a minimum-norm solution.
-- Trace capture stops at 150 snapshots with up to 256 cells each. A call that does not support cooperative cancellation must return before the result can be discarded.
-- Matrix and workspace file I/O is limited to 32 MiB. The GUI paginates previews and supports copying or exporting the full result.
+- Trace capture stops at 150 snapshots with up to 256 cells each. Cancel discards the result at once, but a library call already in progress finishes in the background, and a new calculation cannot start until it does.
+- Matrix and workspace file I/O is limited to 32 MiB. The GUI paginates previews, summarizes results above 100,000 cells, and supports copying or exporting the full result.
 
 ## Build
 

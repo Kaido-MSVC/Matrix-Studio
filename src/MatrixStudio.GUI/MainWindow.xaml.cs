@@ -904,7 +904,8 @@ public sealed partial class MainWindow : Window
     private void RenderAbout()
     {
         var panel = Column();
-        panel.Children.Add(StudioVisuals.Section("Matrix Studio v0.1.0"));
+        var version = typeof(App).Assembly.GetName().Version!;   // from Directory.Build.props
+        panel.Children.Add(StudioVisuals.Section($"Matrix Studio v{version.Major}.{version.Minor}.{version.Build}"));
         panel.Children.Add(StudioVisuals.Caption("Kaido-MSVC"));
         panel.Children.Add(Label(T("Offline matrix and linear algebra calculator. Project source is licensed under MIT.",
             "可離線使用的矩陣與線性代數運算工具。專案原始碼採 MIT 授權。",

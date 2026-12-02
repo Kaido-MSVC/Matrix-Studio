@@ -24,7 +24,7 @@ public sealed class CliTests
     public async Task HelpVersionAndExitCodes()
     {
         Assert.Contains("multiply", (await Run("--help")).Output);
-        Assert.Contains("v0.1.0", (await Run("--version")).Output);
+        Assert.Contains("v0.2.0", (await Run("--version")).Output);
         Assert.AreEqual(2, (await Run("imaginary-operation")).Code);
         Assert.AreEqual(2, (await Run("add")).Code);
         Assert.AreEqual(3, (await Run("rank", "--input", Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv"))).Code);

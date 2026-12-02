@@ -9,8 +9,13 @@ open System.Text.Json
 open System.Threading
 open MatrixStudio.Core
 
+/// "Matrix Studio v0.2.0": the version comes from Directory.Build.props through the assembly.
+let private title =
+    let version = Reflection.Assembly.GetExecutingAssembly().GetName().Version
+    sprintf "Matrix Studio v%d.%d.%d" version.Major version.Minor version.Build
+
 let private help () =
-    printfn "Matrix Studio v0.1.0"
+    printfn "%s" title
     printfn "Usage"
     printfn "  matrixstudio-cli <operation> [--input A.csv | --a A.csv] [--b B.csv]"
     printfn "  matrixstudio-cli <operation> --batch jobs.json"
@@ -166,7 +171,7 @@ let main args =
     try
         match args with
         | [||] | [|"--help"|] -> help (); 0
-        | [|"--version"|] -> printfn "Matrix Studio v0.1.0"; 0
+        | [|"--version"|] -> printfn "%s" title; 0
         | _ when args.Length = 2 && args[1] = "--help" && Array.contains args[0] MatrixEngine.Operations -> help (); 0
         | _ when Array.contains args[0] MatrixEngine.Operations -> run args[0] (parseArguments args[1..]) cancel.Token
         | _ -> invalidArg "operation" "Unknown operation. Run --help for usage."

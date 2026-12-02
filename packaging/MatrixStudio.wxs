@@ -1,8 +1,9 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="Matrix Studio" Manufacturer="Kaido-MSVC" Version="0.1.0" Language="1033"
-           Scope="perMachine" ProductCode="6886B839-A6FF-41A3-BFFC-9BFD994DDB83"
-           UpgradeCode="47A721D2-0F44-4E09-8DB2-FA38534BB46A">
+  <!-- Version comes from Directory.Build.props (Build-Msi.ps1 passes it in). ProductCode is left out on purpose:
+       WiX generates a new one per build, which a major upgrade requires. UpgradeCode never changes. -->
+  <Package Name="Matrix Studio" Manufacturer="Kaido-MSVC" Version="$(var.ProductVersion)" Language="1033"
+           Scope="perMachine" UpgradeCode="47A721D2-0F44-4E09-8DB2-FA38534BB46A">
     <MajorUpgrade DowngradeErrorMessage="!(loc.Downgrade)" Schedule="afterInstallInitialize" />
     <Property Id="WINDOWSBUILDNUMBER" Secure="yes">
       <RegistrySearch Id="BuildNumberSearch" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"

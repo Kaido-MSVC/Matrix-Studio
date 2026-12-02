@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $payload = Join-Path $output 'portable'
 if (-not (Test-Path -LiteralPath (Join-Path $payload 'GUI/MatrixStudio.exe'))) { throw "Run Build-Release.ps1 first." }
-$destination = Join-Path $output 'MatrixStudio-v0.1.0-win-x64.msi'
+$productVersion = & (Join-Path $PSScriptRoot 'Get-ProductVersion.ps1')
+$destination = Join-Path $output "MatrixStudio-v$productVersion-win-x64.msi"
 if (Test-Path -LiteralPath $destination) { throw "MSI already exists: $destination" }
 $version = wix --version
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^7\.0\.1\+') { throw "WiX 7.0.1 is required." }
@@ -23,7 +24,7 @@ try {
 }
 finally { $reader.Dispose() }
 $sections = @(
-    'Matrix Studio v0.1.0',
+    "Matrix Studio v$productVersion",
     'The project license covers Matrix Studio source. By selecting the acceptance checkbox, you agree to the separate Microsoft terms shown below for the bundled components.',
     (Get-Content -Raw -LiteralPath (Join-Path $root 'LICENSE')),
     (Get-Content -Raw -LiteralPath (Join-Path $root 'licenses/WindowsAppSDK-winui-LICENSE.txt')),
@@ -80,7 +81,7 @@ function Set-WinUiFileLanguages([string]$Msi) {
 
 $arguments = @('build', (Join-Path $PSScriptRoot 'MatrixStudio.wxs'), '-arch', 'x64',
     '-ext', 'WixToolset.UI.wixext/7.0.1', '-culture', 'en-US', '-loc', (Join-Path $PSScriptRoot 'en-us.wxl'),
-    '-b', "payload=$payload", '-d', "LicenseRtf=$terms",
+    '-b', "payload=$payload", '-d', "LicenseRtf=$terms", '-d', "ProductVersion=$productVersion",
     '-intermediateFolder', $work, '-cc', $cache, '-o', $destination)
 wix @arguments
 if ($LASTEXITCODE -ne 0) { throw "WiX build failed." }
