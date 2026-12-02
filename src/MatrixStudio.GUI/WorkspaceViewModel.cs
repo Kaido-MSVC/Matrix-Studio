@@ -50,6 +50,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
 {
     private static readonly JsonSerializerOptions settings = new() { MaxDepth = 6, WriteIndented = true };
     private CancellationTokenSource? active;
+    private Task? abandoned;   // a cancelled calculation whose library call is still finishing
     private bool closing;
 
     public MatrixEditorModel A { get; } = new([["2", "1"], ["1", "3"]]);
@@ -58,6 +59,12 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public CalculationResult? Result { get; set; }
     public CalculationStatistics? Statistics { get; set; }
     public bool IsBusy => active is not null;
+    /// <summary>
+    /// True while a cancelled calculation is still running in the background. Math.NET calls such as SVD
+    /// cannot be interrupted, so a new calculation waits until it ends rather than running two at once.
+    /// </summary>
+    public bool IsFinishingCancelled => abandoned is not null;
+    public bool CanCalculate => !IsBusy && !IsFinishingCancelled && !closing;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public void Swap()
@@ -69,20 +76,22 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
 
     public async Task<CalculationResult> CalculateAsync(CalculationRequest request)
     {
-        if (IsBusy || closing) throw new InvalidOperationException("A calculation is already running.");
-        using var source = new CancellationTokenSource();
+        if (!CanCalculate) throw new InvalidOperationException("A calculation is already running.");
+        var source = new CancellationTokenSource();
         active = source;
         PropertyChanged?.Invoke(this, new(nameof(IsBusy)));
+        var work = Task.Run(() =>
+        {
+            // Times the Core call only: no task scheduling, UI rendering or history bookkeeping.
+            long start = Stopwatch.GetTimestamp();
+            var value = MatrixEngine.Calculate(request, source.Token);
+            return (value, Stopwatch.GetElapsedTime(start));
+        }, source.Token);
         try
         {
-            var (result, elapsed) = await Task.Run(() =>
-            {
-                // Times the Core call only: no task scheduling, UI rendering or history bookkeeping.
-                long start = Stopwatch.GetTimestamp();
-                var value = MatrixEngine.Calculate(request, source.Token);
-                return (value, Stopwatch.GetElapsedTime(start));
-            }, source.Token);
-            source.Token.ThrowIfCancellationRequested();
+            // Cancel ends this wait at once; the work itself only stops at Core's next check.
+            var (result, elapsed) = await work.WaitAsync(source.Token);
+            source.Token.ThrowIfCancellationRequested();   // cancelled just as it finished: discard
             Result = result;
             Statistics = CalculationStatistics.From(request, result, elapsed);
             History.Insert(0, new(request.Operation, result, Statistics));
@@ -94,9 +103,31 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
         finally
         {
             active = null;
+            if (work.IsCompleted)
+            {
+                _ = work.Exception;   // marks a fault as observed when the cancelled wait won the race
+                source.Dispose();
+            }
+            else abandoned = FinishAbandonedAsync(work, source);
             if (!closing) PropertyChanged?.Invoke(this, new(nameof(IsBusy)));
         }
     }
+
+    /// <summary>Lets a cancelled calculation run out, observes its outcome, then allows new calculations.</summary>
+    private async Task FinishAbandonedAsync(Task work, CancellationTokenSource source)
+    {
+        try { await work; }
+        catch (Exception) { }   // the result was discarded; its failure or cancellation is expected and not reported
+        finally
+        {
+            source.Dispose();
+            abandoned = null;
+            if (!closing) PropertyChanged?.Invoke(this, new(nameof(IsFinishingCancelled)));
+        }
+    }
+
+    /// <summary>Completes when no cancelled calculation is still running (for tests and orderly shutdown).</summary>
+    public Task WhenIdleAsync() => abandoned ?? Task.CompletedTask;
 
     private static long CellCount(CalculationResult result) =>
         result.Outputs.Sum(item => item.Cells.Sum(row => (long)row.Length)) +

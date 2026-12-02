@@ -23,6 +23,16 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - Vector operations include addition, subtraction, scaling, dot products, outer products, cross products, length, normalization, angles, projection, and orthogonalization.
 - Equation operations include general solving, Gaussian elimination, Gauss–Jordan elimination, REF, RREF, and least squares. Decompositions include LU, QR, Cholesky, SVD, and eigendecomposition.
 
+### In development for v0.2.0
+
+These features are in the source code but not in the v0.1.0 download. Build from source to use them.
+
+- **2D transform**: enter a 2 × 2 linear or 3 × 3 homogeneous matrix, or apply a rotation, scale, shear, reflection, or translation preset. The plot shows the original and transformed grids, the i and j basis vectors, and a sample shape, with the determinant, area scale, orientation reversal, and singular matrices called out. For projective transforms, lines break where points reach infinity (w near 0) and a notice explains why. Use the wheel to zoom, drag to pan, and double-click or press 0 to reset.
+- **Heatmap**: colors each entry of matrix A, B, or the latest result by its value, on a linear or symmetric-log scale. Hover a cell to read its value. Empty or non-numeric cells are gray and called out.
+- **Calculation statistics**: the result area and history show the calculation time, input sizes, arithmetic mode, display precision, relative residual, and warning count.
+- **Large results**: an output above 100,000 cells is summarized with its size, maximum, minimum, Frobenius norm (floating point), and time, and can be opened as a heatmap. Copy and CSV or JSON export still contain every value.
+- **Cancel**: the app responds as soon as you select Cancel, and the result is discarded. Until a library call that cannot be interrupted finishes in the background, a new calculation cannot start.
+
 Floating-point mode accepts integers, decimals, and scientific notation. Exact mode accepts integers, fractions, and terminating decimals. It supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, and linear solving. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
 
 ## CLI examples

@@ -28,6 +28,7 @@ public sealed partial class MainWindow : Window
     private Button? run, cancel;
     private TextBlock? hint;
     private string page = "matrix", operation = "add";
+    private bool waitingForCancelled;   // the status bar says a cancelled calculation is still finishing
     private readonly Dictionary<string, string> remembered = new();
     private readonly TransformPageState transformState = new();
     private readonly HeatmapPageState heatmapState = new();
@@ -73,7 +74,11 @@ public sealed partial class MainWindow : Window
         wanted.Y = Math.Clamp(wanted.Y, available.Y, available.Y + available.Height - wanted.Height);
         AppWindow.MoveAndResize(wanted);
 
-        model.PropertyChanged += (_, _) => UpdateControls();
+        model.PropertyChanged += (_, args) =>
+        {
+            UpdateControls();
+            if (args.PropertyName == nameof(WorkspaceViewModel.IsFinishingCancelled) && !model.IsFinishingCancelled) CancelledFinished();
+        };
         PageScroll.SizeChanged += (_, _) => ResizePlots();
         Closed += (_, _) =>
         {
@@ -270,11 +275,7 @@ public sealed partial class MainWindow : Window
         run.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         run.VerticalAlignment = VerticalAlignment.Bottom;
         options.Children.Add(run);
-        cancel = Command(T("Cancel", "取消", "キャンセル"), () =>
-        {
-            model.Cancel();
-            Message(T("Cancellation requested. A library call may need to finish first.", "已要求取消，進行中的函式庫呼叫可能需先結束。", "キャンセルを要求しました。ライブラリの処理が完了するまで待つ場合があります。"), InfoBarSeverity.Informational);
-        }, "cancel");
+        cancel = Command(T("Cancel", "取消", "キャンセル"), model.Cancel, "cancel");
         cancel.VerticalAlignment = VerticalAlignment.Bottom;
         options.Children.Add(cancel);
         var operationBar = new Grid { ColumnSpacing = 12 };
@@ -433,9 +434,11 @@ public sealed partial class MainWindow : Window
             "least-squares" => T("Returns the minimum-norm least-squares solution.", "傳回最小範數的最小平方解。", "最小ノルムの最小二乗解を返します。"),
             _ => ""
         };
-        hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…") : invalid ?? explanation;
+        hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…")
+            : model.IsFinishingCancelled ? FinishingText()
+            : invalid ?? explanation;
         hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        run.IsEnabled = !model.IsBusy && invalid is null;
+        run.IsEnabled = model.CanCalculate && invalid is null;
         cancel.IsEnabled = model.IsBusy;
         cancel.Visibility = model.IsBusy ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -477,8 +480,26 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            if (!closed) Message(T("Calculation cancelled.", "運算已取消。", "計算をキャンセルしました。"), InfoBarSeverity.Informational);
+            if (closed) return;
+            waitingForCancelled = model.IsFinishingCancelled;
+            Message(waitingForCancelled
+                ? T("Calculation cancelled. ", "運算已取消。", "計算をキャンセルしました。") + FinishingText()
+                : T("Calculation cancelled.", "運算已取消。", "計算をキャンセルしました。"), InfoBarSeverity.Informational);
         }
+    }
+
+    private string FinishingText() => T(
+        "The previous calculation is still finishing in the background; Calculate is available again when it ends.",
+        "上一個運算仍在背景結束中，結束後即可再次計算。",
+        "前の計算がバックグラウンドで終了処理中です。終了すると再び計算できます。");
+
+    /// <summary>Called when a cancelled calculation has finished in the background.</summary>
+    private void CancelledFinished()
+    {
+        if (!waitingForCancelled || closed) return;
+        waitingForCancelled = false;
+        if (Status.IsOpen && Status.Severity == InfoBarSeverity.Informational)
+            Message(T("The cancelled calculation has ended. You can calculate again.", "背景運算已結束，可以再次計算。", "キャンセルした計算が終了しました。再び計算できます。"), InfoBarSeverity.Informational);
     }
 
     private static string[][] Snapshot(MatrixEditorModel editor) => editor.Cells.Select(row => (string[])row.Clone()).ToArray();
@@ -555,14 +576,18 @@ public sealed partial class MainWindow : Window
             var toolbar = StudioVisuals.Toolbar();
             AutomationProperties.SetAutomationId(toolbar, $"result-tools-{outputIndex + 1}");
             toolbar.Content = caption;
-            toolbar.PrimaryCommands.Add(Tool(T("Copy", "複製", "コピー"), Symbol.Copy, () =>
+            bool large = !scalarResult && ResultPresentation.IsLarge(item.Cells);
+            toolbar.PrimaryCommands.Add(Tool(T("Copy", "複製", "コピー"), Symbol.Copy, async () =>
             {
+                // A large output takes over 100 ms to format (156 ms at 1000 × 1000): keep it off the UI thread.
+                string tsv = large ? await Task.Run(() => MatrixFiles.Format(item.Cells, "tsv")) : MatrixFiles.Format(item.Cells, "tsv");
+                if (closed) return;
                 var package = new DataPackage();
-                package.SetText(MatrixFiles.Format(item.Cells, "tsv"));
+                package.SetText(tsv);
                 Clipboard.SetContent(package);
-                return Task.CompletedTask;
-            }));
-            toolbar.PrimaryCommands.Add(Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => SaveMatrix(item.Cells, item.Name)));
+                if (large) Message(T("Copied the full result as tab-separated values.", "已將完整結果以 Tab 分隔格式複製。", "結果全体をタブ区切りでコピーしました。"), InfoBarSeverity.Success);
+            }, $"result-copy-{outputIndex + 1}"));
+            toolbar.PrimaryCommands.Add(Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => SaveMatrix(item.Cells, item.Name), $"result-export-{outputIndex + 1}"));
             if (workspace && item.CanReuse)
             {
                 toolbar.SecondaryCommands.Add(Tool(T("Use as A", "送回 A", "A に設定"), Symbol.Add, () => { Use(model.A, item); return Task.CompletedTask; }));
@@ -580,6 +605,8 @@ public sealed partial class MainWindow : Window
                 AutomationProperties.SetAutomationId(number, valuesId);
                 block.Children.Add(number);
             }
+            else if (large) AddSummary(block, item, outputIndex, valuesId, statistics,
+                heatmap: workspace && ReferenceEquals(result, model.Result));
             else AddPreview(block, item.Display, valuesId);
         }
         if (outputs.Children.Count > 1)
@@ -739,6 +766,80 @@ public sealed partial class MainWindow : Window
             parent.Children.Add(paging);
         }
         Refresh();
+    }
+
+    /// <summary>
+    /// Summary of an output above <see cref="ResultPresentation.LargeCellThreshold"/> cells: size, extremes,
+    /// Frobenius norm (floating point only) and time, with a route to the heatmap. Export and copy stay on the toolbar.
+    /// </summary>
+    private void AddSummary(StackPanel parent, ResultMatrix item, int outputIndex, string id,
+        CalculationStatistics? statistics, bool heatmap)
+    {
+        int rows = item.Cells.Length, columns = item.Cells[0].Length;
+        bool exact = statistics?.Mode == ArithmeticMode.Exact;
+        parent.Children.Add(Label(T(
+            $"This output has {(long)rows * columns:N0} values, more than {ResultPresentation.LargeCellThreshold:N0}, so it is summarized here. Use the heatmap to explore it, or export or copy the full values.",
+            $"這個輸出有 {(long)rows * columns:N0} 個值，超過 {ResultPresentation.LargeCellThreshold:N0} 個，因此只顯示摘要。可以用熱力圖檢視，或匯出、複製完整數值。",
+            $"この出力には {(long)rows * columns:N0} 個の値があり、{ResultPresentation.LargeCellThreshold:N0} 個を超えるため概要のみ表示します。ヒートマップで確認するか、すべての値をエクスポートまたはコピーしてください。")));
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 4 };
+        AutomationProperties.SetAutomationId(grid, id);
+        AutomationProperties.SetName(grid, T("Result summary", "結果摘要", "結果の概要"));
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        TextBlock Line(string label, string value, string key)
+        {
+            int row = grid.RowDefinitions.Count;
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var name = StudioVisuals.Caption(label);
+            var number = NumericLabel(value);
+            AutomationProperties.SetAutomationId(number, $"{id}-{key}");
+            AutomationProperties.SetName(number, label);
+            StudioVisuals.Place(grid, name, row, 0);
+            StudioVisuals.Place(grid, number, row, 1);
+            return number;
+        }
+        Line(T("Size", "尺寸", "サイズ"), $"{rows} × {columns}", "size");
+        string pending = T("Calculating…", "計算中…", "計算中…");
+        var maximum = Line(T("Maximum", "最大值", "最大値"), pending, "max");
+        var minimum = Line(T("Minimum", "最小值", "最小値"), pending, "min");
+        var norm = exact ? null : Line(T("Frobenius norm", "Frobenius 範數", "フロベニウスノルム"), pending, "frobenius");
+        if (statistics is not null) Line(T("Time", "耗時", "所要時間"), CalculationStatistics.FormatElapsed(statistics.Elapsed), "time");
+        parent.Children.Add(grid);
+        if (heatmap)
+        {
+            var open = Command(T("View as heatmap", "以熱力圖檢視", "ヒートマップで表示"), () => ShowHeatmap(outputIndex), $"result-heatmap-{outputIndex + 1}");
+            open.HorizontalAlignment = HorizontalAlignment.Left;
+            parent.Children.Add(open);
+        }
+        // Parsing a million cells takes a noticeable moment; fill the values in when ready.
+        string format = "G" + preferences.Precision.ToString(CultureInfo.InvariantCulture);
+        string Show(double? value) => value is double v ? v.ToString(format, CultureInfo.InvariantCulture) : "—";
+        _ = Fill();
+        async Task Fill()
+        {
+            try
+            {
+                var summary = await Task.Run(() => MatrixSummary.From(item.Cells, withNorm: !exact));
+                maximum.Text = Show(summary.Maximum);
+                minimum.Text = Show(summary.Minimum);
+                if (norm is not null) norm.Text = Show(summary.Frobenius);
+                if (summary.NonNumeric > 0)
+                    Line(T("Non-numeric", "非數值", "数値以外"), summary.NonNumeric.ToString("N0", CultureInfo.InvariantCulture), "non-numeric");
+            }
+            catch (Exception)   // fire-and-forget: never leave an unobserved task exception behind
+            {
+                maximum.Text = minimum.Text = "—";
+                if (norm is not null) norm.Text = "—";
+            }
+        }
+    }
+
+    /// <summary>Opens the heatmap page on an output of the latest result.</summary>
+    private void ShowHeatmap(int outputIndex)
+    {
+        heatmapState.Source = HeatmapSource.Result;
+        heatmapState.Output = outputIndex;
+        Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().Single(item => (string)item.Tag == "heatmap");
     }
 
     private static TextBlock NumericLabel(string value) => new()
