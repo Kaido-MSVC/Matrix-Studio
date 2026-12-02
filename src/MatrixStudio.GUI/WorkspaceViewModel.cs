@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Text.Json;
 using MatrixStudio.Core;
 
@@ -41,6 +42,7 @@ public sealed record WorkspaceOptions(string Scalar, string Exponent, string Row
     string Minimum, string Maximum, string Seed, string Tolerance, bool ShowSteps);
 public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, string Mode, string Operation,
     WorkspaceOptions? Options = null);
+public sealed record HistoryEntry(string Operation, CalculationResult Result, CalculationStatistics Statistics);
 public sealed record Preferences(int Theme = 0, string Language = "system", int Precision = 10,
     int X = 0, int Y = 0, int Width = 1220, int Height = 850);
 
@@ -52,8 +54,9 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
 
     public MatrixEditorModel A { get; } = new([["2", "1"], ["1", "3"]]);
     public MatrixEditorModel B { get; } = new([["1", "0"], ["0", "1"]]);
-    public ObservableCollection<(string Operation, CalculationResult Result)> History { get; } = [];
+    public ObservableCollection<HistoryEntry> History { get; } = [];
     public CalculationResult? Result { get; set; }
+    public CalculationStatistics? Statistics { get; set; }
     public bool IsBusy => active is not null;
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -72,10 +75,17 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new(nameof(IsBusy)));
         try
         {
-            var result = await Task.Run(() => MatrixEngine.Calculate(request, source.Token), source.Token);
+            var (result, elapsed) = await Task.Run(() =>
+            {
+                // Times the Core call only: no task scheduling, UI rendering or history bookkeeping.
+                long start = Stopwatch.GetTimestamp();
+                var value = MatrixEngine.Calculate(request, source.Token);
+                return (value, Stopwatch.GetElapsedTime(start));
+            }, source.Token);
             source.Token.ThrowIfCancellationRequested();
             Result = result;
-            History.Insert(0, (request.Operation, result));
+            Statistics = CalculationStatistics.From(request, result, elapsed);
+            History.Insert(0, new(request.Operation, result, Statistics));
             if (History.Count > 15) History.RemoveAt(History.Count - 1);
             while (History.Count > 1 && History.Sum(entry => CellCount(entry.Result)) > 100_000)
                 History.RemoveAt(History.Count - 1);

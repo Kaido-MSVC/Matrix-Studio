@@ -29,6 +29,8 @@ public sealed partial class MainWindow : Window
     private TextBlock? hint;
     private string page = "matrix", operation = "add";
     private readonly Dictionary<string, string> remembered = new();
+    private readonly TransformPageState transformState = new();
+    private readonly HeatmapPageState heatmapState = new();
     private string scalar = "1", exponent = "2", rows = "3", columns = "3", minimum = "0", maximum = "1", seed = "";
     private string tolerance = "1e-12";
     private ArithmeticMode mode;
@@ -72,6 +74,7 @@ public sealed partial class MainWindow : Window
         AppWindow.MoveAndResize(wanted);
 
         model.PropertyChanged += (_, _) => UpdateControls();
+        PageScroll.SizeChanged += (_, _) => ResizePlots();
         Closed += (_, _) =>
         {
             closed = true;
@@ -107,6 +110,8 @@ public sealed partial class MainWindow : Window
         "vector" => T("Vectors", "向量工作區", "ベクトル"),
         "equation" => T("Linear equations", "線性方程式", "連立一次方程式"),
         "decomposition" => T("Decompositions", "矩陣分解", "行列分解"),
+        "transform" => T("2D transform", "2D 變換", "2D 変換"),
+        "heatmap" => T("Heatmap", "熱力圖", "ヒートマップ"),
         "history" => T("History", "計算歷程", "計算履歴"),
         "settings" => T("Settings", "設定", "設定"),
         _ => T("About & licenses", "關於及授權", "アプリとライセンス")
@@ -128,7 +133,7 @@ public sealed partial class MainWindow : Window
         var pages = new (string Id, Symbol Icon)[]
         {
             ("matrix", Symbol.ViewAll), ("vector", Symbol.Directions), ("equation", Symbol.Calculator),
-            ("decomposition", Symbol.FourBars), ("history", Symbol.Clock), ("settings", Symbol.Setting), ("about", Symbol.Help)
+            ("decomposition", Symbol.FourBars), ("transform", Symbol.Rotate), ("heatmap", Symbol.Pictures), ("history", Symbol.Clock), ("settings", Symbol.Setting), ("about", Symbol.Help)
         };
         foreach (var (id, icon) in pages)
         {
@@ -196,6 +201,8 @@ public sealed partial class MainWindow : Window
         "vector" => T("Compare vectors, compute products, or build an orthogonal basis.", "比較向量、計算內外積，或建立正交基底。", "ベクトルの比較や積の計算、直交基底の作成ができます。"),
         "equation" => T("Solve AX = B and inspect the solution and residual.", "求解 AX = B，檢視解與殘差。", "AX = B を解き、解と残差を確認します。"),
         "decomposition" => T("Factor a matrix and inspect its individual factors.", "分解矩陣，逐一檢視各個因子。", "行列を分解し、各因子を確認します。"),
+        "transform" => T("See how a 2 × 2 or 3 × 3 matrix moves the plane, its basis vectors, and a shape.", "觀察 2 × 2 或 3 × 3 矩陣如何變換平面、基底向量與圖形。", "2 × 2 または 3 × 3 の行列が平面、基底ベクトル、図形をどう変換するかを確認します。"),
+        "heatmap" => T("Color each entry of a workspace matrix or a result by its value.", "依數值為工作區矩陣或運算結果的每個元素上色。", "作業用の行列や計算結果の各要素を値で色分けします。"),
         "history" => T("Review calculations from this session.", "查看這次開啟程式後的運算結果。", "このセッションの計算結果を確認します。"),
         "settings" => T("Set the interface language, appearance, and numeric display.", "設定介面語言、主題與數值顯示。", "言語、外観、数値表示を設定します。"),
         _ => T("Version, components, and license notices.", "版本、使用元件與授權聲明。", "バージョン、コンポーネント、ライセンス情報。")
@@ -218,6 +225,12 @@ public sealed partial class MainWindow : Window
             case "settings": RenderSettings(); return;
             case "about": RenderAbout(); return;
             case "history": RenderHistory(); return;
+            case "transform":
+                ContentPanel.Children.Add(new TransformPage(transformState, text, LocalizeMessage) { PlotHeight = PlotHeight() });
+                return;
+            case "heatmap":
+                ContentPanel.Children.Add(new HeatmapPage(model, heatmapState, text, OutputName) { PlotHeight = PlotHeight() });
+                return;
         }
         var toolbar = StudioVisuals.Toolbar();
         toolbar.HorizontalAlignment = HorizontalAlignment.Right;
@@ -331,6 +344,18 @@ public sealed partial class MainWindow : Window
         RenderParameters();
         UpdateControls();
         RenderResult();
+    }
+
+    /// <summary>Plot height that keeps a visualizer page within the visible area below the page heading.</summary>
+    private double PlotHeight() => PageScroll.ActualHeight > 0 ? PageScroll.ActualHeight - 230 : 480;
+
+    private void ResizePlots()
+    {
+        foreach (var child in ContentPanel.Children)
+        {
+            if (child is TransformPage transform) transform.PlotHeight = PlotHeight();
+            else if (child is HeatmapPage heatmap) heatmap.PlotHeight = PlotHeight();
+        }
     }
 
     private ComboBox Choice(string title, string[] choices, int selected, Action<int> action, string? id = null)
@@ -473,12 +498,34 @@ public sealed partial class MainWindow : Window
         var details = Column();
         if (animate) details.Transitions = new TransitionCollection { new EntranceThemeTransition { FromVerticalOffset = 8 } };
         resultPanel.Children.Add(details);
-        RenderResultInto(details, result, model.History[0].Operation, true);
+        RenderResultInto(details, result, model.History[0].Operation, model.Statistics, true);
     }
 
-    private void RenderResultInto(StackPanel panel, CalculationResult result, string resultOperation, bool workspace)
+    private Grid StatisticsGrid(CalculationStatistics statistics)
+    {
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 2 };
+        AutomationProperties.SetAutomationId(grid, "result-statistics");
+        AutomationProperties.SetName(grid, T("Calculation statistics", "運算統計", "計算の統計"));
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var lines = statistics.Describe(text);
+        for (int row = 0; row < lines.Count; row++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = StudioVisuals.Caption(lines[row].Label);
+            var value = StudioVisuals.Caption(lines[row].Value);
+            value.IsTextSelectionEnabled = true;
+            StudioVisuals.Place(grid, label, row, 0);
+            StudioVisuals.Place(grid, value, row, 1);
+        }
+        return grid;
+    }
+
+    private void RenderResultInto(StackPanel panel, CalculationResult result, string resultOperation,
+        CalculationStatistics? statistics, bool workspace)
     {
         if (workspace) panel.Children.Add(StudioVisuals.Caption(text.Operation(resultOperation)));
+        if (statistics is not null) panel.Children.Add(StatisticsGrid(statistics));
         if (result.Status != "")
         {
             panel.Children.Add(Label(result.Status switch
@@ -489,7 +536,7 @@ public sealed partial class MainWindow : Window
                 _ => T("Least-squares solution", "最小平方解", "最小二乗解")
             }));
         }
-        if (result.RelativeResidual is double residual)
+        if (statistics is null && result.RelativeResidual is double residual)
             panel.Children.Add(Label($"{T("Relative residual", "相對殘差", "相対残差")} = {residual:G4}"));
         foreach (string warning in result.Warnings) panel.Children.Add(new InfoBar { IsOpen = true, Severity = InfoBarSeverity.Warning, Message = LocalizeMessage(warning) });
         var outputs = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
@@ -710,12 +757,12 @@ public sealed partial class MainWindow : Window
     {
         if (model.History.Count == 0)
             ContentPanel.Children.Add(StudioVisuals.Surface(StudioVisuals.Caption(T("No calculations yet.", "目前沒有計算紀錄。", "計算履歴はありません。"))));
-        foreach (var (code, result) in model.History)
+        foreach (var (code, result, statistics) in model.History)
         {
             var details = Column();
             var expander = new Expander { Header = text.Operation(code), Content = details, HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            expander.Expanding += (_, _) => { if (details.Children.Count == 0) RenderResultInto(details, result, code, false); };
+            expander.Expanding += (_, _) => { if (details.Children.Count == 0) RenderResultInto(details, result, code, statistics, false); };
             ContentPanel.Children.Add(expander);
         }
     }
@@ -849,6 +896,7 @@ public sealed partial class MainWindow : Window
         model.A.Replace(saved.A);
         model.B.Replace(saved.B);
         model.Result = null;
+        model.Statistics = null;
         mode = saved.Mode == "exact" ? ArithmeticMode.Exact : ArithmeticMode.Float;
         page = new[] { "matrix", "vector", "equation", "decomposition" }.First(id => Operations(id).Contains(saved.Operation));
         operation = saved.Operation;
@@ -876,6 +924,14 @@ public sealed partial class MainWindow : Window
             T(message, "請輸入有限數值，小數點使用半形句點。", "有限の数値を入力してください。小数点にはピリオドを使用します。"),
         "A fraction cannot have a zero denominator." =>
             T(message, "分母不可為零。", "分母を 0 にすることはできません。"),
+        "Some points map to infinity (w is near zero)." =>
+            T(message, "部分點映射到無窮遠（w 接近 0）。", "一部の点が無限遠に写ります（w がほぼ 0）。"),
+        "The last row of a homogeneous transformation cannot be all zero." =>
+            T(message, "齊次矩陣的最後一列不可全為 0。", "同次行列の最終行をすべて 0 にすることはできません。"),
+        "Transformation entries must be finite." =>
+            T(message, "矩陣元素必須是有限數值。", "行列の要素は有限の数値にしてください。"),
+        "A floating-point cell exceeds 260 characters." =>
+            T(message, "數值超過 260 個字元。", "数値が 260 文字を超えています。"),
         _ => message
     };
 
