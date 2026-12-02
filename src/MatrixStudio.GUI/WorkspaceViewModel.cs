@@ -1,0 +1,132 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Text.Json;
+using MatrixStudio.Core;
+
+namespace MatrixStudio.Gui;
+
+public sealed class MatrixEditorModel(string[][] initial)
+{
+    public string[][] Cells { get; private set; } = initial;
+    public int Rows => Cells.Length;
+    public int Columns => Cells[0].Length;
+
+    public void Replace(string[][] cells) => Cells = cells.Select(row => (string[])row.Clone()).ToArray();
+
+    public void Resize(int rows, int columns)
+    {
+        if (rows is < 1 or > 2000 || columns is < 1 or > 2000 || (long)rows * columns > 1_000_000)
+            throw new ArgumentException("Dimensions must be 1–2,000 per axis, at most 1,000,000 cells.");
+        var resized = new string[rows][];
+        for (int r = 0; r < rows; r++)
+        {
+            resized[r] = new string[columns];
+            Array.Fill(resized[r], "0");
+            if (r < Rows) Array.Copy(Cells[r], resized[r], Math.Min(columns, Columns));
+        }
+        Cells = resized;
+    }
+
+    public void Paste(int row, int column, string[][] incoming)
+    {
+        int rows = Math.Max(Rows, row + incoming.Length);
+        int columns = Math.Max(Columns, column + incoming[0].Length);
+        if (rows != Rows || columns != Columns) Resize(rows, columns);
+        for (int r = 0; r < incoming.Length; r++)
+            Array.Copy(incoming[r], 0, Cells[row + r], column, incoming[r].Length);
+    }
+}
+
+public sealed record WorkspaceOptions(string Scalar, string Exponent, string Rows, string Columns,
+    string Minimum, string Maximum, string Seed, string Tolerance, bool ShowSteps);
+public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, string Mode, string Operation,
+    WorkspaceOptions? Options = null);
+public sealed record Preferences(int Theme = 0, string Language = "system", int Precision = 10,
+    int X = 0, int Y = 0, int Width = 1220, int Height = 850);
+
+public sealed class WorkspaceViewModel : INotifyPropertyChanged
+{
+    private static readonly JsonSerializerOptions settings = new() { MaxDepth = 6, WriteIndented = true };
+    private CancellationTokenSource? active;
+    private bool closing;
+
+    public MatrixEditorModel A { get; } = new([["2", "1"], ["1", "3"]]);
+    public MatrixEditorModel B { get; } = new([["1", "0"], ["0", "1"]]);
+    public ObservableCollection<(string Operation, CalculationResult Result)> History { get; } = [];
+    public CalculationResult? Result { get; set; }
+    public bool IsBusy => active is not null;
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public void Swap()
+    {
+        string[][] previous = A.Cells;
+        A.Replace(B.Cells);
+        B.Replace(previous);
+    }
+
+    public async Task<CalculationResult> CalculateAsync(CalculationRequest request)
+    {
+        if (IsBusy || closing) throw new InvalidOperationException("A calculation is already running.");
+        using var source = new CancellationTokenSource();
+        active = source;
+        PropertyChanged?.Invoke(this, new(nameof(IsBusy)));
+        try
+        {
+            var result = await Task.Run(() => MatrixEngine.Calculate(request, source.Token), source.Token);
+            source.Token.ThrowIfCancellationRequested();
+            Result = result;
+            History.Insert(0, (request.Operation, result));
+            if (History.Count > 15) History.RemoveAt(History.Count - 1);
+            while (History.Count > 1 && History.Sum(entry => CellCount(entry.Result)) > 100_000)
+                History.RemoveAt(History.Count - 1);
+            return result;
+        }
+        finally
+        {
+            active = null;
+            if (!closing) PropertyChanged?.Invoke(this, new(nameof(IsBusy)));
+        }
+    }
+
+    private static long CellCount(CalculationResult result) =>
+        result.Outputs.Sum(item => item.Cells.Sum(row => (long)row.Length)) +
+        result.Steps.Sum(item => item.Snapshot.Cells.Sum(row => (long)row.Length));
+
+    public void Cancel() => active?.Cancel();
+    public void Close()
+    {
+        closing = true;
+        Cancel();
+    }
+
+    public static WorkspaceFile ReadWorkspace(string path)
+    {
+        var data = JsonSerializer.Deserialize<WorkspaceFile>(MatrixFiles.ReadText(path), settings);
+        if (data is null || data.Version != 1 || data.Mode is not ("float" or "exact") ||
+            !MatrixEngine.Operations.Contains(data.Operation))
+            throw new InvalidDataException("Unsupported workspace data.");
+        static void Check(string[][] cells)
+        {
+            if (cells is not { Length: > 0 and <= 2000 } || cells[0] is not { Length: > 0 and <= 2000 } ||
+                (long)cells.Length * cells[0].Length > 1_000_000 ||
+                cells.Any(row => row?.Length != cells[0].Length || row.Any(cell => cell is null || cell.Length > 10_000)))
+                throw new InvalidDataException("Invalid workspace matrix dimensions or cell size.");
+        }
+        Check(data.A);
+        Check(data.B);
+        if (data.Options is { } option &&
+            new[] { option.Scalar, option.Exponent, option.Rows, option.Columns, option.Minimum, option.Maximum,
+                option.Seed, option.Tolerance }.Any(value => value is null || value.Length > 260))
+            throw new InvalidDataException("Invalid workspace settings.");
+        return data;
+    }
+
+    public static void SaveWorkspace(string path, WorkspaceFile snapshot) =>
+        MatrixFiles.WriteText(path, JsonSerializer.Serialize(snapshot, settings), true);
+
+    public static Preferences ReadPreferences(string path) =>
+        JsonSerializer.Deserialize<Preferences>(MatrixFiles.ReadText(path), settings) ?? new();
+
+    public static void SavePreferences(string path, Preferences value) =>
+        MatrixFiles.WriteText(path, JsonSerializer.Serialize(value, settings), true);
+}

@@ -1,0 +1,102 @@
+<Application
+    x:Class="MatrixStudio.Gui.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="StudioCanvasBrush" Color="#46F5FAFC" />
+                    <SolidColorBrush x:Key="StudioPaneBrush" Color="#368EB4C8" />
+                    <SolidColorBrush x:Key="StudioSurfaceBrush" Color="#B8FFFFFF" />
+                    <SolidColorBrush x:Key="StudioBoardBrush" Color="#A3EAF3F8" />
+                    <SolidColorBrush x:Key="StudioRuleBrush" Color="#48537789" />
+                    <SolidColorBrush x:Key="StudioBracketBrush" Color="#315A70" />
+                    <SolidColorBrush x:Key="StudioMarkBrush" Color="#155E75" />
+                    <SolidColorBrush x:Key="StudioMarkFillBrush" Color="#D9EAF1" />
+                    <SolidColorBrush x:Key="StudioSelectionBrush" Color="#2B036D88" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="StudioCanvasBrush" Color="#2B17394B" />
+                    <SolidColorBrush x:Key="StudioPaneBrush" Color="#57203344" />
+                    <SolidColorBrush x:Key="StudioSurfaceBrush" Color="#AA202F3C" />
+                    <SolidColorBrush x:Key="StudioBoardBrush" Color="#AD111F2A" />
+                    <SolidColorBrush x:Key="StudioRuleBrush" Color="#79758E9F" />
+                    <SolidColorBrush x:Key="StudioBracketBrush" Color="#95C4D6" />
+                    <SolidColorBrush x:Key="StudioMarkBrush" Color="#AFE2EA" />
+                    <SolidColorBrush x:Key="StudioMarkFillBrush" Color="#364B59" />
+                    <SolidColorBrush x:Key="StudioSelectionBrush" Color="#5F3B8EA5" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="StudioCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioPaneBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioBoardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioRuleBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioBracketBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioMarkBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioMarkFillBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioSelectionBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <FontFamily x:Key="StudioNumberFont">Cascadia Mono, Consolas</FontFamily>
+            <Style x:Key="StudioCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource StudioSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StudioRuleBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="Padding" Value="16" />
+            </Style>
+            <Style x:Key="StudioBoardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource StudioBoardBrush}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="12,8" />
+            </Style>
+            <Style x:Key="StudioBracketStyle" TargetType="Border">
+                <Setter Property="BorderBrush" Value="{ThemeResource StudioBracketBrush}" />
+                <Setter Property="Width" Value="9" />
+            </Style>
+            <Style x:Key="StudioMarkStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource StudioMarkFillBrush}" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinWidth" Value="36" />
+                <Setter Property="Padding" Value="8,5" />
+            </Style>
+            <Style x:Key="StudioMarkTextStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource StudioNumberFont}" />
+                <Setter Property="Foreground" Value="{ThemeResource StudioMarkBrush}" />
+                <Setter Property="FontSize" Value="17" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="StudioSectionStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="StudioCaptionStyle" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="StudioCellStyle" TargetType="TextBox">
+                <Setter Property="FontFamily" Value="{StaticResource StudioNumberFont}" />
+                <Setter Property="FontSize" Value="15" />
+                <Setter Property="TextAlignment" Value="Right" />
+                <Setter Property="Padding" Value="8,5" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StudioRuleBrush}" />
+                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                <Setter Property="MaxLength" Value="10000" />
+            </Style>
+            <Style x:Key="StudioSelectedCellStyle" TargetType="TextBox" BasedOn="{StaticResource StudioCellStyle}">
+                <Setter Property="Background" Value="{ThemeResource StudioSelectionBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource SystemControlHighlightAccentBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

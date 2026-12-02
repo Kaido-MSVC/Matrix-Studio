@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="4.5.3" />
+    <ProjectReference Include="../../src/MatrixStudio.Core/MatrixStudio.Core.fsproj" />
+    <Compile Include="../../src/MatrixStudio.GUI/WorkspaceViewModel.cs" Link="WorkspaceViewModel.cs" />
+    <Compile Include="../../src/MatrixStudio.GUI/LocalText.cs" Link="LocalText.cs" />
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+</Project>

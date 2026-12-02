@@ -1,0 +1,890 @@
+using System.Globalization;
+using MatrixStudio.Core;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Windows.Storage.Pickers;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+
+namespace MatrixStudio.Gui;
+
+public sealed partial class MainWindow : Window
+{
+    private const double SideBySideWidth = 780;
+    private readonly WorkspaceViewModel model = new();
+    private readonly string preferencePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Matrix Studio", "preferences.json");
+    private Preferences preferences = new();
+    private LocalText text = new("system");
+    private MatrixEditor? editorA, editorB;
+    private ComboBox? operationPicker;
+    private StackPanel? resultPanel;
+    private ControlRow? parameters;
+    private Button? run, cancel;
+    private TextBlock? hint;
+    private string page = "matrix", operation = "add";
+    private readonly Dictionary<string, string> remembered = new();
+    private string scalar = "1", exponent = "2", rows = "3", columns = "3", minimum = "0", maximum = "1", seed = "";
+    private string tolerance = "1e-12";
+    private ArithmeticMode mode;
+    private bool steps, closed, fileDialogActive;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "MatrixStudio.ico");
+        if (File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+            TaskbarIcon.Apply(AppWindow, iconPath);
+            TitleIcon.Source = new BitmapImage(new Uri(iconPath));
+        }
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(TitleRegion);
+            AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+            TitleRegion.Loaded += (_, _) => UpdateTitleInsets();
+            TitleRegion.SizeChanged += (_, _) => UpdateTitleInsets();
+            AppWindow.Changed += (_, args) => { if (args.DidSizeChange || args.DidPresenterChange) UpdateTitleInsets(); };
+        }
+        else TitleRegion.Visibility = Visibility.Collapsed;
+        try
+        {
+            preferences = WorkspaceViewModel.ReadPreferences(preferencePath);
+            if (preferences.Language is not ("system" or "en" or "zh" or "ja") || preferences.Theme is < 0 or > 2 ||
+                preferences.Precision is < 1 or > 17)
+                preferences = new();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException) { }
+        var wanted = new RectInt32(preferences.X, preferences.Y, Math.Clamp(preferences.Width, 700, 3000), Math.Clamp(preferences.Height, 540, 2100));
+        var available = DisplayArea.GetFromRect(wanted, DisplayAreaFallback.Nearest).WorkArea;
+        wanted.Width = Math.Min(available.Width, wanted.Width);
+        wanted.Height = Math.Min(available.Height, wanted.Height);
+        wanted.X = Math.Clamp(wanted.X, available.X, available.X + available.Width - wanted.Width);
+        wanted.Y = Math.Clamp(wanted.Y, available.Y, available.Y + available.Height - wanted.Height);
+        AppWindow.MoveAndResize(wanted);
+
+        model.PropertyChanged += (_, _) => UpdateControls();
+        Closed += (_, _) =>
+        {
+            closed = true;
+            model.Close();
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(preferencePath)!);
+                var position = AppWindow.Position;
+                var size = AppWindow.Size;
+                WorkspaceViewModel.SavePreferences(preferencePath, preferences with
+                {
+                    X = position.X, Y = position.Y, Width = size.Width, Height = size.Height
+                });
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException) { }
+        };
+        ApplyPreferences();
+    }
+
+    private void UpdateTitleInsets()
+    {
+        if (TitleRegion.XamlRoot is not { } root) return;
+        var bar = AppWindow.TitleBar;
+        TitleIdentity.Margin = new Thickness(16 + bar.LeftInset / root.RasterizationScale, 0,
+            16 + bar.RightInset / root.RasterizationScale, 0);
+    }
+
+    private string T(string en, string zh, string ja) => text.Get(en, zh, ja);
+
+    private string PageName(string id) => id switch
+    {
+        "matrix" => T("Matrices", "矩陣工作區", "行列ワークスペース"),
+        "vector" => T("Vectors", "向量工作區", "ベクトル"),
+        "equation" => T("Linear equations", "線性方程式", "連立一次方程式"),
+        "decomposition" => T("Decompositions", "矩陣分解", "行列分解"),
+        "history" => T("History", "計算歷程", "計算履歴"),
+        "settings" => T("Settings", "設定", "設定"),
+        _ => T("About & licenses", "關於及授權", "アプリとライセンス")
+    };
+
+    private void ApplyPreferences()
+    {
+        text = new(preferences.Language);
+        Shell.RequestedTheme = preferences.Theme switch { 1 => ElementTheme.Light, 2 => ElementTheme.Dark, _ => ElementTheme.Default };
+        if (ExtendsContentIntoTitleBar)
+            AppWindow.TitleBar.PreferredTheme = preferences.Theme switch
+            {
+                1 => TitleBarTheme.Light,
+                2 => TitleBarTheme.Dark,
+                _ => TitleBarTheme.UseDefaultAppMode
+            };
+        Navigation.MenuItems.Clear();
+        Navigation.FooterMenuItems.Clear();
+        var pages = new (string Id, Symbol Icon)[]
+        {
+            ("matrix", Symbol.ViewAll), ("vector", Symbol.Directions), ("equation", Symbol.Calculator),
+            ("decomposition", Symbol.FourBars), ("history", Symbol.Clock), ("settings", Symbol.Setting), ("about", Symbol.Help)
+        };
+        foreach (var (id, icon) in pages)
+        {
+            var item = new NavigationViewItem { Tag = id, Content = PageName(id), Icon = new SymbolIcon(icon) };
+            AutomationProperties.SetAutomationId(item, $"page-{id}");
+            (id is "settings" or "about" ? Navigation.FooterMenuItems : Navigation.MenuItems).Add(item);
+        }
+        SelectCurrentPage();
+        Render();
+    }
+
+    private void SelectCurrentPage() => Navigation.SelectedItem = Navigation.MenuItems.Concat(Navigation.FooterMenuItems)
+        .OfType<NavigationViewItem>().Single(item => (string)item.Tag == page);
+
+    private void ChangePage(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.SelectedItem is not NavigationViewItem { Tag: string id } || id == page) return;
+        if (Operations(page).Contains(operation)) remembered[page] = operation;
+        page = id;
+        operation = remembered.GetValueOrDefault(id) ?? Operations(id).FirstOrDefault() ?? operation;
+        Status.IsOpen = false;
+        Render(animate: true);
+        PageScroll.ChangeView(null, 0, null);
+    }
+
+    private static string[] Operations(string id) => id switch
+    {
+        "matrix" => [.. MatrixEngine.BasicOperations, .. MatrixEngine.GeneratorOperations],
+        "vector" => MatrixEngine.VectorOperations,
+        "equation" => MatrixEngine.EquationOperations,
+        "decomposition" => MatrixEngine.DecompositionOperations,
+        _ => []
+    };
+
+    private Button Command(string label, Action action, string? id = null)
+    {
+        var button = new Button { Content = label };
+        if (id is not null) AutomationProperties.SetAutomationId(button, id);
+        button.Click += (_, _) => { try { action(); } catch (Exception e) { Fail(e); } };
+        return button;
+    }
+
+    private Button AsyncCommand(string label, Func<Task> action, string? id = null)
+    {
+        var button = new Button { Content = label };
+        if (id is not null) AutomationProperties.SetAutomationId(button, id);
+        button.Click += async (_, _) => { try { await action(); } catch (Exception e) { Fail(e); } };
+        return button;
+    }
+
+    private static ControlRow Row() => new();
+    private static StackPanel Column() => new() { Spacing = 8 };
+    private static TextBlock Label(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap };
+
+    private AppBarButton Tool(string label, Symbol icon, Func<Task> action, string? id = null)
+    {
+        var button = StudioVisuals.Tool(label, icon, id);
+        button.Click += async (_, _) => { try { await action(); } catch (Exception error) { Fail(error); } };
+        return button;
+    }
+
+    private string PageDescription() => page switch
+    {
+        "matrix" => T("Edit operands and evaluate matrix operations.", "編輯矩陣、選擇運算並檢視結果。", "行列を編集し、演算を選んで結果を確認します。"),
+        "vector" => T("Compare vectors, compute products, or build an orthogonal basis.", "比較向量、計算內外積，或建立正交基底。", "ベクトルの比較や積の計算、直交基底の作成ができます。"),
+        "equation" => T("Solve AX = B and inspect the solution and residual.", "求解 AX = B，檢視解與殘差。", "AX = B を解き、解と残差を確認します。"),
+        "decomposition" => T("Factor a matrix and inspect its individual factors.", "分解矩陣，逐一檢視各個因子。", "行列を分解し、各因子を確認します。"),
+        "history" => T("Review calculations from this session.", "查看這次開啟程式後的運算結果。", "このセッションの計算結果を確認します。"),
+        "settings" => T("Set the interface language, appearance, and numeric display.", "設定介面語言、主題與數值顯示。", "言語、外観、数値表示を設定します。"),
+        _ => T("Version, components, and license notices.", "版本、使用元件與授權聲明。", "バージョン、コンポーネント、ライセンス情報。")
+    };
+
+    private void Render(bool animate = false)
+    {
+        Heading.Text = PageName(page);
+        Description.Text = PageDescription();
+        ContentPanel.Children.Clear();
+        ContentPanel.ChildrenTransitions = animate
+            ? new TransitionCollection { new EntranceThemeTransition { FromVerticalOffset = 8, IsStaggeringEnabled = false } }
+            : null;
+        run = cancel = null;
+        hint = null;
+        editorA = editorB = null;
+        resultPanel = null;
+        switch (page)
+        {
+            case "settings": RenderSettings(); return;
+            case "about": RenderAbout(); return;
+            case "history": RenderHistory(); return;
+        }
+        var toolbar = StudioVisuals.Toolbar();
+        toolbar.HorizontalAlignment = HorizontalAlignment.Right;
+        toolbar.PrimaryCommands.Add(Tool(T("Load workspace", "載入工作區", "ワークスペースを開く"), Symbol.OpenFile, LoadWorkspace, "workspace-load"));
+        toolbar.PrimaryCommands.Add(Tool(T("Save workspace", "儲存工作區", "ワークスペースを保存"), Symbol.Save, SaveWorkspace, "workspace-save"));
+        toolbar.PrimaryCommands.Add(Tool(T("Swap A / B", "交換 A／B", "A / B を交換"), Symbol.Switch, () =>
+        {
+            model.Swap();
+            editorA?.Refresh();
+            editorB?.Refresh();
+            return Task.CompletedTask;
+        }, "workspace-swap"));
+
+        var optionsCard = Column();
+        var options = Row();
+        var codes = Operations(page);
+        if (!codes.Contains(operation)) operation = codes[0];
+        operationPicker = new ComboBox { Header = T("Operation", "運算", "演算"), MinWidth = 188, ItemsSource = codes.Select(text.Operation).ToArray() };
+        AutomationProperties.SetAutomationId(operationPicker, "operation");
+        operationPicker.SelectedIndex = Array.IndexOf(codes, operation);
+        operationPicker.SelectionChanged += (_, _) =>
+        {
+            if (operationPicker.SelectedIndex < 0) return;
+            operation = codes[operationPicker.SelectedIndex];
+            RenderParameters();
+            UpdateControls();
+        };
+        options.Children.Add(operationPicker);
+        options.Children.Add(Choice(T("Arithmetic", "運算模式", "計算モード"),
+            [T("Floating point", "浮點數", "浮動小数点"), T("Exact fractions", "精確分數", "厳密な分数")], (int)mode,
+            index => { mode = (ArithmeticMode)index; UpdateControls(); }, "arithmetic"));
+        var stepCheck = new CheckBox { Content = T("Show steps", "顯示步驟", "途中式を表示"), IsChecked = steps, VerticalAlignment = VerticalAlignment.Bottom };
+        AutomationProperties.SetAutomationId(stepCheck, "show-steps");
+        stepCheck.Click += (_, _) => steps = stepCheck.IsChecked == true;
+        options.Children.Add(stepCheck);
+        run = AsyncCommand(T("Calculate", "計算", "計算"), Calculate, "calculate");
+        run.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        run.VerticalAlignment = VerticalAlignment.Bottom;
+        options.Children.Add(run);
+        cancel = Command(T("Cancel", "取消", "キャンセル"), () =>
+        {
+            model.Cancel();
+            Message(T("Cancellation requested. A library call may need to finish first.", "已要求取消，進行中的函式庫呼叫可能需先結束。", "キャンセルを要求しました。ライブラリの処理が完了するまで待つ場合があります。"), InfoBarSeverity.Informational);
+        }, "cancel");
+        cancel.VerticalAlignment = VerticalAlignment.Bottom;
+        options.Children.Add(cancel);
+        var operationBar = new Grid { ColumnSpacing = 12 };
+        operationBar.ColumnDefinitions.Add(new ColumnDefinition());
+        operationBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        operationBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        operationBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        StudioVisuals.Place(operationBar, toolbar, 0, 0);
+        StudioVisuals.Place(operationBar, options, 1, 0);
+        operationBar.SizeChanged += (_, args) =>
+        {
+            bool compact = args.NewSize.Width < 760;
+            Grid.SetColumn(toolbar, compact ? 0 : 1);
+            Grid.SetRow(options, compact ? 1 : 0);
+            toolbar.VerticalAlignment = compact ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        };
+        optionsCard.Children.Add(operationBar);
+        parameters = Row();
+        optionsCard.Children.Add(parameters);
+        hint = StudioVisuals.Caption("");
+        optionsCard.Children.Add(hint);
+        ContentPanel.Children.Add(StudioVisuals.Surface(optionsCard));
+
+        var inputs = new Grid();
+        inputs.ColumnDefinitions.Add(new ColumnDefinition());
+        inputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+        inputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        inputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var (inputA, inputB) = page switch
+        {
+            "vector" => (T("Vector input", "向量輸入", "ベクトル入力"), T("Vector input", "向量輸入", "ベクトル入力")),
+            "equation" => (T("Coefficients", "係數矩陣", "係数行列"), T("Right-hand side", "方程式右側", "右辺")),
+            "decomposition" => (T("Source matrix", "待分解矩陣", "分解対象"), T("Second workspace matrix", "工作區第二矩陣", "作業用の第 2 行列")),
+            _ => (T("Matrix A", "矩陣 A", "行列 A"), T("Matrix B", "矩陣 B", "行列 B"))
+        };
+        editorA = new MatrixEditor(inputA, "A", model.A, text, Fail, UpdateControls,
+            item => _ = Import(item), item => _ = ExportInput(item));
+        editorB = new MatrixEditor(inputB, "B", model.B, text, Fail, UpdateControls,
+            item => _ = Import(item), item => _ = ExportInput(item));
+        var left = StudioVisuals.Surface(editorA);
+        FrameworkElement right = page == "decomposition"
+            ? new Expander
+            {
+                Header = inputB, Content = editorB,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            }
+            : StudioVisuals.Surface(editorB);
+        Grid.SetRow(right, 1);
+        inputs.RowSpacing = 12;
+        inputs.SizeChanged += (_, args) =>
+        {
+            bool sideBySide = page != "decomposition" && args.NewSize.Width >= SideBySideWidth;
+            if (sideBySide == (Grid.GetColumn(right) == 1)) return;
+            inputs.ColumnDefinitions[0].Width = new GridLength(sideBySide && page == "equation" ? 1.35 : 1, GridUnitType.Star);
+            inputs.ColumnDefinitions[1].Width = sideBySide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            inputs.ColumnSpacing = sideBySide ? 12 : 0;
+            inputs.RowSpacing = sideBySide ? 0 : 12;
+            Grid.SetColumn(right, sideBySide ? 1 : 0);
+            Grid.SetRow(right, sideBySide ? 0 : 1);
+        };
+        inputs.Children.Add(left);
+        inputs.Children.Add(right);
+        ContentPanel.Children.Add(inputs);
+        resultPanel = Column();
+        ContentPanel.Children.Add(StudioVisuals.Surface(resultPanel));
+        RenderParameters();
+        UpdateControls();
+        RenderResult();
+    }
+
+    private ComboBox Choice(string title, string[] choices, int selected, Action<int> action, string? id = null)
+    {
+        var box = new ComboBox { Header = title, ItemsSource = choices, SelectedIndex = selected, MinWidth = 140 };
+        if (id is not null) AutomationProperties.SetAutomationId(box, id);
+        box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) action(box.SelectedIndex); };
+        return box;
+    }
+
+    private TextBox Field(string title, string value, Action<string> change)
+    {
+        var box = new TextBox { Header = title, Text = value, Width = 106, MaxLength = 260 };
+        box.TextChanged += (_, _) => change(box.Text);
+        return box;
+    }
+
+    private void RenderParameters()
+    {
+        if (parameters is null) return;
+        parameters.Children.Clear();
+        if (operation is "scale" or "divide" or "vector-scale")
+            parameters.Children.Add(Field(T("Scalar", "純量", "スカラー"), scalar, v => scalar = v));
+        if (operation == "power")
+            parameters.Children.Add(Field(T("Exponent", "指數", "指数"), exponent, v => exponent = v));
+        if (MatrixEngine.GeneratorOperations.Contains(operation))
+        {
+            parameters.Children.Add(Field(T("Rows", "列數", "行数"), rows, v => rows = v));
+            parameters.Children.Add(Field(T("Columns", "行數", "列数"), columns, v => columns = v));
+        }
+        if (operation is "random" or "symmetric" or "upper" or "lower")
+        {
+            parameters.Children.Add(Field(T("Minimum", "最小值", "最小値"), minimum, v => minimum = v));
+            parameters.Children.Add(Field(T("Maximum", "最大值", "最大値"), maximum, v => maximum = v));
+            parameters.Children.Add(Field(T("Seed", "亂數種子", "シード"), seed, v => seed = v));
+        }
+        if (operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan" or "condition")
+            parameters.Children.Add(Field(T("Tolerance", "相對容差", "許容誤差"), tolerance, v => tolerance = v));
+        parameters.Visibility = parameters.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateControls()
+    {
+        if (run is null || cancel is null || hint is null) return;
+        var a = model.A;
+        var b = model.B;
+        string? invalid = null;
+        if (mode == ArithmeticMode.Exact && !MatrixEngine.SupportsExact(operation))
+            invalid = T("This operation requires floating-point mode.", "此運算須使用浮點數模式。", "この演算には浮動小数点モードが必要です。");
+        else if ((operation is "add" or "subtract" or "hadamard") && (a.Rows != b.Rows || a.Columns != b.Columns))
+            invalid = T("A and B must have matching dimensions.", "A 和 B 的維度必須相同。", "A と B のサイズをそろえてください。");
+        else if (operation == "multiply" && a.Columns != b.Rows)
+            invalid = T("A columns must equal B rows.", "A 的行數必須等於 B 的列數。", "A の列数と B の行数をそろえてください。");
+        else if (operation is "solve" or "least-squares" && a.Rows != b.Rows)
+            invalid = T("A and B must have the same row count.", "A 和 B 的列數必須相同。", "A と B の行数をそろえてください。");
+        else if (operation is "inverse" or "power" or "lu" or "eigen" or "cholesky" or "trace" or "determinant" && a.Rows != a.Columns)
+            invalid = T("A must be square.", "A 必須為方陣。", "A は正方行列である必要があります。");
+        else if (page == "vector" && operation != "orthogonalize")
+        {
+            bool useB = MatrixEngine.RequiresB(operation);
+            if (a.Rows > 1 && a.Columns > 1 || useB && b.Rows > 1 && b.Columns > 1)
+                invalid = T("Use a single row or column for each vector.", "每個向量請使用單列或單行。", "各ベクトルは 1 行または 1 列で入力してください。");
+            else if (operation == "cross" && (a.Rows * a.Columns != 3 || b.Rows * b.Columns != 3))
+                invalid = T("Cross product requires two vectors of length 3.", "叉積需要兩個三維向量。", "外積には 3 次元のベクトルが二つ必要です。");
+            else if (useB && operation != "outer" && a.Rows * a.Columns != b.Rows * b.Columns)
+                invalid = T("Both vectors must have the same length.", "兩個向量長度必須相同。", "ベクトルの長さをそろえてください。");
+        }
+        string explanation = operation switch
+        {
+            "cholesky" => T("A must be symmetric positive definite. A = LLᵀ.", "A 須為對稱正定矩陣。A = LLᵀ。", "A には対称正定値行列を指定してください。A = LLᵀ。"),
+            "lu" => "PA = LU",
+            "qr" => "A = QR",
+            "svd" => "A = UΣVᵀ",
+            "eigen" => "AV = VΛ",
+            "least-squares" => T("Returns the minimum-norm least-squares solution.", "傳回最小範數的最小平方解。", "最小ノルムの最小二乗解を返します。"),
+            _ => ""
+        };
+        hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…") : invalid ?? explanation;
+        hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        run.IsEnabled = !model.IsBusy && invalid is null;
+        cancel.IsEnabled = model.IsBusy;
+        cancel.Visibility = model.IsBusy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task Calculate()
+    {
+        bool usesTolerance = operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan" or "condition";
+        var request = new CalculationRequest
+        {
+            Operation = operation, Mode = mode,
+            A = MatrixEngine.RequiresA(operation) ? Snapshot(model.A) : [],
+            B = MatrixEngine.RequiresB(operation) ? Snapshot(model.B) : [],
+            ShowSteps = steps,
+            Precision = preferences.Precision,
+            Tolerance = mode == ArithmeticMode.Float && usesTolerance ? ParseDouble(tolerance) : 1e-12
+        };
+        if (operation is "scale" or "divide" or "vector-scale") request.Scalar = scalar;
+        if (operation == "power") request.Exponent = ParseInt(exponent);
+        if (MatrixEngine.GeneratorOperations.Contains(operation))
+        {
+            request.Rows = ParseInt(rows);
+            request.Columns = ParseInt(columns);
+            if (operation is "random" or "symmetric" or "upper" or "lower")
+            {
+                request.Minimum = ParseDouble(minimum);
+                request.Maximum = ParseDouble(maximum);
+                if (seed.Length != 0) request.Seed = ParseInt(seed);
+            }
+        }
+        Status.IsOpen = false;
+        try
+        {
+            await model.CalculateAsync(request);
+            if (!closed)
+            {
+                if (page == "history") Render();
+                else RenderResult(animate: true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!closed) Message(T("Calculation cancelled.", "運算已取消。", "計算をキャンセルしました。"), InfoBarSeverity.Informational);
+        }
+    }
+
+    private static string[][] Snapshot(MatrixEditorModel editor) => editor.Cells.Select(row => (string[])row.Clone()).ToArray();
+    private static double ParseDouble(string value) => double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
+    private static int ParseInt(string value) => int.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture);
+
+    private void RenderResult(bool animate = false)
+    {
+        if (resultPanel is null) return;
+        resultPanel.Children.Clear();
+        resultPanel.Children.Add(StudioVisuals.Section(T("Result", "運算結果", "計算結果")));
+        if (model.Result is not { } result)
+        {
+            resultPanel.Children.Add(StudioVisuals.Caption(T("Choose an operation and select Calculate.", "選擇運算後，按下「計算」。", "演算を選び、「計算」を押してください。")));
+            return;
+        }
+        var details = Column();
+        if (animate) details.Transitions = new TransitionCollection { new EntranceThemeTransition { FromVerticalOffset = 8 } };
+        resultPanel.Children.Add(details);
+        RenderResultInto(details, result, model.History[0].Operation, true);
+    }
+
+    private void RenderResultInto(StackPanel panel, CalculationResult result, string resultOperation, bool workspace)
+    {
+        if (workspace) panel.Children.Add(StudioVisuals.Caption(text.Operation(resultOperation)));
+        if (result.Status != "")
+        {
+            panel.Children.Add(Label(result.Status switch
+            {
+                "unique" => T("Unique solution", "唯一解", "一意解"),
+                "infinite" => T("Infinitely many solutions", "無限多解", "無数の解"),
+                "inconsistent" => T("No solution", "無解", "解なし"),
+                _ => T("Least-squares solution", "最小平方解", "最小二乗解")
+            }));
+        }
+        if (result.RelativeResidual is double residual)
+            panel.Children.Add(Label($"{T("Relative residual", "相對殘差", "相対残差")} = {residual:G4}"));
+        foreach (string warning in result.Warnings) panel.Children.Add(new InfoBar { IsOpen = true, Severity = InfoBarSeverity.Warning, Message = LocalizeMessage(warning) });
+        var outputs = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
+        panel.Children.Add(outputs);
+        for (int outputIndex = 0; outputIndex < result.Outputs.Length; outputIndex++)
+        {
+            var item = result.Outputs[outputIndex];
+            var block = Column();
+            outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            StudioVisuals.Place(outputs, block, outputIndex, 0);
+            bool scalarResult = resultOperation is "trace" or "determinant" or "rank" or "condition" or
+                "norm" or "norm-frobenius" or "norm-1" or "norm-2" or "norm-inf" or "dot" or "length" or "angle";
+            var caption = StudioVisuals.Caption(scalarResult ? T("Scalar", "純量", "スカラー")
+                : OutputName(item.Name) + $"   {item.Cells.Length} × {item.Cells[0].Length}");
+            caption.VerticalAlignment = VerticalAlignment.Center;
+            var toolbar = StudioVisuals.Toolbar();
+            AutomationProperties.SetAutomationId(toolbar, $"result-tools-{outputIndex + 1}");
+            toolbar.Content = caption;
+            toolbar.PrimaryCommands.Add(Tool(T("Copy", "複製", "コピー"), Symbol.Copy, () =>
+            {
+                var package = new DataPackage();
+                package.SetText(MatrixFiles.Format(item.Cells, "tsv"));
+                Clipboard.SetContent(package);
+                return Task.CompletedTask;
+            }));
+            toolbar.PrimaryCommands.Add(Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => SaveMatrix(item.Cells, item.Name)));
+            if (workspace && item.CanReuse)
+            {
+                toolbar.SecondaryCommands.Add(Tool(T("Use as A", "送回 A", "A に設定"), Symbol.Add, () => { Use(model.A, item); return Task.CompletedTask; }));
+                toolbar.SecondaryCommands.Add(Tool(T("Use as B", "送回 B", "B に設定"), Symbol.Add, () => { Use(model.B, item); return Task.CompletedTask; }));
+            }
+            if (outputIndex == 0)
+                toolbar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result)));
+            block.Children.Add(toolbar);
+            string valuesId = outputIndex == 0 ? "result-values" : $"result-values-{outputIndex + 1}";
+            if (scalarResult)
+            {
+                var number = NumericLabel(item.Display[0][0]);
+                number.FontSize = 36;
+                number.TextWrapping = TextWrapping.Wrap;
+                AutomationProperties.SetAutomationId(number, valuesId);
+                block.Children.Add(number);
+            }
+            else AddPreview(block, item.Display, valuesId);
+        }
+        if (outputs.Children.Count > 1)
+        {
+            outputs.ColumnDefinitions.Add(new ColumnDefinition());
+            outputs.SizeChanged += (_, args) =>
+            {
+                int columns = Math.Min(outputs.Children.Count, args.NewSize.Width switch { >= 1050 => 3, >= 700 => 2, _ => 1 });
+                if (outputs.ColumnDefinitions.Count == columns) return;
+                outputs.ColumnDefinitions.Clear();
+                for (int column = 0; column < columns; column++) outputs.ColumnDefinitions.Add(new ColumnDefinition());
+                outputs.RowDefinitions.Clear();
+                for (int index = 0; index < outputs.Children.Count; index++)
+                {
+                    if (index % columns == 0) outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    var block = (FrameworkElement)outputs.Children[index];
+                    Grid.SetRow(block, index / columns);
+                    Grid.SetColumn(block, index % columns);
+                }
+            };
+        }
+        if (result.Steps.Length != 0)
+        {
+            var expander = new Expander
+            {
+                Header = $"{T("Calculation steps", "運算步驟", "途中式")} ({result.Steps.Length})",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetAutomationId(expander, "calculation-steps");
+            var details = Column();
+            var stepList = new Slider { Minimum = 1, Maximum = Math.Max(2, result.Steps.Length), Value = 1, StepFrequency = 1,
+                IsEnabled = result.Steps.Length > 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(stepList, T("Step number", "步驟編號", "ステップ番号"));
+            AutomationProperties.SetAutomationId(stepList, "step-number");
+            var snapshot = Column();
+            var stepHeading = Row();
+            var stepNumber = StudioVisuals.Mark("1");
+            var explanation = StudioVisuals.Section("");
+            explanation.VerticalAlignment = VerticalAlignment.Center;
+            stepHeading.Children.Add(stepNumber);
+            stepHeading.Children.Add(explanation);
+            void ShowStep(int index)
+            {
+                var item = result.Steps[index];
+                snapshot.Children.Clear();
+                ((TextBlock)stepNumber.Child).Text = $"{index + 1} / {result.Steps.Length}";
+                explanation.Text = StepName(item.Description);
+                AddPreview(snapshot, item.Snapshot.Display, "step-values");
+            }
+            stepList.ValueChanged += (_, a) => ShowStep((int)a.NewValue - 1);
+            details.Children.Add(stepHeading);
+            if (result.Steps.Length > 1) details.Children.Add(stepList);
+            details.Children.Add(snapshot);
+            expander.Expanding += (_, _) => { if (snapshot.Children.Count == 0) ShowStep(0); };
+            expander.Content = details;
+            panel.Children.Add(expander);
+        }
+        if (result.Outputs.Length == 0)
+            panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result)));
+    }
+
+    private string OutputName(string name) => name switch
+    {
+        "result" => T("Result matrix", "結果矩陣", "結果行列"),
+        "solution" => T("Particular solution", "特解", "特解"),
+        "null-space" => T("Null-space basis", "零空間基底", "零空間の基底"),
+        _ => name
+    };
+
+    private string StepName(string name) => name switch
+    {
+        "Start" => T("Start", "初始矩陣", "初期行列"),
+        "Result" => T("Result", "結果", "結果"),
+        _ => name
+    };
+
+    private void AddPreview(StackPanel parent, string[][] values, string id)
+    {
+        const int pageRows = 10, pageColumns = 8;
+        int row = 0, column = 0;
+        var grid = new Grid { ColumnSpacing = 17, RowSpacing = 7, Margin = new Thickness(8, 6, 8, 6) };
+        var board = StudioVisuals.Bracketed(grid);
+        var scrollContent = new Border { Child = board };
+        var output = new ScrollViewer
+        {
+            Content = scrollContent,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        output.LayoutUpdated += (_, _) =>
+        {
+            double clearance = output.ScrollableWidth > 0 ? 18 : 0;
+            if (scrollContent.Padding.Bottom != clearance)
+                scrollContent.Padding = new Thickness(0, 0, 0, clearance);
+        };
+        AutomationProperties.SetAutomationId(output, id);
+        AutomationProperties.SetName(output, T("Matrix values", "矩陣數值", "行列の値"));
+        var paging = Row();
+        var position = StudioVisuals.Caption("");
+        position.VerticalAlignment = VerticalAlignment.Center;
+        void Refresh()
+        {
+            grid.Children.Clear();
+            grid.ColumnDefinitions.Clear();
+            grid.RowDefinitions.Clear();
+            int lastRow = Math.Min(values.Length, row + pageRows);
+            int lastColumn = Math.Min(values[0].Length, column + pageColumns);
+            for (int c = column; c < lastColumn; c++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 32 });
+            for (int r = row; r < lastRow; r++)
+            {
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                for (int c = column; c < lastColumn; c++)
+                {
+                    var number = NumericLabel(values[r][c]);
+                    number.TextAlignment = TextAlignment.Right;
+                    number.TextTrimming = TextTrimming.CharacterEllipsis;
+                    number.MaxWidth = 320;
+                    ToolTipService.SetToolTip(number, values[r][c]);
+                    StudioVisuals.Place(grid, number, r - row, c - column);
+                }
+            }
+            position.Text = $"{row + 1}–{lastRow} / {values.Length}  ·  {column + 1}–{lastColumn} / {values[0].Length}";
+            if (paging.Children.Count == 0) return;
+            ((Button)paging.Children[0]).IsEnabled = row > 0;
+            ((Button)paging.Children[1]).IsEnabled = lastRow < values.Length;
+            ((Button)paging.Children[2]).IsEnabled = column > 0;
+            ((Button)paging.Children[3]).IsEnabled = lastColumn < values[0].Length;
+        }
+        parent.Children.Add(output);
+        if (values.Length > pageRows || values[0].Length > pageColumns)
+        {
+            foreach (var (icon, label, dy, dx) in new[]
+            {
+                ("\uE70E", T("Previous rows", "上一組列", "前の行"), -pageRows, 0),
+                ("\uE70D", T("Next rows", "下一組列", "次の行"), pageRows, 0),
+                ("\uE76B", T("Previous columns", "上一組行", "前の列"), 0, -pageColumns),
+                ("\uE76C", T("Next columns", "下一組行", "次の列"), 0, pageColumns)
+            })
+            {
+                var button = Command(label, () =>
+                {
+                    row = Math.Clamp(row + dy, 0, (values.Length - 1) / pageRows * pageRows);
+                    column = Math.Clamp(column + dx, 0, (values[0].Length - 1) / pageColumns * pageColumns);
+                    Refresh();
+                    output.ChangeView(0, null, null, true);
+                });
+                button.Content = StudioVisuals.Chevron(icon);
+                AutomationProperties.SetName(button, label);
+                ToolTipService.SetToolTip(button, label);
+                paging.Children.Add(button);
+            }
+            paging.Children.Add(position);
+            parent.Children.Add(paging);
+        }
+        Refresh();
+    }
+
+    private static TextBlock NumericLabel(string value) => new()
+    {
+        Text = value, FontFamily = (FontFamily)Application.Current.Resources["StudioNumberFont"],
+        FontSize = 16, IsTextSelectionEnabled = true
+    };
+
+    private void Use(MatrixEditorModel destination, ResultMatrix item)
+    {
+        destination.Replace(item.Cells);
+        (destination == model.A ? editorA : editorB)?.Refresh();
+    }
+
+    private void RenderHistory()
+    {
+        if (model.History.Count == 0)
+            ContentPanel.Children.Add(StudioVisuals.Surface(StudioVisuals.Caption(T("No calculations yet.", "目前沒有計算紀錄。", "計算履歴はありません。"))));
+        foreach (var (code, result) in model.History)
+        {
+            var details = Column();
+            var expander = new Expander { Header = text.Operation(code), Content = details, HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            expander.Expanding += (_, _) => { if (details.Children.Count == 0) RenderResultInto(details, result, code, false); };
+            ContentPanel.Children.Add(expander);
+        }
+    }
+
+    private void RenderSettings()
+    {
+        var fields = Column();
+        fields.Children.Add(StudioVisuals.Section(T("Appearance", "外觀", "外観")));
+        var appearance = Row();
+        string[] languages = ["system", "zh", "en", "ja"];
+        appearance.Children.Add(Choice(T("Language", "語言", "言語"),
+            [T("System", "跟隨系統", "システム設定"), "繁體中文", "English", "日本語"],
+            Array.IndexOf(languages, preferences.Language), i =>
+            {
+                preferences = preferences with { Language = languages[i] };
+                DispatcherQueue.TryEnqueue(ApplyPreferences);
+            }, "language"));
+        appearance.Children.Add(Choice(T("Theme", "主題", "テーマ"),
+            [T("System", "跟隨系統", "システム設定"), T("Light", "淺色", "ライト"), T("Dark", "深色", "ダーク")], preferences.Theme,
+            i => { preferences = preferences with { Theme = i }; DispatcherQueue.TryEnqueue(ApplyPreferences); }, "theme"));
+        fields.Children.Add(appearance);
+        var numbers = Column();
+        numbers.Children.Add(StudioVisuals.Section(T("Numeric display", "數值顯示", "数値表示")));
+        numbers.Children.Add(StudioVisuals.Caption(T("Sets the significant digits shown in new results.",
+            "設定新運算結果顯示的有效位數。", "新しい計算結果に表示する有効桁数を設定します。")));
+        var precision = new NumberBox
+        {
+            Header = T("Significant digits", "顯示有效位數", "有効桁数"), Minimum = 1, Maximum = 17,
+            Value = preferences.Precision, Width = 145, HorizontalAlignment = HorizontalAlignment.Left,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+        };
+        precision.ValueChanged += (_, args) => { if (args.NewValue is >= 1 and <= 17 && args.NewValue % 1 == 0) preferences = preferences with { Precision = (int)args.NewValue }; };
+        numbers.Children.Add(precision);
+        ContentPanel.Children.Add(StudioVisuals.Surface(fields));
+        ContentPanel.Children.Add(StudioVisuals.Surface(numbers));
+    }
+
+    private void RenderAbout()
+    {
+        var panel = Column();
+        panel.Children.Add(StudioVisuals.Section("Matrix Studio v0.1.0"));
+        panel.Children.Add(StudioVisuals.Caption("Kaido-MSVC"));
+        panel.Children.Add(Label(T("Offline matrix and linear algebra calculator. Project source is licensed under MIT.",
+            "可離線使用的矩陣與線性代數運算工具。專案原始碼採 MIT 授權。",
+            "オフライン対応の行列・線形代数計算ツールです。ソースコードは MIT ライセンスです。")));
+        panel.Children.Add(StudioVisuals.Caption(".NET 11  ·  FSharp.Core 11.0.101  ·  Math.NET Numerics 5.0.0  ·  Windows App SDK / WinUI 3 2.7.0"));
+        ContentPanel.Children.Add(StudioVisuals.Surface(panel));
+        var notices = Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-NOTICES.txt");
+        if (File.Exists(notices))
+        {
+            var license = Column();
+            license.Children.Add(StudioVisuals.Section(T("Third-party notices", "第三方授權聲明", "サードパーティ ライセンス")));
+            var noticeText = Label(MatrixFiles.ReadText(notices));
+            noticeText.IsTextSelectionEnabled = true;
+            noticeText.MaxWidth = 850;
+            noticeText.HorizontalAlignment = HorizontalAlignment.Left;
+            license.Children.Add(noticeText);
+            ContentPanel.Children.Add(StudioVisuals.Surface(license));
+        }
+    }
+
+    private async Task FileAction(Func<Task> action)
+    {
+        if (fileDialogActive) return;
+        fileDialogActive = true;
+        try { await action(); }
+        catch (Exception e) { Fail(e); }
+        finally { fileDialogActive = false; }
+    }
+
+    private async Task<string?> OpenPath(params string[] extensions)
+    {
+        var picker = new FileOpenPicker(AppWindow.Id);
+        foreach (string extension in extensions) picker.FileTypeFilter.Add(extension);
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
+    private async Task<string?> SavePath(string suggested, params string[] formats)
+    {
+        var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = suggested };
+        foreach (var format in formats) picker.FileTypeChoices.Add(format.ToUpperInvariant(), ["." + format]);
+        return (await picker.PickSaveFileAsync())?.Path;
+    }
+
+    private Task Import(MatrixEditorModel target) => FileAction(async () =>
+    {
+        var path = await OpenPath(".csv", ".tsv", ".json", ".txt");
+        if (path is null || closed) return;
+        var values = await Task.Run(() => MatrixFiles.Load(path));
+        if (closed) return;
+        target.Replace(values);
+        (target == model.A ? editorA : editorB)?.Refresh();
+        Message(T("Matrix imported.", "已匯入矩陣。", "行列を読み込みました。"), InfoBarSeverity.Success);
+    });
+
+    private Task ExportInput(MatrixEditorModel target) => SaveMatrix(Snapshot(target), "matrix");
+    private Task SaveMatrix(string[][] values, string name) => FileAction(async () =>
+    {
+        var path = await SavePath(name, "csv", "tsv", "json", "txt");
+        if (path is null || closed) return;
+        await Task.Run(() => MatrixFiles.WriteText(path, MatrixFiles.Format(values, Path.GetExtension(path).TrimStart('.')), true));
+        Message(T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"), InfoBarSeverity.Success);
+    });
+
+    private Task SaveReport(CalculationResult result) => FileAction(async () =>
+    {
+        var path = await SavePath("matrix-report", "txt", "json");
+        if (path is null || closed) return;
+        await Task.Run(() => MatrixFiles.WriteText(path, MatrixFiles.FormatReport(result, Path.GetExtension(path).TrimStart('.')), true));
+        Message(T("Report exported.", "已匯出報告。", "レポートを保存しました。"), InfoBarSeverity.Success);
+    });
+
+    private Task SaveWorkspace() => FileAction(async () =>
+    {
+        var path = await SavePath("workspace", "matrixstudio");
+        if (path is null || closed) return;
+        var snapshot = new WorkspaceFile(1, Snapshot(model.A), Snapshot(model.B),
+            mode == ArithmeticMode.Exact ? "exact" : "float", operation,
+            new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps));
+        await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path, snapshot));
+        Message(T("Workspace saved.", "已儲存工作區。", "ワークスペースを保存しました。"), InfoBarSeverity.Success);
+    });
+
+    private Task LoadWorkspace() => FileAction(async () =>
+    {
+        if (model.IsBusy) throw new InvalidOperationException("Wait for the current calculation before loading a workspace.");
+        var path = await OpenPath(".matrixstudio");
+        if (path is null || closed) return;
+        var saved = await Task.Run(() => WorkspaceViewModel.ReadWorkspace(path));
+        if (closed || model.IsBusy) return;
+        model.A.Replace(saved.A);
+        model.B.Replace(saved.B);
+        model.Result = null;
+        mode = saved.Mode == "exact" ? ArithmeticMode.Exact : ArithmeticMode.Float;
+        page = new[] { "matrix", "vector", "equation", "decomposition" }.First(id => Operations(id).Contains(saved.Operation));
+        operation = saved.Operation;
+        if (saved.Options is { } settings)
+        {
+            (scalar, exponent, rows, columns) = (settings.Scalar, settings.Exponent, settings.Rows, settings.Columns);
+            (minimum, maximum, seed, tolerance, steps) = (settings.Minimum, settings.Maximum, settings.Seed, settings.Tolerance, settings.ShowSteps);
+        }
+        SelectCurrentPage();
+        Render();
+        Message(T("Workspace loaded.", "已載入工作區。", "ワークスペースを開きました。"), InfoBarSeverity.Success);
+    });
+
+    private string LocalizeMessage(string message) => message switch
+    {
+        "Relative residual exceeds the requested tolerance." =>
+            T(message, "相對殘差超過指定容差。", "相対残差が指定された許容誤差を超えています。"),
+        "The matrix is ill-conditioned at the selected tolerance." =>
+            T(message, "在指定容差下，矩陣的條件數偏高。", "選択した許容誤差に対して、行列の条件数が大きくなっています。"),
+        "The matrix is singular at the selected tolerance." or "The matrix is singular." =>
+            T(message, "矩陣為奇異矩陣，無法求反矩陣。", "行列が特異なため、逆行列を求められません。"),
+        "The matrix is numerically rank deficient. Its condition number is unbounded at this tolerance." =>
+            T(message, "矩陣在指定容差下秩不足，條件數視為無窮大。", "指定された許容誤差で行列の階数が不足しており、条件数は無限大です。"),
+        "Expected a finite number in invariant format." =>
+            T(message, "請輸入有限數值，小數點使用半形句點。", "有限の数値を入力してください。小数点にはピリオドを使用します。"),
+        "A fraction cannot have a zero denominator." =>
+            T(message, "分母不可為零。", "分母を 0 にすることはできません。"),
+        _ => message
+    };
+
+    private void Fail(Exception error) => Message(LocalizeMessage(error.Message), InfoBarSeverity.Error);
+    private void Message(string message, InfoBarSeverity severity)
+    {
+        if (closed) return;
+        Status.Message = message;
+        Status.Severity = severity;
+        Status.IsOpen = true;
+    }
+}

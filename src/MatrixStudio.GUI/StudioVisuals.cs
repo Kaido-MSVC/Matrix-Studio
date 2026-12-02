@@ -1,0 +1,68 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace MatrixStudio.Gui;
+
+internal static class StudioVisuals
+{
+    public static Style Style(string key) => (Style)Application.Current.Resources[key];
+
+    public static TextBlock Section(string text) => new() { Text = text, Style = Style("StudioSectionStyle") };
+    public static TextBlock Caption(string text) => new() { Text = text, Style = Style("StudioCaptionStyle") };
+    public static Border Surface(UIElement child) => new() { Child = child, Style = Style("StudioCardStyle") };
+
+    public static Border Mark(string value) => new()
+    {
+        Style = Style("StudioMarkStyle"),
+        Child = new TextBlock { Text = value, Style = Style("StudioMarkTextStyle") },
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    public static CommandBar Toolbar() => new()
+    {
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        DefaultLabelPosition = CommandBarDefaultLabelPosition.Collapsed,
+        ClosedDisplayMode = AppBarClosedDisplayMode.Compact
+    };
+
+    public static AppBarButton Tool(string label, Symbol icon, string? id = null)
+    {
+        var button = new AppBarButton { Label = label, Icon = new SymbolIcon(icon), IsCompact = true, MinWidth = 40 };
+        AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, label);
+        if (id is not null) AutomationProperties.SetAutomationId(button, id);
+        return button;
+    }
+
+    public static Border Bracketed(Grid numbers, Grid? columnHeaders = null, Grid? rowHeaders = null)
+    {
+        var layout = new Grid { ColumnSpacing = 5, RowSpacing = 3 };
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        if (columnHeaders is not null) Place(layout, columnHeaders, 0, 2);
+        if (rowHeaders is not null) Place(layout, rowHeaders, 1, 0);
+        Place(layout, new Border { Style = Style("StudioBracketStyle"), BorderThickness = new Thickness(2, 2, 0, 2) }, 1, 1);
+        Place(layout, numbers, 1, 2);
+        Place(layout, new Border { Style = Style("StudioBracketStyle"), BorderThickness = new Thickness(0, 2, 2, 2) }, 1, 3);
+        return new Border { Style = Style("StudioBoardStyle"), Child = layout };
+    }
+
+    public static FontIcon Chevron(string glyph) => new()
+    {
+        FontFamily = new FontFamily("Segoe Fluent Icons"), Glyph = glyph, FontSize = 12
+    };
+
+    public static void Place(Grid grid, FrameworkElement child, int row, int column)
+    {
+        Grid.SetRow(child, row);
+        Grid.SetColumn(child, column);
+        grid.Children.Add(child);
+    }
+}

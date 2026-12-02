@@ -1,0 +1,36 @@
+Matrix Studio v0.1.0 — Third-party notices / 第三方授權
+
+Matrix Studio 著作權為 2026 Kaido-MSVC，自有原始碼採 MIT。下列第三方檔案各自依原授權散布，完整聲明附於 licenses/。
+
+.NET Runtime 11.0.0 x64（含 apphost）— Microsoft 與貢獻者。NuGet 套件標示 MIT，隨附 MIT 與原廠第三方聲明。Windows 版 .NET 的檔案級授權另列下方。
+https://github.com/dotnet/runtime/tree/v11.0.0
+FSharp.Core 11.0.101 — Microsoft 與貢獻者，MIT
+https://www.nuget.org/packages/FSharp.Core/11.0.101
+Math.NET Numerics 5.0.0 — Math.NET，MIT
+https://github.com/mathnet/mathnet-numerics/tree/v5.0.0
+
+GUI 額外包含以下元件。
+Windows App SDK 2.7.0 — Microsoft。WinUI、Foundation、InteractiveExperiences、Base 與 DWrite 的 NuGet 實際輸出及原廠授權、聲明。
+https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads
+Windows SDK .NET — Microsoft。Microsoft.Windows.SDK.NET.dll 與 WinRT.Runtime.dll 均使用 NuGet 原始二進位檔。候選檔的 SHA-256 分別相符於 Microsoft.Windows.SDK.NET.Ref 10.0.26100.86 的 lib/net8.0 和 10.0.26100.87 的 lib/net9.0。Windows SDK 官方 REDIST 頁面說明 SDK.NET.Ref 檔案可依條款隨應用程式未修改散布。該頁列舉的 WinRT.Runtime.dll 路徑為 net6.0 與 net8.0，未列本次實際使用的 net9.0 路徑。公開散布前仍要核對新版路徑是否由該條款涵蓋。
+https://learn.microsoft.com/legal/windows-sdk/license
+https://learn.microsoft.com/legal/windows-sdk/redist
+Microsoft WebView2 SDK 1.0.3719.77 — Microsoft。WinUI 傳遞相依的元件及 x64 載入器符合原廠檔案，採套件所附 BSD 授權與第三方聲明。應用程式沒有 WebView 控制項，候選未包含 WebView2 瀏覽器執行階段。
+https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77
+
+安裝程式使用 WiX 7.0.1 / WixToolset.UI.wixext 7.0.1。WiX 原始碼採 MS-RL，建置工具二進位檔另有 OSMF EULA。若安裝程式內嵌 WiX 程式碼，按 MS-RL 提供對應原始碼與授權。對應原始碼位於下列固定版本。
+https://github.com/wixtoolset/wix/tree/v7.0.1
+https://docs.firegiant.com/wix/osmf/
+
+建置使用 .NET SDK 11.0.100、MSTest 4.5.3（MIT）、Windows SDK BuildTools 10.0.28000.2957 及 BuildTools.MSIX。測試與建置工具沒有放入 Release 執行目錄。WinUI 範本衍生的應用程式資訊清單附 MIT 聲明。圖示為本專案自製，介面使用作業系統字型。
+https://github.com/microsoft/testfx
+
+Windows App SDK §3 與 Windows SDK §2(a) 給予所列二進位元件的條件式散布權。散布者須要求下游散布者與外部使用者同意具同等保護的條款。組合 Portable ZIP 隨附原廠條款。公開下載的接受流程與下游散布義務仍待確認。
+https://github.com/microsoft/WindowsAppSDK/discussions/6847
+
+兩份 ZIP 與英文 MSI 均含 coreclr.dll 和 Microsoft.DiaSymReader.Native.amd64.dll。檔案與已安裝的 Microsoft .NET 11.0.0 Windows x64 執行階段以及原始執行階段 NuGet 套件的 SHA-256 相符。Microsoft 的 Windows 授權清單將這兩個檔案列於 .NET Library License。NuGet 的套件層級 MIT 標示與檔案層級條款應一併核對。兩份 ZIP 和 MSI 的 licenses/DotNet-11.0.0-Library-License.txt 保留 .NET 11.0.0 建置來源的原文。該條款的下游散布者及外部使用者同意要求也適用於 CLI-only。
+https://github.com/dotnet/core/blob/main/license-information-windows.md
+https://dotnet.microsoft.com/en-us/dotnet_library_license.htm
+https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/installer/pkg/LICENSE-MSFT.TXT
+
+英文 MSI 的完整安裝精靈在「下一步」前要求接受 Windows App SDK、Windows SDK 和 .NET Library 條款。ZIP 解壓及 MSI 的無介面部署無法提供精靈中的同意步驟。使用或再散布隨附元件前，請閱讀並同意適用條款。這些散布路徑及下游散布者應採用的同意方式仍有未確定之處。

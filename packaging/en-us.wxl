@@ -1,0 +1,8 @@
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="en-US" Codepage="1252">
+  <String Id="Downgrade" Value="A newer version of Matrix Studio is already installed." />
+  <String Id="RequiresWindows" Value="Matrix Studio requires 64-bit Windows 11." />
+  <String Id="InvalidPath" Value="Choose an application folder on a local drive outside the Windows system directory." />
+  <String Id="MainFeature" Value="Matrix Studio graphical app and command-line tool." />
+  <String Id="DesktopFeature" Value="Desktop shortcut" />
+  <String Id="DesktopDescription" Value="Add a Matrix Studio shortcut to the desktop." />
+</WixLocalization>

@@ -1,0 +1,336 @@
+namespace MatrixStudio.Core
+
+open System
+open System.Numerics
+open System.Threading
+open MathNet.Numerics.LinearAlgebra
+open MathNet.Numerics.LinearAlgebra.Double
+open MathNet.Numerics.LinearAlgebra.Factorization
+
+module internal Numeric =
+    let maxAbs (a: Matrix<double>) =
+        a.Enumerate() |> Seq.fold (fun current value -> max current (abs value)) 0.0
+
+    let vector (a: Matrix<double>) =
+        if a.ColumnCount = 1 then a.Column(0)
+        elif a.RowCount = 1 then a.Row(0)
+        else Limits.fail "Expected a row or column vector."
+
+    let generator (request: CalculationRequest) =
+        let rows, cols = request.Rows, request.Columns
+        let checkSquare () = Limits.square rows cols
+        let generate f = DenseMatrix.Create(rows, cols, Func<int,int,double>(f)) :> Matrix<double>
+        Limits.dimensions false rows cols
+        let rng = if request.Seed.HasValue then Random(request.Seed.Value) else Random.Shared
+        let next () =
+            let minValue, maxValue = request.Minimum, request.Maximum
+            if not (Double.IsFinite minValue && Double.IsFinite maxValue) || minValue > maxValue then
+                Limits.fail "Expected a finite minimum no greater than the maximum."
+            let t = rng.NextDouble()
+            if minValue = maxValue then minValue else (1.0 - t) * minValue + t * maxValue
+        match request.Operation with
+        | "zeros" -> generate (fun _ _ -> 0.0)
+        | "ones" -> generate (fun _ _ -> 1.0)
+        | "identity" -> checkSquare (); generate (fun r c -> if r = c then 1.0 else 0.0)
+        | "hilbert" -> generate (fun r c -> 1.0 / double (r + c + 1))
+        | "diagonal" ->
+            let diagonal = Limits.read false Limits.parseFloat request.A |> DenseMatrix.OfArray |> vector
+            if diagonal.Count <> min rows cols then Limits.fail "The input vector must match the diagonal length."
+            generate (fun r c -> if r = c then diagonal[r] else 0.0)
+        | "random" -> generate (fun _ _ -> next ())
+        | "symmetric" ->
+            checkSquare ()
+            let result = generate (fun r c -> if r <= c then next () else 0.0)
+            for r in 0 .. rows - 1 do
+                for c in 0 .. r - 1 do result[r,c] <- result[c,r]
+            result
+        | "upper" -> generate (fun r c -> if r <= c then next () else 0.0)
+        | "lower" -> generate (fun r c -> if r >= c then next () else 0.0)
+        | _ -> Limits.fail "Unknown matrix generator."
+
+    let run (request: CalculationRequest) (token: CancellationToken) =
+        let format v =
+            if not (Double.IsFinite v) then Limits.fail "Arithmetic produced an out-of-range result."
+            Limits.roundTrip v
+        let pretty = Limits.display request.Precision
+        let field =
+            { Zero = 0.0; One = 1.0; Add = (+); Subtract = (-); Multiply = (*); Divide = (/)
+              Score = abs; Format = format; Pretty = pretty }
+        let trace = Trace(field, request.ShowSteps, token)
+        let output name (data: Matrix<double>) = Limits.output name format pretty (data.ToArray())
+        let outputArray name = Limits.output name format pretty
+        let outputVector name (v: Vector<double>) = outputArray name (Array2D.init v.Count 1 (fun r _ -> v[r]))
+        let result status residual outputs =
+            if residual |> Option.exists (fun v -> not (Double.IsFinite v) || v > 100.0 * request.Tolerance) then
+                trace.Warn("Relative residual exceeds the requested tolerance.")
+            let reported =
+                match residual with
+                | Some v when Double.IsFinite v -> Nullable(v)
+                | _ -> Nullable()
+            CalculationResult(outputs, trace.Steps, status, reported, trace.Warnings)
+        let simple outputs = result "" None outputs
+        let matrix value = simple [| output "result" value |]
+        let scalar value = simple [| outputArray "result" (array2D [[value]]) |]
+        let a = lazy (Limits.read false Limits.parseFloat request.A |> DenseMatrix.OfArray :> Matrix<double>)
+        let b = lazy (Limits.read false Limits.parseFloat request.B |> DenseMatrix.OfArray :> Matrix<double>)
+        let square (value: Matrix<double>) = Limits.square value.RowCount value.ColumnCount
+        let same (x: Matrix<double>) (y: Matrix<double>) =
+            if x.RowCount <> y.RowCount || x.ColumnCount <> y.ColumnCount then Limits.fail "Matrix dimensions must match."
+        let normalizeScale (value: Matrix<double>) =
+            let scale = maxAbs value
+            if scale = 0.0 then value, 1.0
+            else value.Map(fun v -> v / scale), scale
+        let relative (actual: Matrix<double>) (expected: Matrix<double>) =
+            let scale = maxAbs expected
+            if scale = 0.0 then actual.FrobeniusNorm()
+            else
+                let scaled = expected.Map(fun value -> value / scale)
+                let error = (actual.Map(fun value -> value / scale) - scaled).FrobeniusNorm()
+                error / scaled.FrobeniusNorm()
+        let relativeByColumn (actual: Matrix<double>) (expected: Matrix<double>) =
+            seq { for c in 0 .. expected.ColumnCount - 1 ->
+                      relative (actual.SubMatrix(0, actual.RowCount, c, 1)) (expected.SubMatrix(0, expected.RowCount, c, 1)) }
+            |> Seq.max
+        let sizeOfSvd (x: Matrix<double>) =
+            Limits.dimensions false x.RowCount x.RowCount
+            Limits.dimensions false x.ColumnCount x.ColumnCount
+        let fullQr (x: Matrix<double>) =
+            let rows = x.RowCount
+            Limits.dimensions false rows rows
+            if rows >= x.ColumnCount then
+                let f = x.QR(QRMethod.Full)
+                f.Q, f.R
+            else
+                // Math.NET requires at least as many rows as columns. Factor the
+                // leading square block, then apply the same Q to the remaining columns.
+                let f = x.SubMatrix(0, rows, 0, rows).QR(QRMethod.Full)
+                let transformed = f.Q.TransposeThisAndMultiply(x)
+                for r in 0 .. rows - 1 do
+                    for c in 0 .. rows - 1 do transformed[r,c] <- f.R[r,c]
+                f.Q, transformed
+        let threshold (s: Svd<double>) = s.S[0] * request.Tolerance
+        let rankOf (s: Svd<double>) = s.S |> Seq.filter (fun x -> x > threshold s) |> Seq.length
+        let invert (x: Matrix<double>) showSteps =
+            square x
+            let norm, scale = normalizeScale x
+            let svd = norm.Svd(false)
+            if rankOf svd <> x.RowCount then Limits.fail "The matrix is singular at the selected tolerance."
+            if svd.S[svd.S.Count-1] < svd.S[0] * sqrt request.Tolerance then
+                trace.Warn("The matrix is ill-conditioned at the selected tolerance.")
+            if showSteps && x.RowCount <= 11 then
+                let one = Elimination.identity field x.RowCount
+                let reduced, pivots, _ = Elimination.reduce field trace true (request.Tolerance * scale) x.ColumnCount (Elimination.augment (x.ToArray()) one)
+                if pivots.Length <> x.RowCount then Limits.fail "Elimination found a singular pivot at the selected tolerance."
+                Elimination.slice x.RowCount x.ColumnCount x.ColumnCount reduced |> DenseMatrix.OfArray :> Matrix<double>
+            else
+                if showSteps then trace.Warn("Inverse steps are available for matrices up to 11 × 11.")
+                norm.Inverse().Map(fun v -> v / scale)
+        let sumsForTrace operation (x: Matrix<double>) (y: Matrix<double>) =
+            same x y
+            if request.ShowSteps then
+                trace.Record("A", x.ToArray())
+                trace.Record("B", y.ToArray())
+            let answer = operation x y
+            if request.ShowSteps then trace.Record("Result", (answer : Matrix<double>).ToArray())
+            answer
+        let multiply (x: Matrix<double>) (y: Matrix<double>) =
+            if x.ColumnCount <> y.RowCount then Limits.fail "A columns must equal B rows."
+            Limits.dimensions false x.RowCount y.ColumnCount
+            if request.ShowSteps && x.RowCount * y.ColumnCount <= 256 then
+                let data = Array2D.zeroCreate x.RowCount y.ColumnCount
+                for r in 0 .. x.RowCount-1 do
+                    for c in 0 .. y.ColumnCount-1 do
+                        data[r,c] <- x.Row(r).DotProduct(y.Column(c))
+                        trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data)
+                DenseMatrix.OfArray data :> Matrix<double>
+            else
+                if request.ShowSteps then trace.Warn("Multiplication steps are available for up to 256 output cells.")
+                x * y
+        let solveWithSvd leastSquares (x: Matrix<double>) (y: Matrix<double>) =
+            if x.RowCount <> y.RowCount then Limits.fail "A and B must have the same number of rows."
+            sizeOfSvd x
+            Limits.dimensions false x.ColumnCount y.ColumnCount
+            let xNorm, xScale = normalizeScale x
+            let scales = Array.init y.ColumnCount (fun c ->
+                let scale = y.Column(c).InfinityNorm()
+                if scale = 0.0 then 1.0 else scale)
+            let yNorm = DenseMatrix.Create(y.RowCount, y.ColumnCount, Func<int,int,double>(fun r c -> y[r,c] / scales[c]))
+            let svd = xNorm.Svd(true)
+            token.ThrowIfCancellationRequested()
+            let n = x.ColumnCount
+            let rank = rankOf svd
+            let v = svd.VT.Transpose()
+            let transformed = svd.U.TransposeThisAndMultiply yNorm
+            let weights = DenseMatrix.Create(n, y.ColumnCount, Func<int,int,double>(fun i j ->
+                if i < rank then transformed[i,j] / svd.S[i] else 0.0))
+            let normalizedSolution = v * weights
+            let error = relativeByColumn (xNorm * normalizedSolution) yNorm
+            if not (Double.IsFinite error) then Limits.fail "Numerical solve produced a non-finite residual."
+            elif not leastSquares && error > request.Tolerance * 10.0 then result "inconsistent" (Some error) [||]
+            else
+                let answer = normalizedSolution.MapIndexed(fun _ c value ->
+                    if value = 0.0 then 0.0
+                    else
+                        let yScale = scales[c]
+                        let exponent = Math.ILogB(yScale) - Math.ILogB(xScale)
+                        let ratio = Math.ScaleB(yScale, -Math.ILogB(yScale)) / Math.ScaleB(xScale, -Math.ILogB(xScale))
+                        let valueExponent = Math.ILogB(abs value)
+                        Math.ScaleB(Math.ScaleB(value, -valueExponent) * ratio, valueExponent + exponent))
+                let outputs =
+                    if rank = n || leastSquares then [| output "solution" answer |]
+                    else [| output "solution" answer; output "null-space" (v.SubMatrix(0,n,rank,n-rank)) |]
+                let status = if leastSquares then "least-squares" elif rank = n then "unique" else "infinite"
+                result status (Some error) outputs
+
+        match request.Operation with
+        | "zeros" | "ones" | "identity" | "diagonal" | "random" | "symmetric" | "upper" | "lower" | "hilbert" ->
+            generator request |> matrix
+        | "add" -> sumsForTrace (+) a.Value b.Value |> matrix
+        | "subtract" -> sumsForTrace (-) a.Value b.Value |> matrix
+        | "multiply" -> multiply a.Value b.Value |> matrix
+        | "hadamard" -> same a.Value b.Value; a.Value.PointwiseMultiply(b.Value) |> matrix
+        | "kronecker" ->
+            let x, y = a.Value, b.Value
+            Limits.dimensions false (x.RowCount * y.RowCount) (x.ColumnCount * y.ColumnCount)
+            x.KroneckerProduct(y) |> matrix
+        | "scale" -> a.Value.Multiply(Limits.parseFloat request.Scalar) |> matrix
+        | "divide" ->
+            let factor = Limits.parseFloat request.Scalar
+            if factor = 0.0 then Limits.fail "Cannot divide by zero."
+            a.Value.Map(fun x -> x / factor) |> matrix
+        | "transpose" -> a.Value.Transpose() |> matrix
+        | "inverse" ->
+            let x = a.Value
+            let inv = invert x request.ShowSteps
+            let identity = DenseMatrix.CreateIdentity(x.RowCount)
+            result "" (Some (relative (x * inv) identity)) [| output "result" inv |]
+        | "power" ->
+            let x = a.Value
+            square x
+            let rec power (factor: Matrix<double>) exp (acc: Matrix<double>) =
+                token.ThrowIfCancellationRequested()
+                if exp = 0L then acc
+                else
+                    let next = if exp % 2L = 1L then acc * factor else acc
+                    if exp = 1L then next else power (factor * factor) (exp / 2L) next
+            let start = if request.Exponent < 0 then invert x false else x
+            power start (abs (int64 request.Exponent)) (DenseMatrix.CreateIdentity(x.RowCount)) |> matrix
+        | "trace" -> square a.Value; a.Value.Trace() |> scalar
+        | "determinant" -> square a.Value; a.Value.Determinant() |> scalar
+        | "rank" -> let x, _ = normalizeScale a.Value in x.Svd(false) |> rankOf |> double |> scalar
+        | "condition" ->
+            let x, _ = normalizeScale a.Value
+            let s = x.Svd(false)
+            if rankOf s < s.S.Count then
+                trace.Warn("The matrix is numerically rank deficient. Its condition number is unbounded at this tolerance.")
+                simple [| ResultMatrix("result", [|[|"∞"|]|], [|[|"∞"|]|], false) |]
+            else s.ConditionNumber |> scalar
+        | "norm" | "norm-frobenius" -> a.Value.FrobeniusNorm() |> scalar
+        | "norm-1" -> a.Value.L1Norm() |> scalar
+        | "norm-2" -> a.Value.L2Norm() |> scalar
+        | "norm-inf" -> a.Value.InfinityNorm() |> scalar
+        | "pinv" ->
+            let x, scale = normalizeScale a.Value
+            sizeOfSvd x
+            let s = x.Svd(true)
+            let cutoff = threshold s
+            let diagonal = DenseMatrix.Create(x.ColumnCount, x.RowCount, Func<int,int,double>(fun i j ->
+                if i = j && s.S[i] > cutoff then 1.0 / s.S[i] else 0.0))
+            let inv = s.VT.TransposeThisAndMultiply(diagonal) * s.U.Transpose()
+            result "" (Some (relative (x * inv * x) x)) [| output "result" (inv.Map(fun v -> v / scale)) |]
+        | "ref" | "gaussian" | "rref" | "gauss-jordan" ->
+            let x = a.Value
+            let reduced = request.Operation = "rref" || request.Operation = "gauss-jordan"
+            let answer, _, _ = Elimination.reduce field trace reduced (request.Tolerance * maxAbs x) x.ColumnCount (x.ToArray())
+            simple [| outputArray "result" answer |]
+        | "solve" when request.ShowSteps && a.Value.RowCount * (a.Value.ColumnCount + b.Value.ColumnCount) <= 256 ->
+            let x, y = a.Value, b.Value
+            let xs = maxAbs x
+            let cols = x.ColumnCount
+            let reduced, pivots, _ = Elimination.reduce field trace true (request.Tolerance * xs) cols (Elimination.augment (x.ToArray()) (y.ToArray()))
+            let particular, basis = Elimination.solutions field reduced pivots cols y.ColumnCount
+            let error = relativeByColumn (x * DenseMatrix.OfArray particular) y
+            if not (Double.IsFinite error) then Limits.fail "Numerical elimination produced a non-finite residual."
+            elif error > 10.0 * request.Tolerance then result "inconsistent" (Some error) [||]
+            elif pivots.Length = cols then result "unique" (Some error) [| outputArray "solution" particular |]
+            else result "infinite" (Some error) [| outputArray "solution" particular; outputArray "null-space" basis |]
+        | "solve" ->
+            if request.ShowSteps then trace.Warn("Solve steps are available for up to 256 augmented cells.")
+            solveWithSvd false a.Value b.Value
+        | "least-squares" -> solveWithSvd true a.Value b.Value
+        | "lu" ->
+            let x = a.Value
+            square x
+            let f = x.LU()
+            let p = Matrix<double>.Build.DenseIdentity(x.RowCount)
+            p.PermuteRows(f.P)
+            result "" (Some (relative (f.L * f.U) (p * x))) [| output "P" p; output "L" f.L; output "U" f.U |]
+        | "qr" ->
+            let x = a.Value
+            let q, r = fullQr x
+            result "" (Some (relative (q * r) x)) [| output "Q" q; output "R" r |]
+        | "cholesky" ->
+            let x = a.Value
+            square x
+            if relative x (x.Transpose()) > request.Tolerance then Limits.fail "Cholesky requires a symmetric positive-definite matrix."
+            let f = x.Cholesky().Factor
+            result "" (Some (relative (f * f.Transpose()) x)) [| output "L" f |]
+        | "svd" ->
+            let x = a.Value
+            sizeOfSvd x
+            let f = x.Svd(true)
+            result "" (Some (relative (f.U * f.W * f.VT) x)) [| output "U" f.U; output "Σ" f.W; output "Vᵀ" f.VT |]
+        | "eigen" ->
+            let x = a.Value
+            square x
+            let f = x.Evd()
+            let n = x.RowCount
+            let vectors = f.EigenVectors
+            let error = relative (x * vectors) (vectors * f.D)
+            let complex formatter (value: Complex) =
+                if value.Imaginary = 0.0 then formatter value.Real
+                else
+                    let sign = if value.Imaginary >= 0.0 then "+" else ""
+                    $"{formatter value.Real}{sign}{formatter value.Imaginary}i"
+            let values formatter = Array.init n (fun r -> [|complex formatter f.EigenValues[r]|])
+            let data formatter = Array.init n (fun r -> Array.init n (fun c ->
+                let imaginary = f.EigenValues[c].Imaginary
+                if imaginary > 0.0 then complex formatter (Complex(vectors[r,c], vectors[r,c+1]))
+                elif imaginary < 0.0 then complex formatter (Complex(vectors[r,c-1], -vectors[r,c]))
+                else formatter vectors[r,c]))
+            result "" (Some error) [| ResultMatrix("λ", values format, values pretty, false); ResultMatrix("V", data format, data pretty, false) |]
+        | "orthogonalize" ->
+            let x = a.Value
+            let q, _ = fullQr x
+            matrix (q.SubMatrix(0, q.RowCount, 0, min x.RowCount x.ColumnCount))
+        | operation ->
+            let x = vector a.Value
+            let y = lazy (vector b.Value)
+            let vectorResult v = simple [| outputVector "result" v |]
+            let unit (v: Vector<double>) =
+                let maximum = v.Enumerate() |> Seq.fold (fun acc value -> max acc (abs value)) 0.0
+                if maximum = 0.0 then Limits.fail "A nonzero vector is required."
+                v.Map(fun value -> value / maximum).Normalize(2.0)
+            let sameLength () =
+                if x.Count <> y.Value.Count then Limits.fail "Vector lengths must match."
+            match operation with
+            | "vector-add" -> sameLength (); vectorResult (x + y.Value)
+            | "vector-subtract" -> sameLength (); vectorResult (x - y.Value)
+            | "vector-scale" -> vectorResult (x * Limits.parseFloat request.Scalar)
+            | "dot" -> sameLength (); x.DotProduct(y.Value) |> scalar
+            | "outer" ->
+                Limits.dimensions false x.Count y.Value.Count
+                x.OuterProduct(y.Value) |> matrix
+            | "cross" ->
+                let z = y.Value
+                if x.Count <> 3 || z.Count <> 3 then Limits.fail "Cross product requires two three-dimensional vectors."
+                let values = [| x[1]*z[2]-x[2]*z[1]; x[2]*z[0]-x[0]*z[2]; x[0]*z[1]-x[1]*z[0] |]
+                DenseVector.OfArray values |> vectorResult
+            | "length" -> x.L2Norm() |> scalar
+            | "normalize" -> unit x |> vectorResult
+            | "angle" -> sameLength (); (unit x).DotProduct(unit y.Value) |> (fun cosine -> acos (Math.Clamp(cosine,-1.0,1.0))) |> scalar
+            | "project" ->
+                sameLength ()
+                let direction = unit y.Value
+                vectorResult (direction * x.DotProduct(direction))
+            | _ -> Limits.fail "Unknown operation."

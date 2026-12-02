@@ -1,0 +1,176 @@
+module MatrixStudio.Cli.Program
+
+open System
+open System.Collections.Generic
+open System.Globalization
+open System.IO
+open System.Text
+open System.Text.Json
+open System.Threading
+open MatrixStudio.Core
+
+let private help () =
+    printfn "Matrix Studio v0.1.0"
+    printfn "Usage"
+    printfn "  matrixstudio-cli <operation> [--input A.csv | --a A.csv] [--b B.csv]"
+    printfn "  matrixstudio-cli <operation> --batch jobs.json"
+    printfn "  matrixstudio-cli --help | --version"
+    printfn "Operations"
+    printfn "  %s" (String.concat ", " MatrixEngine.Operations)
+    printfn "Options"
+    printfn "  --mode float|exact   --precision 1..17   --tolerance 1e-16..0.1"
+    printfn "  --scalar N   --exponent N   --rows N   --columns N"
+    printfn "  --min N   --max N   --seed N   --steps   --report"
+    printfn "  --format txt|csv|tsv|json   --output PATH   --force"
+    printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
+    printfn "  Batch-relative paths resolve from the batch file. Paths without output write to stdout."
+    printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
+
+let private parseArguments (args: string array) =
+    let flags = set ["--steps"; "--report"; "--force"]
+    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"]
+    let options = Dictionary<string,string>(StringComparer.Ordinal)
+    let mutable index = 0
+    while index < args.Length do
+        let key = args[index]
+        if not (flags.Contains key || values.Contains key) || options.ContainsKey key then
+            invalidArg "options" $"Unknown or duplicate option '{key}'."
+        if flags.Contains key then
+            options.Add(key, "")
+            index <- index + 1
+        else
+            if index+1 = args.Length || args[index+1].StartsWith("--", StringComparison.Ordinal) then
+                invalidArg "options" $"Missing value for '{key}'."
+            options.Add(key, args[index+1])
+            index <- index + 2
+    options
+
+let private run (operation: string) (options: Dictionary<string,string>) (token: CancellationToken) =
+    let get key fallback =
+        match options.TryGetValue key with
+        | true, v -> v
+        | _ -> fallback
+    let has key = options.ContainsKey key
+    let culture = CultureInfo.InvariantCulture
+    let intOption key fallback =
+        match Int32.TryParse(get key fallback, NumberStyles.Integer, culture) with
+        | true, value -> value
+        | _ -> invalidArg key "Expected an integer."
+    let realOption key fallback =
+        match Double.TryParse(get key fallback, NumberStyles.Float, culture) with
+        | true, value when Double.IsFinite value -> value
+        | _ -> invalidArg key "Expected a finite number."
+    if has "--input" && has "--a" then invalidArg "options" "Specify only one of --input and --a."
+    if has "--batch" && (has "--input" || has "--a" || has "--b" || has "--output") then
+        invalidArg "--batch" "Set a, b and output in each batch job."
+    let mode =
+        match get "--mode" "float" with
+        | "float" -> ArithmeticMode.Float
+        | "exact" -> ArithmeticMode.Exact
+        | _ -> invalidArg "--mode" "Expected float or exact."
+    let format = (get "--format" "txt").ToLowerInvariant()
+    if not (Array.contains format [|"txt";"csv";"tsv";"json"|]) then invalidArg "--format" "Unknown output format."
+    let report = has "--report" || has "--steps"
+    if report && (format = "csv" || format = "tsv") then invalidArg "--format" "Reports use TXT or JSON."
+    let precision = intOption "--precision" "10"
+    let tolerance = realOption "--tolerance" "1e-12"
+    let scalar = get "--scalar" "1"
+    let exponent = intOption "--exponent" "2"
+    let rows = intOption "--rows" "3"
+    let columns = intOption "--columns" "3"
+    let minValue = realOption "--min" "0"
+    let maxValue = realOption "--max" "1"
+    let seed = if has "--seed" then Nullable(intOption "--seed" "0") else Nullable()
+    let requiresA, requiresB = MatrixEngine.RequiresA(operation), MatrixEngine.RequiresB(operation)
+    let comparePath path1 path2 =
+        String.Equals(Path.GetFullPath(path1), Path.GetFullPath(path2), StringComparison.OrdinalIgnoreCase)
+    let jobs =
+        if has "--batch" then
+            let path = get "--batch" ""
+            let directory = Path.GetDirectoryName(Path.GetFullPath(path))
+            use doc = JsonDocument.Parse(MatrixFiles.ReadText path, JsonDocumentOptions(MaxDepth = 4))
+            let root = doc.RootElement
+            if root.ValueKind <> JsonValueKind.Array || root.GetArrayLength() < 1 || root.GetArrayLength() > 100 then
+                invalidArg "--batch" "Expected an array of one to 100 jobs."
+            [| for job in root.EnumerateArray() do
+                   if job.ValueKind <> JsonValueKind.Object then invalidArg "--batch" "Expected a JSON object."
+                   let read key =
+                       match job.TryGetProperty(key: string) with
+                       | true, value when value.ValueKind = JsonValueKind.String -> Path.GetFullPath(value.GetString(), directory)
+                       | true, _ -> invalidArg "--batch" $"Expected a path string for {key}."
+                       | _ -> ""
+                   yield read "a", read "b", read "output" |]
+        else [| get "--a" (get "--input" ""), get "--b" "", get "--output" "" |]
+    let allInputs =
+        Array.append [|get "--batch" ""|] (jobs |> Array.collect (fun (a,b,_) -> [|a;b|]))
+        |> Array.filter (fun p -> p <> "")
+    let destinations = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    for ap,bp,op in jobs do
+        if requiresA && ap = "" then invalidArg "--a" "This operation requires input A."
+        if requiresB && bp = "" then invalidArg "--b" "This operation requires input B."
+        if op <> "" && ((allInputs |> Array.exists (comparePath op)) || not (destinations.Add(Path.GetFullPath op))) then
+            invalidArg "--output" "The output must differ from all inputs and other outputs."
+    let mutable code = 0
+    let writeOutput path content =
+        if not (has "--force") then MatrixFiles.WriteText(path, content, false)
+        else
+            // Hold Windows file handles without delete sharing so an alternate
+            // path cannot replace any input while exporting a batch.
+            let protectedInputs = ResizeArray<FileStream>()
+            try
+                for input in allInputs |> Array.distinct do
+                    if File.Exists input then
+                        protectedInputs.Add(File.Open(input, FileMode.Open, FileAccess.Read, FileShare.Read))
+                MatrixFiles.WriteText(path, content, true)
+            finally
+                for stream in protectedInputs do stream.Dispose()
+    for ap,bp,op in jobs do
+        token.ThrowIfCancellationRequested()
+        try
+            let load path =
+                if path = "" then [||]
+                else
+                    try MatrixFiles.Load(path)
+                    with :? ArgumentException as error -> raise (InvalidDataException(error.Message, error))
+            let request =
+                CalculationRequest(Operation = operation, Mode = mode, A = load ap, B = load bp, Precision = precision,
+                    Tolerance = tolerance, Scalar = scalar, Exponent = exponent, Rows = rows, Columns = columns,
+                    Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps")
+            let result = MatrixEngine.Calculate(request, token)
+            let content =
+                if report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format)
+                else
+                    let item = result.Outputs[0]
+                    MatrixFiles.Format((if format = "txt" then item.Display else item.Cells), format)
+            if not report then
+                if result.Status <> "" then eprintfn "%s" result.Status
+                for warning in result.Warnings do eprintfn "Warning: %s" warning
+                if result.RelativeResidual.HasValue then eprintfn "Relative residual = %.4g" result.RelativeResidual.Value
+            if op = "" then Console.WriteLine(content)
+            else writeOutput op content
+        with
+        | :? IOException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e ->
+            eprintfn "%s" e.Message
+            code <- max code 3
+        | :? ArgumentException | :? ArithmeticException | :? InvalidOperationException as e ->
+            eprintfn "%s" e.Message
+            code <- max code 4
+    code
+
+[<EntryPoint>]
+let main args =
+    Console.InputEncoding <- UTF8Encoding(false)
+    Console.OutputEncoding <- UTF8Encoding(false)
+    use cancel = new CancellationTokenSource()
+    Console.CancelKeyPress.Add(fun args -> args.Cancel <- true; cancel.Cancel())
+    try
+        match args with
+        | [||] | [|"--help"|] -> help (); 0
+        | [|"--version"|] -> printfn "Matrix Studio v0.1.0"; 0
+        | _ when args.Length = 2 && args[1] = "--help" && Array.contains args[0] MatrixEngine.Operations -> help (); 0
+        | _ when Array.contains args[0] MatrixEngine.Operations -> run args[0] (parseArguments args[1..]) cancel.Token
+        | _ -> invalidArg "operation" "Unknown operation. Run --help for usage."
+    with
+    | :? OperationCanceledException -> 130
+    | :? IOException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e -> eprintfn "%s" e.Message; 3
+    | :? ArgumentException as e -> eprintfn "%s" e.Message; 2

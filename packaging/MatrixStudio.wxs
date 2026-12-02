@@ -1,0 +1,65 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Matrix Studio" Manufacturer="Kaido-MSVC" Version="0.1.0" Language="1033"
+           Scope="perMachine" ProductCode="6886B839-A6FF-41A3-BFFC-9BFD994DDB83"
+           UpgradeCode="47A721D2-0F44-4E09-8DB2-FA38534BB46A">
+    <MajorUpgrade DowngradeErrorMessage="!(loc.Downgrade)" Schedule="afterInstallInitialize" />
+    <Property Id="WINDOWSBUILDNUMBER" Secure="yes">
+      <RegistrySearch Id="BuildNumberSearch" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND WINDOWSBUILDNUMBER &gt;= 22000)" Message="!(loc.RequiresWindows)" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="MatrixStudio.exe" SourceFile="!(bindpath.payload)\GUI\MatrixStudio.exe" />
+    <Property Id="ARPPRODUCTICON" Value="MatrixStudio.exe" />
+    <Property Id="PREVIOUSINSTALLDIR" Secure="yes">
+      <RegistrySearch Id="PreviousInstallPath" Root="HKLM" Key="Software\Kaido-MSVC\MatrixStudio"
+                      Name="InstallPath" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSINSTALLDIR]" Before="CostFinalize" Sequence="both"
+                 Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND PREVIOUSINSTALLDIR AND NOT INSTALLFOLDER" />
+    <CustomAction Id="RejectUnsafePath" Error="!(loc.InvalidPath)" />
+    <InstallExecuteSequence>
+      <Custom Action="RejectUnsafePath" Before="InstallInitialize"
+              Condition="NOT Installed AND (INSTALLFOLDER ~&gt;&gt; &quot;:\&quot; OR INSTALLFOLDER ~&lt;&lt; &quot;\\&quot; OR INSTALLFOLDER ~&lt;&lt; WindowsFolder)" />
+    </InstallExecuteSequence>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Matrix Studio">
+        <Directory Id="GUIDIR" Name="GUI" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+    <ComponentGroup Id="AppPayload" Directory="INSTALLFOLDER">
+      <Files Include="!(bindpath.payload)\**">
+        <Exclude Files="!(bindpath.payload)\GUI\MatrixStudio.exe" />
+      </Files>
+      <Component Id="GuiLauncher" Directory="GUIDIR" Guid="*">
+        <File Id="AppExe" Source="!(bindpath.payload)\GUI\MatrixStudio.exe" KeyPath="yes">
+          <Shortcut Id="StartShortcut" Directory="ProgramMenuFolder" Name="Matrix Studio" Advertise="yes" Icon="MatrixStudio.exe">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="KaidoMSVC.MatrixStudio" />
+          </Shortcut>
+        </File>
+      </Component>
+      <Component Id="SavedLocation" Guid="*">
+        <RegistryValue Root="HKLM" Key="Software\Kaido-MSVC\MatrixStudio" Name="InstallPath"
+                       Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <Component Id="DesktopLink" Directory="DesktopFolder" Guid="*">
+      <Shortcut Id="DesktopShortcut" Name="Matrix Studio" Target="[GUIDIR]MatrixStudio.exe" WorkingDirectory="GUIDIR" Icon="MatrixStudio.exe">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="KaidoMSVC.MatrixStudio" />
+      </Shortcut>
+      <RegistryValue Root="HKCU" Key="Software\Kaido-MSVC\MatrixStudio" Name="DesktopShortcut" Value="1" Type="integer" KeyPath="yes" />
+    </Component>
+    <Feature Id="Application" Title="Matrix Studio" Description="!(loc.MainFeature)" Level="1"
+             AllowAbsent="no" ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentGroupRef Id="AppPayload" />
+      <Feature Id="Desktop" Title="!(loc.DesktopFeature)" Description="!(loc.DesktopDescription)" Level="2">
+        <ComponentRef Id="DesktopLink" />
+      </Feature>
+    </Feature>
+    <ui:WixUI Id="WixUI_FeatureTree" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+  </Package>
+</Wix>
