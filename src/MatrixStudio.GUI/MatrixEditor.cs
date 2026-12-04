@@ -39,8 +39,13 @@ internal sealed class MatrixEditor : StackPanel
     private readonly Func<ArithmeticMode> mode;
     private readonly Func<int> precision;
     private readonly Func<string, string> localize;
-    private readonly StackPanel interpretation = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-    private readonly FontIcon interpretationIcon = new() { Glyph = "", FontSize = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+    // A grid, not a horizontal StackPanel: the text column has the editor's width, so a long message wraps.
+    // The gap is the icon's right margin, so text without the (collapsed) icon starts at the left edge.
+    private readonly Grid interpretation = new()
+    {
+        ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } }
+    };
+    private readonly FontIcon interpretationIcon = new() { Glyph = "", FontSize = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 6, 0) };
     private readonly TextBlock interpretationText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer debounce;
     private int firstRow, firstColumn, currentRow, currentColumn, anchorRow, anchorColumn;
@@ -170,6 +175,7 @@ internal sealed class MatrixEditor : StackPanel
         interpretationIcon.Style = StudioVisuals.Style("StudioErrorIconStyle");   // shown only for errors
         interpretationText.FontFamily = (FontFamily)Application.Current.Resources["StudioNumberFont"];
         interpretation.Children.Add(interpretationIcon);
+        Grid.SetColumn(interpretationText, 1);
         interpretation.Children.Add(interpretationText);
         interpretation.Visibility = Visibility.Collapsed;
         Identify(interpretationText, "interpretation");
