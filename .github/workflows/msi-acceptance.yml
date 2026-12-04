@@ -229,7 +229,7 @@ jobs:
             Assert-Equal "$stage EXE file version" $versionInfo.FileVersion "$version.0"
           }
           function Assert-Removed([string]$stage, [string]$code) {
-            Assert-Equal "$stage ProductCode state ($code)" ($installer.ProductState($code)) -1
+            Assert-Equal "$stage ProductCode state ($code)" ($installer.ProductState($code)) (-1)
             Assert-Equal "$stage ARP entry absent ($code)" (Test-Path -LiteralPath (Join-Path $arpRoot $code)) $false
           }
           function Assert-Shortcut([string]$stage) {
