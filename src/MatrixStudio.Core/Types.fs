@@ -79,7 +79,9 @@ module internal Limits =
 
     let output name format pretty (data: 'T[,]) =
         let map convert = Array.init (data.GetLength 0) (fun row -> Array.init (data.GetLength 1) (fun col -> convert data[row,col]))
-        ResultMatrix(name, map format, map pretty, true)
+        let cells = map format
+        // Exact mode passes one function for both: format each (possibly huge) fraction once; nobody writes to them.
+        ResultMatrix(name, cells, (if obj.ReferenceEquals(format, pretty) then cells else map pretty), true)
 
 type internal Rational private (numerator: BigInteger, denominator: BigInteger) =
     member _.Numerator = numerator

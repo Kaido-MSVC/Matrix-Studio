@@ -190,7 +190,7 @@ type MatrixFiles private () =
             // with white space ("2 pi", " 7") never matches numeric, so it is always quoted and ParseCells keeps
             // it in one piece even in a single column, where no Tab separates the cells.
             let safe (value: string) =
-                if numeric.IsMatch(value) && not (value.Contains('/')) then value
+                if not (value.Contains('/')) && numeric.IsMatch(value) then value   // cheap test first: long fractions skip the regex
                 else
                     let clean = value.Replace("\r", " ").Replace("\n", " ").Replace("\"", "\"\"")
                     "\"'" + clean + "\""

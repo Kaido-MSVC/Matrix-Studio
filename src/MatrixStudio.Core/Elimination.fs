@@ -1,6 +1,7 @@
 namespace MatrixStudio.Core
 
 open System
+open System.Numerics
 open System.Threading
 
 module internal Elimination =
@@ -51,6 +52,139 @@ module internal Elimination =
                     pivotRow <- pivotRow + 1
         a, pivots.ToArray(), swaps
 
+    /// State after fraction-free elimination: integer rows, pivot columns, the pivot value of each step, the factor
+    /// each row was scaled by (after swaps) and the swap count.
+    type Fractionless =
+        { Values: BigInteger[,]; Pivots: int array; PivotValues: BigInteger array; Scale: BigInteger array
+          Swaps: int; Reduced: bool }
+
+    /// Raised inside fractionFree when the integers grow past the limit (or, defensively, a division is not exact).
+    exception private Abandon
+
+    let private bounded (value: BigInteger) =
+        if value.GetBitLength() > 16384L then raise Abandon
+        value
+
+    /// Exact division expected by Bareiss' theorem; a remainder would mean a bug, so give up rather than be wrong.
+    let private divideExactly (value: BigInteger) (divisor: BigInteger) =
+        let mutable remainder = BigInteger.Zero
+        let quotient = BigInteger.DivRem(value, divisor, &remainder)
+        if not remainder.IsZero then raise Abandon
+        bounded quotient
+
+    /// Bareiss (fraction-free) elimination of an exact matrix, with the textbook pivot rule of `reduce` (first
+    /// non-zero entry, columns 0 .. coefficientColumns − 1), so the swaps and the resulting matrix are the same.
+    /// Each row is first scaled to integers by the LCM of its denominators. Every step computes
+    /// (pivot · a[i,j] − a[i,c] · a[k,j]) / previous pivot, an exact integer division, for the rows below the pivot
+    /// (and, when reduced, the rows above: fraction-free Gauss–Jordan). None when an integer would exceed
+    /// 16,384 bits: the caller then repeats the work with `reduce`, which decides success or the usual error.
+    let fractionFree reduced coefficientColumns (token: CancellationToken) (input: Rational[,]) =
+        let rows, columns = input.GetLength 0, input.GetLength 1
+        try
+            let m = Array2D.zeroCreate<BigInteger> rows columns
+            let scale = Array.zeroCreate<BigInteger> rows
+            for r in 0 .. rows - 1 do
+                let mutable lcm = BigInteger.One
+                for c in 0 .. columns - 1 do
+                    let d = input[r,c].Denominator
+                    if not d.IsOne then lcm <- bounded (lcm / BigInteger.GreatestCommonDivisor(lcm, d) * d)
+                scale[r] <- lcm
+                for c in 0 .. columns - 1 do
+                    let value = input[r,c]
+                    m[r,c] <- bounded (value.Numerator * (lcm / value.Denominator))
+            let pivots = ResizeArray<int>()
+            let pivotValues = ResizeArray<BigInteger>()
+            let mutable previous = BigInteger.One
+            let mutable pivotRow = 0
+            let mutable swaps = 0
+            for c in 0 .. coefficientColumns - 1 do
+                token.ThrowIfCancellationRequested()
+                if pivotRow < rows then
+                    let mutable candidate = pivotRow
+                    while candidate < rows && m[candidate,c].IsZero do candidate <- candidate + 1
+                    if candidate < rows then
+                        if candidate <> pivotRow then
+                            for j in 0 .. columns - 1 do
+                                let held = m[pivotRow,j]
+                                m[pivotRow,j] <- m[candidate,j]
+                                m[candidate,j] <- held
+                            let held = scale[pivotRow]
+                            scale[pivotRow] <- scale[candidate]
+                            scale[candidate] <- held
+                            swaps <- swaps + 1
+                        let pivot = m[pivotRow,c]
+                        for r in (if reduced then 0 else pivotRow + 1) .. rows - 1 do
+                            if r <> pivotRow then
+                                token.ThrowIfCancellationRequested()
+                                let factor = m[r,c]
+                                // Rows below are zero left of c; rows above (Gauss–Jordan) are updated in full.
+                                for j in (if r > pivotRow then c + 1 else 0) .. columns - 1 do
+                                    if j <> c then
+                                        let product = pivot * m[r,j]
+                                        let value = if factor.IsZero then product else product - factor * m[pivotRow,j]
+                                        m[r,j] <- divideExactly value previous
+                                m[r,c] <- BigInteger.Zero
+                        previous <- pivot
+                        pivots.Add(c)
+                        pivotValues.Add(pivot)
+                        pivotRow <- pivotRow + 1
+            Some { Values = m; Pivots = pivots.ToArray(); PivotValues = pivotValues.ToArray(); Scale = scale
+                   Swaps = swaps; Reduced = reduced }
+        with Abandon -> None
+
+    /// The rational matrix `reduce` would have produced. Bareiss row i equals the textbook row times its scale and
+    /// times the pivot of the last step that updated it (the step before its own pivot, or the last step for the
+    /// rows below the rank). In reduced form a pivot row is divided by its own pivot entry instead.
+    let fractionFreeMatrix (state: Fractionless) =
+        let m = state.Values
+        let rank = state.Pivots.Length
+        let last k = if k <= 0 then BigInteger.One else state.PivotValues[k - 1]
+        Array2D.init (m.GetLength 0) (m.GetLength 1) (fun r c ->
+            if state.Reduced && r < rank then Rational.Create(m[r,c], m[r,state.Pivots[r]])
+            else Rational.Create(m[r,c], last (min r rank) * state.Scale[r]))
+
+    /// Determinant of a square matrix eliminated by fractionFree: ± the last pivot over the product of the row scales.
+    let fractionFreeDeterminant (state: Fractionless) order =
+        if state.Pivots.Length <> order then Rational.Zero
+        else
+            let sign = if state.Swaps % 2 = 0 then BigInteger.One else BigInteger.MinusOne
+            Rational.Create(sign * state.PivotValues[order - 1], Array.fold (fun p s -> p * s) BigInteger.One state.Scale)
+
+    /// Inverse of a square matrix: forward Bareiss elimination of [A | I], then integer back substitution. With d the
+    /// last pivot (the determinant of the row-scaled, row-swapped A), Y = d·A⁻¹ is an integer matrix, and each
+    /// d·r − Σ U[i,k]·Y[k] is exactly U[i,i]·Y[i]; one reduction per entry at the end. Some None for a singular
+    /// matrix, None when an integer would exceed 16,384 bits (the caller then uses the textbook path).
+    let fractionFreeInverse (token: CancellationToken) (augmented: Rational[,]) =
+        let n = augmented.GetLength 0
+        match fractionFree false n token augmented with
+        | None -> None
+        | Some state when state.Pivots.Length <> n -> Some None
+        | Some state ->
+            let m = state.Values
+            let d = state.PivotValues[n - 1]
+            let y = Array2D.zeroCreate<BigInteger> n n
+            let inverse = Array2D.zeroCreate<Rational> n n
+            let abandoned = ref false
+            // The columns are independent: exact arithmetic gives the same result in any order. Nothing is thrown
+            // inside the loop (it would arrive wrapped in AggregateException); cancellation is checked after it.
+            Tasks.Parallel.For(0, n, fun j (loop: Tasks.ParallelLoopState) ->
+                try
+                    let mutable i = n - 1
+                    while i >= 0 && not token.IsCancellationRequested && not loop.IsStopped do
+                        let mutable sum = d * m[i,n+j]
+                        for k in i + 1 .. n - 1 do
+                            let u = m[i,k]
+                            if not u.IsZero then sum <- sum - u * y[k,j]
+                        y[i,j] <- divideExactly sum m[i,i]
+                        i <- i - 1
+                    if i < 0 then
+                        for r in 0 .. n - 1 do inverse[r,j] <- Rational.Create(y[r,j], d)
+                with Abandon ->
+                    abandoned.Value <- true
+                    loop.Stop()) |> ignore
+            token.ThrowIfCancellationRequested()
+            if abandoned.Value then None else Some (Some inverse)
+
     let identity field order =
         Array2D.init order order (fun r c -> if r = c then field.One else field.Zero)
 
@@ -68,6 +202,8 @@ module internal Elimination =
         particular, basis
 
     let exact (request: CalculationRequest) (token: CancellationToken) =
+        // One function object for Format and Pretty, so Limits.output formats each value once.
+        let text: Rational -> string = fun value -> value.ToString()
         let field: Field<Rational> =
             { Zero = Rational.Zero; One = Rational.One
               Add = fun a b -> Rational.Add(a,b)
@@ -75,7 +211,7 @@ module internal Elimination =
               Multiply = fun a b -> Rational.Multiply(a,b)
               Divide = fun a b -> Rational.Divide(a,b)
               Score = fun a -> if a.IsZero then 0.0 else 1.0
-              Format = string; Pretty = string }
+              Format = text; Pretty = text }
         let trace = Trace(field, request.ShowSteps, token)
         let output name = Limits.output name field.Format field.Pretty
         let result status outputs = CalculationResult(outputs, trace.Steps, status, Nullable(), trace.Warnings)
@@ -103,12 +239,34 @@ module internal Elimination =
                         trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data)
             if request.ShowSteps && data.Length > 256 then trace.Record("Result", data)
             data
+        // Shown steps (up to 256 cells, the most a snapshot holds) use the textbook elimination, so they match
+        // v0.2.0. Otherwise the fraction-free path computes the same result faster; it gives way to the textbook
+        // path when its integers exceed 16,384 bits, so whatever v0.2.0 could calculate still calculates.
+        let textbook (x: Rational[,]) = request.ShowSteps && x.Length <= 256
+        let fast reduced coefficientColumns (x: Rational[,]) =
+            if textbook x then None
+            else
+                trace.Record("Start", x)   // with steps on this only adds the v0.2.0 "Step limit reached" warning
+                fractionFree reduced coefficientColumns token x
+        let eliminate reduced coefficientColumns (x: Rational[,]) =
+            match fast reduced coefficientColumns x with
+            | Some state -> fractionFreeMatrix state, state.Pivots, state.Swaps
+            | None -> reduce field trace reduced 0.0 coefficientColumns x
         let invert (x: Rational[,]) =
             let n = x.GetLength 0
             Limits.square n (x.GetLength 1)
-            let reduced, pivot, _ = reduce field trace true 0.0 n (augment x (identity field n))
-            if pivot.Length <> n then Limits.fail "The matrix is singular."
-            slice n n n reduced
+            let augmented = augment x (identity field n)
+            let textbookInverse () =
+                let reduced, pivot, _ = reduce field trace true 0.0 n augmented
+                if pivot.Length <> n then Limits.fail "The matrix is singular."
+                slice n n n reduced
+            if textbook augmented then textbookInverse ()
+            else
+                trace.Record("Start", augmented)
+                match fractionFreeInverse token augmented with
+                | Some (Some inverse) -> inverse
+                | Some None -> Limits.fail "The matrix is singular."
+                | None -> textbookInverse ()
         let scalar value = result "" [| output "result" (array2D [[value]]) |]
         let matrix value = result "" [| output "result" value |]
         match request.Operation with
@@ -142,18 +300,26 @@ module internal Elimination =
             let n = x.GetLength 1
             if request.Operation = "determinant" then Limits.square (x.GetLength 0) n
             let reduced = request.Operation = "rref" || request.Operation = "gauss-jordan"
-            let m, pivots, swaps = reduce field trace reduced 0.0 n x
-            match request.Operation with
-            | "rank" -> scalar (Rational.Create(bigint pivots.Length, 1I))
-            | "determinant" when pivots.Length <> n -> scalar Rational.Zero
-            | "determinant" ->
-                let sign = Rational.Create((if swaps % 2 = 0 then 1I else -1I), 1I)
-                [0 .. n-1] |> List.fold (fun product i -> field.Multiply product m[i,i]) sign |> scalar
-            | _ -> matrix m
+            let fromMatrix (m: Rational[,], pivots: int array, swaps) =
+                match request.Operation with
+                | "rank" -> scalar (Rational.Create(bigint pivots.Length, 1I))
+                | "determinant" when pivots.Length <> n -> scalar Rational.Zero
+                | "determinant" ->
+                    let sign = Rational.Create((if swaps % 2 = 0 then 1I else -1I), 1I)
+                    [0 .. n-1] |> List.fold (fun product i -> field.Multiply product m[i,i]) sign |> scalar
+                | _ -> matrix m
+            if reduced then fromMatrix (eliminate true n x)
+            else
+                match fast false n x with
+                // Rank and determinant need only the pivots, not the rational matrix.
+                | Some state when request.Operation = "rank" -> scalar (Rational.Create(bigint state.Pivots.Length, 1I))
+                | Some state when request.Operation = "determinant" -> scalar (fractionFreeDeterminant state n)
+                | Some state -> matrix (fractionFreeMatrix state)
+                | None -> fromMatrix (reduce field trace false 0.0 n x)
         | "solve" ->
             let x, y = a.Value, b.Value
             let columns = x.GetLength 1
-            let m, pivots, _ = reduce field trace true 0.0 columns (augment x y)
+            let m, pivots, _ = eliminate true columns (augment x y)
             let inconsistent =
                 seq { for r in pivots.Length .. m.GetLength 0 - 1 do
                           for c in columns .. m.GetLength 1 - 1 -> not m[r,c].IsZero }
