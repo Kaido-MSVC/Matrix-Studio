@@ -87,12 +87,43 @@ public sealed class ExpressionTextTests
             ExpressionText.Interpretation("A[1,2]", "1/2pi", ArithmeticMode.Float, 10, English, Same)!.Value.Text);
         Assert.AreEqual("A[1,2]  1/2pi → (1/2)·π と解釈 ≈ 1.570796327",
             ExpressionText.Interpretation("A[1,2]", "1/2pi", ArithmeticMode.Float, 10, Japanese, Same)!.Value.Text);
-        Assert.AreEqual("B[2,1]  2.(3) → 解讀為 2.(3) = 7/3",
+        Assert.AreEqual("B[2,1]  2.(3) → 解讀為 2.(3) = 7/3 = 2.(3)",
             ExpressionText.Interpretation("B[2,1]", "2.(3)", ArithmeticMode.Exact, 10, Chinese, Same)!.Value.Text);
         var wrong = ExpressionText.Interpretation("A[1,1]", "2pie", ArithmeticMode.Float, 10, Chinese, Same)!.Value;
         Assert.AreEqual(("A[1,1]  2pie：「pie」不是已知的名稱（第 2 個字元）。", true), wrong);
         // A plain number is explained only when it is wrong in the current mode.
         Assert.IsTrue(ExpressionText.Interpretation("A[1,1]", "1e400", ArithmeticMode.Float, 10, Chinese, Same)!.Value.IsError);
+    }
+
+    [TestMethod]
+    public void ExactCellsAndPreference()
+    {
+        Assert.AreEqual(new ExactText.Shown("7/3", "= 2.(3)"), ExactText.Cell("7/3", false, Chinese));
+        Assert.AreEqual(new ExactText.Shown("2.(3)", "= 7/3"), ExactText.Cell("7/3", true, Chinese));
+        Assert.AreEqual("-0.(3)" + Environment.NewLine + "= -1/3", ExactText.Cell("-1/3", true, English).ToolTip);
+        // Integers and floating-point values are untouched and have nothing more to say.
+        Assert.AreEqual(new ExactText.Shown("5", null), ExactText.Cell("5", true, Chinese));
+        Assert.AreEqual(new ExactText.Shown("0.3333333333", null), ExactText.Cell("0.3333333333", true, Chinese));
+        // Over the limit: the fraction stays and the ToolTip says why, in each language.
+        var tooLong = ExactText.Cell("1/9967", true, Chinese);
+        Assert.AreEqual("1/9967", tooLong.Text);
+        Assert.AreEqual("小數超過 100 位，以分數顯示。", tooLong.Detail);
+        Assert.AreEqual("More than 100 decimal digits; shown as a fraction.", ExactText.Cell("1/9967", true, English).Detail);
+        Assert.AreEqual("小数が 100 桁を超えるため分数で表示します。", ExactText.Cell("1/9967", true, Japanese).Detail);
+
+        // The setting is saved; a v0.2.0 preferences file without it reads as fractions.
+        var folder = Directory.CreateTempSubdirectory("matrix-gui-");
+        try
+        {
+            string path = Path.Combine(folder.FullName, "preferences.json");
+            File.WriteAllText(path, """{ "Theme": 1, "Language": "zh", "Precision": 10, "X": 0, "Y": 0, "Width": 1920, "Height": 1032 }""");
+            var old = WorkspaceViewModel.ReadPreferences(path);
+            Assert.AreEqual(0, old.ExactDisplay);
+            Assert.AreEqual(1920, old.Width);
+            WorkspaceViewModel.SavePreferences(path, old with { ExactDisplay = 1 });
+            Assert.AreEqual(1, WorkspaceViewModel.ReadPreferences(path).ExactDisplay);
+        }
+        finally { folder.Delete(true); }
     }
 
     [TestMethod]

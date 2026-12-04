@@ -94,8 +94,10 @@ internal static class ExpressionText
         string head = location.Length == 0 ? shown : $"{location}  {shown}";
         if (!info.IsValid)
             return ($"{head}{text.Get(": ", "：", "：")}{Describe(info.Error, text, localize)}", true);
+        // Exact: "= 7/3 = 2.(3)"; the decimal is left out when it is the same text or longer than the limit.
+        string decimals = mode == ArithmeticMode.Exact ? ExactFormat.ToRepeating(info.Value, ExactFormat.DefaultMaxDigits) : "";
         string value = mode == ArithmeticMode.Exact
-            ? "= " + Shorten(info.Value, 120)
+            ? "= " + Shorten(info.Value, 120) + (decimals == info.Value ? "" : " = " + Shorten(decimals, 120))
             : "≈ " + double.Parse(info.Value, NumberStyles.Float, CultureInfo.InvariantCulture)
                 .ToString("G" + Math.Clamp(precision, 1, 17).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
         string normalized = Shorten(info.Normalized, 120);

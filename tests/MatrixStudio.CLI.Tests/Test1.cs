@@ -80,4 +80,35 @@ public sealed class CliTests
         }
         finally { folder.Delete(true); }
     }
+
+    [TestMethod]
+    public async Task ExactFormatOption()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "3,0\n0,8\n");
+            string newline = Environment.NewLine;
+            // The default stays exactly as before, and naming the default changes nothing.
+            var plain = await Run("inverse", "--input", a, "--mode", "exact");
+            Assert.AreEqual(0, plain.Code, plain.Error);
+            Assert.AreEqual($"1/3 0{newline}0 1/8{newline}", plain.Output);
+            Assert.AreEqual(plain.Output, (await Run("inverse", "--input", a, "--mode", "exact", "--exact-format", "fraction")).Output);
+            // Repeating decimals in TXT output and TXT reports.
+            var repeating = await Run("inverse", "--input", a, "--mode", "exact", "--exact-format", "repeating");
+            Assert.AreEqual($"0.(3) 0{newline}0 0.125{newline}", repeating.Output);
+            var report = await Run("inverse", "--input", a, "--mode", "exact", "--exact-format", "repeating", "--report");
+            Assert.Contains($"result{newline}0.(3) 0{newline}0 0.125", report.Output);
+            // CSV and JSON keep fractions; floating point ignores the option.
+            var csv = await Run("inverse", "--input", a, "--mode", "exact", "--exact-format", "repeating", "--format", "csv");
+            Assert.AreEqual("\"'1/3\",0\n0,\"'1/8\"".Replace("\n", newline) + newline, csv.Output);
+            var json = await Run("inverse", "--input", a, "--mode", "exact", "--exact-format", "repeating", "--report", "--format", "json");
+            Assert.AreEqual(json.Output, (await Run("inverse", "--input", a, "--mode", "exact", "--report", "--format", "json")).Output);
+            Assert.AreEqual((await Run("inverse", "--input", a)).Output, (await Run("inverse", "--input", a, "--exact-format", "repeating")).Output);
+            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--exact-format", "decimal")).Code);
+            Assert.Contains("--exact-format fraction|repeating", (await Run("--help")).Output);
+        }
+        finally { folder.Delete(true); }
+    }
 }

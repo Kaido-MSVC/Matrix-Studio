@@ -198,7 +198,14 @@ type MatrixFiles private () =
         | "txt" -> cells |> Array.map (String.concat " ") |> String.concat Environment.NewLine
         | _ -> Limits.fail "Expected an output format of CSV, TSV, JSON or text."
 
-    static member FormatReport(result: CalculationResult, format: string) =
+    static member FormatReport(result: CalculationResult, format: string) = MatrixFiles.FormatReport(result, format, false)
+
+    /// As FormatReport; with repeating, a text report shows fractions as repeating decimals (ExactFormat.ToRepeating
+    /// with the default limit). JSON is never changed, so its Cells and Display stay machine-readable fractions.
+    static member FormatReport(result: CalculationResult, format: string, repeating: bool) =
+        let shown (cells: string array array) =
+            if not repeating then cells
+            else cells |> Array.map (Array.map (fun cell -> ExactFormat.ToRepeating(cell, ExactFormat.DefaultMaxDigits)))
         if format.Equals("json", StringComparison.OrdinalIgnoreCase) then JsonSerializer.Serialize(result, jsonOptions)
         elif format.Equals("txt", StringComparison.OrdinalIgnoreCase) then
             let sb = StringBuilder()
@@ -206,9 +213,9 @@ type MatrixFiles private () =
             if result.RelativeResidual.HasValue then sb.AppendLine($"Relative residual = {Limits.roundTrip result.RelativeResidual.Value}") |> ignore
             for warning in result.Warnings do sb.AppendLine(warning) |> ignore
             for matrix in result.Outputs do
-                sb.AppendLine(matrix.Name).AppendLine(MatrixFiles.Format(matrix.Display, "txt")) |> ignore
+                sb.AppendLine(matrix.Name).AppendLine(MatrixFiles.Format(shown matrix.Display, "txt")) |> ignore
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
-                sb.AppendLine($"{idx+1}. {step.Description}").AppendLine(MatrixFiles.Format(step.Snapshot.Display, "txt")) |> ignore
+                sb.AppendLine($"{idx+1}. {step.Description}").AppendLine(MatrixFiles.Format(shown step.Snapshot.Display, "txt")) |> ignore
             sb.ToString()
         else Limits.fail "Reports support JSON or text."

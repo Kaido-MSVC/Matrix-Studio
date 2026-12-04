@@ -64,7 +64,7 @@ public sealed partial class MainWindow : Window
         {
             preferences = WorkspaceViewModel.ReadPreferences(preferencePath);
             if (preferences.Language is not ("system" or "en" or "zh" or "ja") || preferences.Theme is < 0 or > 2 ||
-                preferences.Precision is < 1 or > 17)
+                preferences.Precision is < 1 or > 17 || preferences.ExactDisplay is < 0 or > 1)
                 preferences = new();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException) { }
@@ -616,11 +616,21 @@ public sealed partial class MainWindow : Window
             string valuesId = outputIndex == 0 ? "result-values" : $"result-values-{outputIndex + 1}";
             if (scalarResult)
             {
-                var number = NumericLabel(item.Display[0][0]);
+                var shown = ExactText.Cell(item.Display[0][0], RepeatingDecimals, text);
+                var number = NumericLabel(shown.Text);
                 number.FontSize = 36;
                 number.TextWrapping = TextWrapping.Wrap;
                 AutomationProperties.SetAutomationId(number, valuesId);
                 block.Children.Add(number);
+                // The other form below; the too-long note only when decimals were asked for (fractions are the norm).
+                if (shown.Detail is not null && (shown.Detail.StartsWith('=') || RepeatingDecimals))
+                {
+                    var other = StudioVisuals.Caption(shown.Detail);
+                    other.TextWrapping = TextWrapping.Wrap;
+                    other.IsTextSelectionEnabled = true;
+                    AutomationProperties.SetAutomationId(other, valuesId + "-other");
+                    block.Children.Add(other);
+                }
             }
             else if (large) AddSummary(block, item, outputIndex, valuesId, statistics,
                 heatmap: workspace && ReferenceEquals(result, model.Result));
@@ -741,11 +751,13 @@ public sealed partial class MainWindow : Window
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 for (int c = column; c < lastColumn; c++)
                 {
-                    var number = NumericLabel(values[r][c]);
+                    // Only the visible page is converted, so a large exact result costs at most 80 cells per page.
+                    var shown = ExactText.Cell(values[r][c], RepeatingDecimals, text);
+                    var number = NumericLabel(shown.Text);
                     number.TextAlignment = TextAlignment.Right;
                     number.TextTrimming = TextTrimming.CharacterEllipsis;
                     number.MaxWidth = 320;
-                    ToolTipService.SetToolTip(number, values[r][c]);
+                    ToolTipService.SetToolTip(number, shown.ToolTip);
                     StudioVisuals.Place(grid, number, r - row, c - column);
                 }
             }
@@ -859,6 +871,8 @@ public sealed partial class MainWindow : Window
         Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().Single(item => (string)item.Tag == "heatmap");
     }
 
+    private bool RepeatingDecimals => preferences.ExactDisplay == 1;
+
     private static TextBlock NumericLabel(string value) => new()
     {
         Text = value, FontFamily = (FontFamily)Application.Current.Resources["StudioNumberFont"],
@@ -914,6 +928,13 @@ public sealed partial class MainWindow : Window
         };
         precision.ValueChanged += (_, args) => { if (args.NewValue is >= 1 and <= 17 && args.NewValue % 1 == 0) preferences = preferences with { Precision = (int)args.NewValue }; };
         numbers.Children.Add(precision);
+        numbers.Children.Add(Choice(T("Exact results", "精確結果顯示", "厳密な結果の表示"),
+            [T("Fractions", "分數", "分数"), T("Repeating decimals", "循環小數", "循環小数")], preferences.ExactDisplay,
+            i => preferences = preferences with { ExactDisplay = i }, "exact-display"));
+        numbers.Children.Add(StudioVisuals.Caption(T(
+            "Repeating decimals show 7/3 as 2.(3), up to 100 digits after the point. Copy, export and Use as A/B keep fractions.",
+            "循環小數會把 7/3 顯示為 2.(3)，小數點後最多 100 位。複製、匯出與送回 A／B 仍使用分數。",
+            "循環小数では 7/3 を 2.(3) と表示します（小数点以下 100 桁まで）。コピー、エクスポート、A／B への設定は分数のままです。")));
         ContentPanel.Children.Add(StudioVisuals.Surface(fields));
         ContentPanel.Children.Add(StudioVisuals.Surface(numbers));
     }

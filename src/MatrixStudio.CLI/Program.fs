@@ -29,6 +29,9 @@ let private help () =
     printfn "  Expressions: + - * / ^ ( ), implicit multiplication (2pi), repeating decimals 0.(3),"
     printfn "  pi e deg sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs (radians)."
     printfn "  Exact mode allows only rational arithmetic, integer powers and abs."
+    printfn "  --exact-format fraction|repeating   exact-mode TXT output and TXT reports only:"
+    printfn "  repeating shows 7/3 as 2.(3) (up to 100 digits after the point, otherwise the fraction)."
+    printfn "  CSV, TSV and JSON always keep fractions. Default: fraction."
     printfn "  --min N   --max N   --seed N   --steps   --report"
     printfn "  --format txt|csv|tsv|json   --output PATH   --force"
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
@@ -58,7 +61,7 @@ let private printError (error: exn) =
 
 let private parseArguments (args: string array) =
     let flags = set ["--steps"; "--report"; "--force"]
-    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"]
+    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"]
     let options = Dictionary<string,string>(StringComparer.Ordinal)
     let mutable index = 0
     while index < args.Length do
@@ -100,6 +103,12 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
         | _ -> invalidArg "--mode" "Expected float or exact."
     let format = (get "--format" "txt").ToLowerInvariant()
     if not (Array.contains format [|"txt";"csv";"tsv";"json"|]) then invalidArg "--format" "Unknown output format."
+    // Only text output shows repeating decimals; CSV, TSV and JSON keep fractions so they can be read back.
+    let repeating =
+        match get "--exact-format" "fraction" with
+        | "fraction" -> false
+        | "repeating" -> mode = ArithmeticMode.Exact && format = "txt"
+        | _ -> invalidArg "--exact-format" "Expected fraction or repeating."
     let report = has "--report" || has "--steps"
     if report && (format = "csv" || format = "tsv") then invalidArg "--format" "Reports use TXT or JSON."
     let precision = intOption "--precision" "10"
@@ -168,10 +177,13 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                     Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps")
             let result = MatrixEngine.Calculate(request, token)
             let content =
-                if report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format)
+                if report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format, repeating)
                 else
                     let item = result.Outputs[0]
-                    MatrixFiles.Format((if format = "txt" then item.Display else item.Cells), format)
+                    let display =
+                        if not repeating then item.Display
+                        else item.Display |> Array.map (Array.map (fun cell -> ExactFormat.ToRepeating(cell, ExactFormat.DefaultMaxDigits)))
+                    MatrixFiles.Format((if format = "txt" then display else item.Cells), format)
             if not report then
                 if result.Status <> "" then eprintfn "%s" result.Status
                 for warning in result.Warnings do eprintfn "Warning: %s" warning

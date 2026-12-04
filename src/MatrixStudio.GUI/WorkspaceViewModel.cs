@@ -43,8 +43,9 @@ public sealed record WorkspaceOptions(string Scalar, string Exponent, string Row
 public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, string Mode, string Operation,
     WorkspaceOptions? Options = null);
 public sealed record HistoryEntry(string Operation, CalculationResult Result, CalculationStatistics Statistics);
+/// <param name="ExactDisplay">Exact results: 0 fractions (default), 1 repeating decimals. Missing in v0.2.0 files.</param>
 public sealed record Preferences(int Theme = 0, string Language = "system", int Precision = 10,
-    int X = 0, int Y = 0, int Width = 1220, int Height = 850);
+    int X = 0, int Y = 0, int Width = 1220, int Height = 850, int ExactDisplay = 0);
 
 public sealed class WorkspaceViewModel : INotifyPropertyChanged
 {

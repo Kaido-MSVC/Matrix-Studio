@@ -6,6 +6,7 @@
     <Compile Include="../../src/MatrixStudio.GUI/WorkspaceViewModel.cs" Link="WorkspaceViewModel.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/LocalText.cs" Link="LocalText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ExpressionText.cs" Link="ExpressionText.cs" />
+    <Compile Include="../../src/MatrixStudio.GUI/ExactText.cs" Link="ExactText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/CalculationStatistics.cs" Link="CalculationStatistics.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/HeatmapScale.cs" Link="HeatmapScale.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/PlotGeometry.cs" Link="PlotGeometry.cs" />
