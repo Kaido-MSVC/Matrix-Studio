@@ -120,7 +120,10 @@ type internal Rational private (numerator: BigInteger, denominator: BigInteger) 
         let parts = text.Split('/')
         match parts with
         | [| n; d |] -> Rational.Create(parseInteger n, parseInteger d)
-        | [| s |] when s.Length <= 122 && Regex.IsMatch(s, @"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$", RegexOptions.NonBacktracking) ->
+        // A decimal has the integer limits (4,933 digits, 16,384 bits) on its digits and on 10^places. Up to v0.2.0
+        // it was also capped at 122 characters, which the same digits inside an expression (and a long result
+        // shown as a decimal, copied back) did not have.
+        | [| s |] when Regex.IsMatch(s, @"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$", RegexOptions.NonBacktracking) ->
             let point = s.IndexOf('.')
             let places = if point < 0 then 0 else s.Length - point - 1
             Rational.Create(parseInteger (s.Replace(".", "")), BigInteger.Pow(10I, places))

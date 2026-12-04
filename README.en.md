@@ -1,10 +1,10 @@
-# Matrix Studio v0.2.0
+# Matrix Studio v0.3.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.2.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.2.0)
+[Download v0.3.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.3.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.2.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. An existing v0.1.0 installation is upgraded in place and keeps its folder. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v0.3.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.2.0, run the v0.3.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -31,7 +31,49 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - **Large results**: an output above 100,000 cells is summarized with its size, maximum, minimum, Frobenius norm (floating point), and time, and can be opened as a heatmap. Copy and CSV or JSON export still contain every value.
 - **Cancel**: the app responds as soon as you select Cancel, and the result is discarded. Until a library call that cannot be interrupted finishes in the background, a new calculation cannot start.
 
-Floating-point mode accepts integers, decimals, and scientific notation. Exact mode accepts integers, fractions, and terminating decimals. It supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, and linear solving. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
+Matrix cells, the scalar field, the fill value, and the 2D transform cells accept [expressions](#expressions) such as `2pi`, `sqrt(2)/2`, or `0.(3)`. Exact mode supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, and linear solving. Without steps, the determinant, rank, elimination, linear solving, inverse, and negative integer powers use Bareiss elimination: a 64 × 64 fraction inverse drops from about 7.7 s to 0.84 s, with results identical to v0.2.0 cell for cell. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
+
+### Repeating decimals
+
+The "Exact results" setting shows exact results as fractions (the default) or as repeating decimals: `7/3` becomes `2.(3)`, `-1/3` becomes `-0.(3)`, and `1/8` becomes `0.125`. It applies to the result preview, scalar results, and steps in exact mode; the ToolTip shows the other form. A fraction whose non-repeating part plus period exceeds 100 digits stays a fraction, and the ToolTip says so. Copy, using a result as A or B, CSV/TSV/JSON export, and exported reports always use fractions.
+
+## Expressions
+
+An expression combines numbers, `+ - * / ^`, parentheses, constants, and functions; spaces are optional. From highest to lowest precedence:
+
+| Order | Operation | Notes |
+|---|---|---|
+| 1 | Parentheses, functions | `sin(pi/6)`; a function always needs parentheses |
+| 2 | `^` | Right-associative: `2^3^2 = 2^(3^2) = 512`; the exponent can carry a sign: `2^-1 = 1/2` |
+| 3 | Sign | `-2^2 = -(2^2) = -4` |
+| 4 | `*`, `/`, implicit multiplication | Left to right: `1/2/3 = 1/6`, `1/2pi = (1/2)·π` |
+| 5 | `+`, `-` | Left to right |
+
+- **Implicit multiplication** applies when the right side is a name or an opening parenthesis: `2pi`, `3(1+2)`, `(1+2)(3+4)`, `2sin(1)`. A number on the right side is always an error ("An operator is needed before this number"): `pi2`, `(1+2)3`, `2 3`. Implicit multiplication has the same precedence as `*` and `/`, so `1/2pi` is (1/2)·π, not 1/(2π).
+- **Scientific notation**: `e` or `E` starts an exponent only when a digit (or a sign and a digit) follows: `2e3 = 2000`, `1.5e-3 = 0.0015`. `2e` is 2·e.
+- **Repeating decimals**: put the period in parentheses after the decimal point: `0.(3) = 1/3`, `0.1(6) = 1/6`, `2.(3) = 7/3`. Only digits go inside the parentheses, and a repeating decimal takes no exponent. Write `*` before a parenthesis that follows one: `0.(3)*(4)`.
+- **Constants and functions** (case-insensitive): constants `pi` (`π`), `e`, and `deg` (π/180). Functions `sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs`. Trigonometric functions use radians; `sin(30deg)` takes degrees. `log` is the base-10 logarithm and `ln` the natural logarithm.
+- **Exact mode** allows rational arithmetic only: `+ - * /`, integer powers, parentheses, `abs`, and integers, fractions, terminating decimals, scientific notation (exponent magnitude up to 5,000), and repeating decimals. Constants and other functions are rejected with a hint to use floating-point mode. A power needs an integer exponent, so `2^(1/2)` is an error. `0^0 = 1`. Numerators and denominators are limited to 16,384 bits, and a power is estimated before it is computed, so an oversized one fails at once.
+- **Unicode aliases**: `π` for `pi`, `×` and `·` for `*`, `÷` for `/`, and `−` (U+2212) for `-`. Full-width characters and commas get a hint to use half-width characters and a period.
+- **Limits**: an expression has at most 1,000 characters and 64 levels of nesting. A plain number without operators keeps the v0.2.0 parser and limits, with bit-identical values. Settings such as tolerance, exponent, rows, columns, random range, and seed still take plain numbers only.
+
+**Interpretation line**: below each matrix editor, a line describes the expression in the current cell, for example `A[1,2]  1/2pi → read as (1/2)·π ≈ 1.570796327`. Exact mode shows `= 7/3 = 2.(3)`. Plain numbers show nothing. Errors appear in red with the reason and character position, and cells the current mode cannot evaluate get a red frame. When Calculate fails, the app moves to the cell or scalar field at fault and selects the characters involved.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Enter / F5 | Calculate |
+| Esc | Cancel the running calculation |
+| Ctrl+M | Switch between floating point and exact fractions |
+| Alt+X | Swap A / B |
+| Alt+A / Alt+B | Use the result as A / B |
+| Ctrl+O / Ctrl+S | Load / save workspace |
+| Ctrl+E | Export the selected result output (framed; click or Tab into another output to select it) |
+| Ctrl+1 … Ctrl+9 | Go to the pages in navigation order |
+| Alt+1 / Alt+2 / Alt+3 | Focus matrix A / matrix B / the scalar field |
+
+Ctrl+A/C/X/Z and the matrix paste of Ctrl+V keep working inside a cell. Shortcuts that do not apply to the current page do nothing. Button ToolTips and the About page list the shortcuts.
 
 ## CLI examples
 
@@ -42,13 +84,26 @@ Floating-point mode accepts integers, decimals, and scientific notation. Exact m
 .\matrixstudio-cli.exe solve --a A.csv --b B.csv --tolerance 1e-12 --report
 .\matrixstudio-cli.exe random --rows 4 --columns 4 --min -5 --max 5 --seed 17
 .\matrixstudio-cli.exe transpose --batch jobs.json --format tsv
+.\matrixstudio-cli.exe scale --input A.csv --scalar "1/2pi"
+.\matrixstudio-cli.exe inverse --input A.csv --mode exact --exact-format repeating
 ```
 
+`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files take plain numbers only, as in v0.2.0.
+
 Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage, 3 for I/O, 4 for calculation errors, and 130 for cancellation. An inconsistent system is a valid mathematical result.
+
+## Changes from v0.2.0
+
+- Floating-point mode accepts fractions such as `1/3`. Exact mode also accepts scientific notation, and `1/2/3` is now 1/6 instead of an error. Every plain number v0.2.0 read keeps its value.
+- Fill takes a single value only; `1,5` is rejected. Paste and fill accept expressions. Space-separated text splits `2 pi` into two cells; copies from Excel or from this app (tab-separated) are not affected.
+- Importing a matrix from a CSV, TSV, JSON, or plain-text file still takes plain numbers only, not expressions.
+- Exporting an input matrix converts expressions to numbers in the current mode; plain numbers keep their text. If any cell cannot be evaluated, nothing is exported and the app moves to that cell.
+- A workspace that contains expressions is saved as version 2, which v0.2.0 cannot open. A workspace whose content v0.2.0 could calculate in its saved mode is still saved as version 1 and opens in both versions.
 
 ## Numerical limits
 
 - Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells. Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 and 16,384 bits per numerator or denominator.
+- A cell holds at most 10,000 characters. An expression has at most 1,000 characters and 64 levels of nesting, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
 - LU and eigendecomposition require square matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
 - Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns a minimum-norm solution.
 - Trace capture stops at 150 snapshots with up to 256 cells each. Cancel discards the result at once, but a library call already in progress finishes in the background, and a new calculation cannot start until it does.

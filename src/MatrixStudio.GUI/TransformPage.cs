@@ -251,16 +251,9 @@ internal sealed class TransformPage : UserControl
             for (int c = 0; c < 3; c++)
             {
                 bool bad = r < n && c < n && (MatrixExpression.CheckSyntax(input[r][c]) is not null || failed == (r, c));
-                if (bad && Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var brush))
-                {
-                    cells[r, c].BorderBrush = (Microsoft.UI.Xaml.Media.Brush)brush;
-                    cells[r, c].BorderThickness = new Thickness(0, 0, 0, 2);
-                }
-                else
-                {
-                    cells[r, c].ClearValue(Control.BorderBrushProperty);
-                    cells[r, c].ClearValue(Control.BorderThicknessProperty);
-                }
+                // A style with {ThemeResource} colors, so the frame follows the page's theme (see App.xaml).
+                var style = StudioVisuals.Style(bad ? "StudioInvalidCellStyle" : "StudioCellStyle");
+                if (!ReferenceEquals(cells[r, c].Style, style)) cells[r, c].Style = style;
             }
         if (message is not null)
         {

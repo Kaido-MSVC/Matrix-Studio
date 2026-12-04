@@ -35,6 +35,7 @@ internal sealed class MatrixEditor : StackPanel
     private readonly string name;
     private readonly string mark;
     private readonly Dictionary<(int Row, int Column), TextBox> visible = [];
+    private readonly HashSet<(int Row, int Column)> invalid = [];   // visible cells the current mode cannot evaluate
     private readonly Func<ArithmeticMode> mode;
     private readonly Func<int> precision;
     private readonly Func<string, string> localize;
@@ -166,6 +167,7 @@ internal sealed class MatrixEditor : StackPanel
         // The interpretation of the focused cell: visible while typing with the keyboard, and announced by
         // screen readers as a live region (a ToolTip would show only for the pointer).
         interpretationText.Style = StudioVisuals.Style("StudioCaptionStyle");
+        interpretationIcon.Style = StudioVisuals.Style("StudioErrorIconStyle");   // shown only for errors
         interpretationText.FontFamily = (FontFamily)Application.Current.Resources["StudioNumberFont"];
         interpretation.Children.Add(interpretationIcon);
         interpretation.Children.Add(interpretationText);
@@ -223,6 +225,7 @@ internal sealed class MatrixEditor : StackPanel
     private void Render()
     {
         visible.Clear();
+        invalid.Clear();
         table.Children.Clear();
         table.RowDefinitions.Clear();
         table.ColumnDefinitions.Clear();
@@ -294,7 +297,7 @@ internal sealed class MatrixEditor : StackPanel
     public void Reinterpret()
     {
         foreach (var (position, box) in visible)
-            MarkCell(box, model.Cells[position.Row][position.Column]);
+            MarkCell(position, box, model.Cells[position.Row][position.Column]);
         var line = ExpressionText.Interpretation($"{mark}[{currentRow + 1},{currentColumn + 1}]",
             model.Cells[currentRow][currentColumn], mode(), precision(), text, localize);
         if (line is not { } shown)
@@ -306,33 +309,47 @@ internal sealed class MatrixEditor : StackPanel
         bool changedText = interpretationText.Text != shown.Text;
         interpretationText.Text = shown.Text;
         interpretationIcon.Visibility = shown.IsError ? Visibility.Visible : Visibility.Collapsed;
-        if (shown.IsError && Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critical))
-        {
-            interpretationText.Foreground = (Brush)critical;
-            interpretationIcon.Foreground = (Brush)critical;
-        }
-        else interpretationText.ClearValue(TextBlock.ForegroundProperty);
+        interpretationText.Style = StudioVisuals.Style(shown.IsError ? "StudioErrorCaptionStyle" : "StudioCaptionStyle");
         interpretation.Visibility = Visibility.Visible;
         if (changedText)
             FrameworkElementAutomationPeer.FromElement(interpretationText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     /// <summary>Red frame and help text on a non-blank cell that the current mode cannot evaluate.</summary>
-    private void MarkCell(TextBox box, string value)
+    private void MarkCell((int Row, int Column) position, TextBox box, string value)
     {
         var info = string.IsNullOrWhiteSpace(value) ? null : MatrixExpression.Interpret(value, mode());
-        if (info is { IsValid: false } && Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critical))
+        if (info is { IsValid: false })
         {
-            box.BorderBrush = (Brush)critical;
-            box.BorderThickness = new Thickness(2);
+            invalid.Add(position);
             AutomationProperties.SetHelpText(box, ExpressionText.Describe(info.Error, text, localize));
         }
         else
         {
-            box.ClearValue(Control.BorderBrushProperty);
-            box.ClearValue(Control.BorderThicknessProperty);
+            invalid.Remove(position);
             box.ClearValue(AutomationProperties.HelpTextProperty);
         }
+        ApplyStyle(position, box);
+    }
+
+    /// <summary>
+    /// The cell style for its state: selected (part of a multi-cell selection) and/or invalid. The styles take their
+    /// colors from {ThemeResource}, so the frame follows the element's theme.
+    /// </summary>
+    private void ApplyStyle((int Row, int Column) position, TextBox box)
+    {
+        var (top, left, bottom, right) = Selection();
+        bool selected = (top != bottom || left != right) && position.Row >= top && position.Row <= bottom &&
+                        position.Column >= left && position.Column <= right;
+        bool bad = invalid.Contains(position);
+        var style = StudioVisuals.Style((selected, bad) switch
+        {
+            (true, true) => "StudioSelectedInvalidCellStyle",
+            (true, false) => "StudioSelectedCellStyle",
+            (false, true) => "StudioInvalidCellStyle",
+            _ => "StudioCellStyle"
+        });
+        if (!ReferenceEquals(box.Style, style)) box.Style = style;
     }
 
     /// <summary>
@@ -417,15 +434,7 @@ internal sealed class MatrixEditor : StackPanel
 
     private void PaintSelection()
     {
-        var (top, left, bottom, right) = Selection();
-        foreach (var (position, box) in visible)
-        {
-            var (r, c) = position;
-            string style = (top != bottom || left != right) && r >= top && r <= bottom && c >= left && c <= right
-                ? "StudioSelectedCellStyle" : "StudioCellStyle";
-            var selectedStyle = StudioVisuals.Style(style);
-            if (!ReferenceEquals(box.Style, selectedStyle)) box.Style = selectedStyle;
-        }
+        foreach (var (position, box) in visible) ApplyStyle(position, box);
     }
 
     private (int, int, int, int) Selection() => (Math.Min(anchorRow, currentRow), Math.Min(anchorColumn, currentColumn),

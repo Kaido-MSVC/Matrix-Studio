@@ -9,7 +9,7 @@ open System.Text.Json
 open System.Threading
 open MatrixStudio.Core
 
-/// "Matrix Studio v0.2.0": the version comes from Directory.Build.props through the assembly.
+/// "Matrix Studio v0.3.0": the version comes from Directory.Build.props through the assembly.
 let private title =
     let version = Reflection.Assembly.GetExecutingAssembly().GetName().Version
     sprintf "Matrix Studio v%d.%d.%d" version.Major version.Minor version.Build

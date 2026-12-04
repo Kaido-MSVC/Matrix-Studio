@@ -1327,16 +1327,24 @@ public sealed partial class MainWindow : Window
         switch (detail.Operand)
         {
             case "A" when detail.Row > 0 && editorA is not null:
-                editorA.Reveal(detail.Row - 1, detail.Column - 1, start, length);
+                var a = editorA;
+                FocusWhenReady(a, () => ReferenceEquals(editorA, a) && a.Reveal(detail.Row - 1, detail.Column - 1, start, length));
                 break;
             case "B" when detail.Row > 0 && editorB is not null:
-                if (expanderB is not null) expanderB.IsExpanded = true;
-                editorB.Reveal(detail.Row - 1, detail.Column - 1, start, length);
+                // On the decomposition page B sits in an expander that may be closed: open it and wait for its layout.
+                var b = editorB;
+                if (expanderB is { IsExpanded: false }) expanderB.IsExpanded = true;
+                FocusWhenReady(b, () => ReferenceEquals(editorB, b) && b.Reveal(detail.Row - 1, detail.Column - 1, start, length));
                 break;
             case "Scalar" when scalarField is not null:
-                scalarField.Focus(FocusState.Programmatic);
-                int from = Math.Clamp(start, 0, scalarField.Text.Length);
-                scalarField.Select(from, Math.Clamp(length, 0, scalarField.Text.Length - from));
+                var field = scalarField;
+                FocusWhenReady(field, () =>
+                {
+                    if (!ReferenceEquals(scalarField, field) || !field.Focus(FocusState.Programmatic)) return false;
+                    int from = Math.Clamp(start, 0, field.Text.Length);
+                    field.Select(from, Math.Clamp(length, 0, field.Text.Length - from));
+                    return true;
+                });
                 break;
         }
     }

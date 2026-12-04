@@ -4,6 +4,7 @@
     <Compile Include="Test1.fs" />
     <Compile Include="TransformTests.fs" />
     <Compile Include="ExpressionTests.fs" />
+    <Compile Include="ExpressionFuzzTests.fs" />
     <Compile Include="BareissTests.fs" />
     <Compile Include="ExactFormatTests.fs" />
     <PackageReference Include="MSTest" Version="4.5.3" />

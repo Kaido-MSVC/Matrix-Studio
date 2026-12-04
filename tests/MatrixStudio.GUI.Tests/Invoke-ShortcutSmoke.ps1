@@ -4,9 +4,27 @@ param([Parameter(Mandatory)][long]$Hwnd, [Parameter(Mandatory)][string]$Evidence
 # to take the foreground. The clipboard text is saved and restored around the paste checks.
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $EvidenceDirectory
+# results.txt lists each step and the retries it needed; retries never change the outcome (only a failure does).
+$script:Steps = [ordered]@{}
+function Step([string]$Name) { $script:Step = $Name; $script:Steps[$Name] = [Collections.Generic.List[string]]::new() }
+function Note-Retry([string]$What) { if ($script:Step) { $script:Steps[$script:Step].Add($What) } }
+function Write-Results([string]$Outcome) {
+    $lines = @("Invoke-ShortcutSmoke $((Get-Date).ToString('s')) $Outcome", '')
+    $total = 0
+    foreach ($name in $script:Steps.Keys) {
+        $retries = $script:Steps[$name]
+        $total += $retries.Count
+        $detail = if ($retries.Count) { '  ' + ($retries -join '; ') } else { '' }
+        $lines += '{0,-28} retries {1}{2}' -f $name, $retries.Count, $detail
+    }
+    $lines += '', "total retries: $total"
+    Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'results.txt') -Value $lines -Encoding utf8
+}
+trap { Write-Results "FAIL in step '$script:Step': $_"; break }
 function Invoke-Ui([string[]]$Command) {
     $result = & winapp ui @Command -w $Hwnd
     if ($LASTEXITCODE -ne 0) {
+        Note-Retry "$($Command[0]) $($Command[1])"
         # Two transient causes are retried once, after waiting for the condition the command needs:
         # - an element is rebuilt between lookup and action (page switch, matrix re-render): wait for it again;
         # - another window took the foreground, so winapp refuses real input: bring the app window back first.
@@ -45,6 +63,7 @@ function Select-Option([string]$Selector, [string]$Value) {
         }
         catch {
             if ($attempt -ge 2) { throw }
+            Note-Retry "select $Value"
             & winapp ui invoke $Selector --action collapse -w $Hwnd | Out-Null
             Start-Sleep -Milliseconds 500
         }
@@ -70,6 +89,7 @@ function Expect-ToolTip([string]$Selector, [string]$Text) {
         & winapp ui wait-for $Text --type ToolTip --timeout 5000 -w $Hwnd | Out-Null
         if ($LASTEXITCODE -eq 0) { return }
         if ($attempt -ge 2) { throw "ToolTip '$Text' did not appear over $Selector." }
+        Note-Retry "tooltip $Selector"
         Restore-Foreground
     }
 }
@@ -100,16 +120,19 @@ function Close-FileDialog([string]$Evidence) {
     Start-Sleep -Milliseconds 400
 }
 
+Step 'language'
 Invoke-Ui @('invoke', 'page-settings', '--action', 'select') | Out-Null
 Select-Option language English
 Expect-Value Heading Settings
 
+Step 'ctrl-e-without-result'
 # Ctrl+E without a result (expects a freshly started app): a short note, no file dialog.
 Send ctrl+1
 Send ctrl+e
 Invoke-Ui @('wait-for', 'There is no result output to export.', '--timeout', '5000') | Out-Null
 if (Get-Dialog) { throw 'Ctrl+E without a result opened a file dialog.' }
 
+Step 'ctrl-1-to-9'
 # Ctrl+1 to Ctrl+9 in navigation order.
 $headings = 'Matrices', 'Vectors', 'Linear equations', 'Decompositions', '2D transform', 'Heatmap', 'History', 'Settings', 'About & licenses'
 for ($i = 9; $i -ge 1; $i--) {
@@ -117,6 +140,7 @@ for ($i = 9; $i -ge 1; $i--) {
     Expect-Exact Heading $headings[$i - 1]
 }
 
+Step 'tooltips'
 # ToolTips show the shortcut (the first one when a command has two).
 Expect-ToolTip calculate 'Ctrl+Enter'
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'tooltip-calculate.png')) | Out-Null
@@ -128,6 +152,7 @@ Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'tooltip-swap.png'
 Expect-ToolTip page-heatmap 'Ctrl+6'
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'tooltip-page.png')) | Out-Null
 
+Step 'ctrl-enter-f5'
 # Calculate from a cell with Ctrl+Enter (focus stays in the cell) and with F5; A + B with A = [[5,0],[0,3]].
 Invoke-Ui @('set-value', 'A-1-1', '5') | Out-Null
 Invoke-Ui @('set-value', 'A-2-2', '3') | Out-Null
@@ -140,12 +165,14 @@ Invoke-Ui @('set-value', 'A-1-1', '7') | Out-Null
 Send f5 A-1-1
 Invoke-Ui @('wait-for', '8', '--root', 'result-values', '--type', 'Text', '--timeout', '5000') | Out-Null
 
+Step 'ctrl-m'
 # Ctrl+M toggles floating point / exact fractions.
 Send ctrl+m A-1-1
 Expect-Value arithmetic 'Exact fractions'
 Send ctrl+m A-1-1
 Expect-Value arithmetic 'Floating point'
 
+Step 'alt-a-alt-b'
 # Alt+A / Alt+B send the result back to A / B (result is [[8,1],[1,4]]), also from inside a cell;
 # the overflow menu shows the keys.
 Invoke-Ui @('invoke', 'MoreButton', '--root', 'result-tools-1', '--action', 'invoke') | Out-Null
@@ -162,6 +189,7 @@ Invoke-Ui @('set-value', 'A-1-1', '0') | Out-Null
 Send alt+a A-1-1
 Expect-Exact A-1-1 '8'
 
+Step 'alt-x'
 # Alt+X swaps A and B, from a cell of either matrix.
 Invoke-Ui @('set-value', 'A-1-1', '2') | Out-Null
 Send alt+x A-1-1
@@ -171,12 +199,14 @@ Send alt+x B-1-1
 Expect-Exact A-1-1 '2'
 Expect-Exact B-1-1 '8'
 
+Step 'ctrl-digit-from-cell'
 # Ctrl+digit page switching also works from inside a cell.
 Send ctrl+2 A-1-1
 Expect-Exact Heading 'Vectors'
 Send ctrl+1
 Expect-Exact Heading 'Matrices'
 
+Step 'alt-1-2-3'
 # Alt+1 / Alt+2 focus A and B (also from a cell); Alt+3 only with a scalar field.
 Invoke-Ui @('focus', 'operation') | Out-Null
 Send alt+2
@@ -192,6 +222,7 @@ Select-Option operation 'Scalar multiply'
 Send alt+3
 Expect-Focus 'Scalar'
 
+Step 'ctrl-s-o-e-dialogs'
 # Ctrl+S / Ctrl+O / Ctrl+E open their file dialogs (closed again with Esc).
 Send ctrl+s A-1-1
 Close-FileDialog 'ctrl-s'
@@ -200,6 +231,7 @@ Close-FileDialog 'ctrl-o'
 Send ctrl+e A-1-1
 Close-FileDialog 'ctrl-e'
 
+Step 'ctrl-e-selected-output'
 # Ctrl+E exports the selected output: LU gives P, L, U; select the second and third and compare each saved file
 # with the values that output's own Copy button puts on the clipboard.
 function Read-Numbers([string]$Text) { @($Text -split '[,\t\r\n]+' | Where-Object { $_ -ne '' } | ForEach-Object { [double]$_ }) }
@@ -250,6 +282,7 @@ try {
 finally { if ($null -ne $savedClipboard) { Set-Clipboard -Value $savedClipboard } }
 Send ctrl+1
 
+Step 'cell-text-editing'
 # Text editing inside a cell is untouched: Ctrl+A, Ctrl+X, Ctrl+Z, Ctrl+C and the matrix paste of Ctrl+V.
 $savedClipboard = Get-Clipboard -Raw
 try {
@@ -281,6 +314,7 @@ try {
 finally { if ($null -ne $savedClipboard) { Set-Clipboard -Value $savedClipboard } }
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'cell-editing.png')) | Out-Null
 
+Step 'decomposition-alt-2'
 # Decomposition: Alt+2 opens the collapsed B and focuses its cell.
 Send ctrl+4 A-1-1
 Expect-Exact Heading 'Decompositions'
@@ -288,6 +322,7 @@ Send alt+2
 Start-Sleep -Milliseconds 500
 Expect-Focus 'Second workspace matrix row'
 
+Step 'heatmap-no-op'
 # Shortcuts that do not apply on the heatmap page do nothing and raise no error.
 Send ctrl+6
 Expect-Exact Heading 'Heatmap'
@@ -297,4 +332,5 @@ foreach ($keys in 'ctrl+enter', 'f5', 'esc', 'ctrl+m', 'alt+x', 'alt+a', 'alt+b'
 }
 Expect-NoMessage
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'heatmap-no-op.png')) | Out-Null
+Write-Results 'PASS'
 'PASS: Ctrl+1..9, ToolTips, Ctrl+Enter/F5, Ctrl+M, Alt+A/B/X, Alt+1/2/3, Ctrl+S/O/E, cell text editing and paste, no-op on heatmap.'

@@ -323,8 +323,9 @@ module internal Expression =
         and unary () =
             depth <- depth + 1
             if depth > maxDepth then
-                let p = match peek () with TNumber(p, _, _) | TName(p, _, _) | TOperator(p, _) | TEnd p -> p
-                fail ExpressionErrorCode.TooDeep p 1 null
+                // At the end of the text the span is empty, so it never reaches past the text.
+                let p, length = match peek () with TNumber(p, _, _) | TName(p, _, _) | TOperator(p, _) -> p, 1 | TEnd p -> p, 0
+                fail ExpressionErrorCode.TooDeep p length null
             let node =
                 match peek () with
                 | TOperator(p, '-') -> advance () |> ignore; Negate(p, unary ())

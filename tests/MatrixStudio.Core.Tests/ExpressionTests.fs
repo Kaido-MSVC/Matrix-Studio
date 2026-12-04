@@ -155,6 +155,12 @@ type ExpressionTests() =
         Assert.AreEqual(ExpressionErrorCode.TooDeep, code (String('-', 998) + "1") ArithmeticMode.Float)
         Assert.AreEqual(ExpressionErrorCode.TooDeep, code (String.replicate 400 "2^" + "2") ArithmeticMode.Float)
         Assert.AreEqual(ExpressionErrorCode.TooDeep, code (String.replicate 150 "sin(" + "1" + String(')', 150)) ArithmeticMode.Float)
+        // Limit reached at the end of the text (found by the fuzz test): the span stays inside the text.
+        let open64 = String.replicate 64 "2("
+        let atEnd = failure open64 ArithmeticMode.Float
+        Assert.AreEqual(ExpressionErrorCode.TooDeep, atEnd.Code)
+        Assert.AreEqual(open64.Length, atEnd.Position)
+        Assert.AreEqual(0, atEnd.Length)
         // Exponents are estimated before computing.
         let watch = Stopwatch.StartNew()
         Assert.AreEqual(ExpressionErrorCode.ResultTooLarge, code "10^99999999" ArithmeticMode.Exact)
@@ -175,6 +181,16 @@ type ExpressionTests() =
         let long = failure ("1" + String('0', 260)) ArithmeticMode.Float
         Assert.AreEqual(ExpressionErrorCode.NumberOutOfRange, long.Code)
         Assert.AreEqual("A floating-point cell exceeds 260 characters.", long.Message)
+        // Exact decimals have the integer limits, the same as inside an expression (found by the fuzz test): a
+        // plain decimal over 122 characters used to be rejected while "(…)" or "…+0" with the same digits was not.
+        let decimal = String('7', 240) + "." + String('3', 100)
+        Assert.AreEqual(exactOf ("(" + decimal + ")"), exactOf decimal)
+        Assert.AreEqual(exactOf ("-(" + decimal + ")"), exactOf ("-" + decimal))
+        Assert.AreEqual(String('9', 4932) + "/10", exactOf (String('9', 4931) + ".9"))
+        Assert.AreEqual(ExpressionErrorCode.NumberOutOfRange, code (String('9', 4933) + ".9") ArithmeticMode.Exact)
+        // A large result shown as a repeating decimal reads back as the same fraction.
+        let fraction = exactOf "7^300/40"
+        Assert.AreEqual(fraction, exactOf (ExactFormat.ToRepeating(fraction, ExactFormat.DefaultMaxDigits)))
 
     [<TestMethod>]
     member _.PlainNumbersMatchVersion020Exactly() =
