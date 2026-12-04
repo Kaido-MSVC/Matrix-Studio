@@ -97,6 +97,16 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource SystemControlHighlightAccentBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
             </Style>
+            <!-- An output of a multi-output result; the selected one (exported by Ctrl+E) is framed. -->
+            <Style x:Key="StudioOutputStyle" TargetType="Border">
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="8" />
+            </Style>
+            <Style x:Key="StudioSelectedOutputStyle" TargetType="Border" BasedOn="{StaticResource StudioOutputStyle}">
+                <Setter Property="BorderBrush" Value="{ThemeResource SystemControlHighlightAccentBrush}" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

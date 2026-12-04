@@ -4,12 +4,14 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.System;
 
 namespace MatrixStudio.Gui;
 
@@ -28,6 +30,10 @@ public sealed partial class MainWindow : Window
     private StackPanel? resultPanel;
     private ControlRow? parameters;
     private Button? run, cancel;
+    private AppBarButton? loadTool;
+    // Outputs of the workspace result (frame only with several outputs) and the selected one, for Ctrl+E.
+    private readonly List<(Border? Frame, AppBarButton Export)> outputViews = [];
+    private int selectedOutput;
     private TextBlock? hint;
     private string page = "matrix", operation = "add";
     private bool waitingForCancelled;   // the status bar says a cancelled calculation is still finishing
@@ -82,6 +88,33 @@ public sealed partial class MainWindow : Window
             if (args.PropertyName == nameof(WorkspaceViewModel.IsFinishingCancelled) && !model.IsFinishingCancelled) CancelledFinished();
         };
         PageScroll.SizeChanged += (_, _) => ResizePlots();
+        // Window-wide shortcuts that are not tied to one button. They live on an empty element of their own: the
+        // placement mode that hides their ToolTip is inherited, so on a container it would hide every shortcut ToolTip.
+        // Each does nothing where its target is absent.
+        void Shortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
+        {
+            var accelerator = StudioVisuals.Shortcut(key, modifiers);
+            accelerator.Invoked += (_, args) =>
+            {
+                args.Handled = true;
+                try { action(); } catch (Exception error) { Fail(error); }
+            };
+            WindowShortcuts.KeyboardAccelerators.Add(accelerator);
+        }
+        // Alt+1 / Alt+2 / Alt+3 move focus to A, B and the scalar field.
+        for (int target = 0; target < 3; target++)
+        {
+            int which = target;
+            Shortcut(VirtualKey.Number1 + which, VirtualKeyModifiers.Menu, () => FocusInput(which));
+        }
+        // Result commands. The result toolbar is rebuilt with every result and its "Use as" buttons sit in an
+        // overflow menu that is not loaded until opened, so these act on the current result here instead.
+        Shortcut(VirtualKey.E, VirtualKeyModifiers.Control, ExportResult);
+        // Not Ctrl+Shift+A / B: in a focused TextBox (every matrix cell) Ctrl+Shift+A is Select All, and the
+        // Bopomofo IME takes Ctrl+Shift combinations (Ctrl+Shift+1 types a full-width "！"). Alt+letter has no
+        // meaning in a TextBox and reaches the app through the IME.
+        Shortcut(VirtualKey.A, VirtualKeyModifiers.Menu, () => UseResult(model.A));
+        Shortcut(VirtualKey.B, VirtualKeyModifiers.Menu, () => UseResult(model.B));
         Closed += (_, _) =>
         {
             closed = true;
@@ -142,10 +175,15 @@ public sealed partial class MainWindow : Window
             ("matrix", Symbol.ViewAll), ("vector", Symbol.Directions), ("equation", Symbol.Calculator),
             ("decomposition", Symbol.FourBars), ("transform", Symbol.Rotate), ("heatmap", Symbol.Pictures), ("history", Symbol.Clock), ("settings", Symbol.Setting), ("about", Symbol.Help)
         };
-        foreach (var (id, icon) in pages)
+        for (int index = 0; index < pages.Length; index++)
         {
+            var (id, icon) = pages[index];
             var item = new NavigationViewItem { Tag = id, Content = PageName(id), Icon = new SymbolIcon(icon) };
             AutomationProperties.SetAutomationId(item, $"page-{id}");
+            // Ctrl+1 … Ctrl+9 in pane order. Handled here so the item is selected rather than invoked.
+            var go = StudioVisuals.Shortcut(VirtualKey.Number1 + index, VirtualKeyModifiers.Control);
+            go.Invoked += (_, args) => { args.Handled = true; Navigation.SelectedItem = item; };
+            item.KeyboardAccelerators.Add(go);
             (id is "settings" or "about" ? Navigation.FooterMenuItems : Navigation.MenuItems).Add(item);
         }
         SelectCurrentPage();
@@ -195,9 +233,9 @@ public sealed partial class MainWindow : Window
     private static StackPanel Column() => new() { Spacing = 8 };
     private static TextBlock Label(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap };
 
-    private AppBarButton Tool(string label, Symbol icon, Func<Task> action, string? id = null)
+    private AppBarButton Tool(string label, Symbol icon, Func<Task> action, string? id = null, KeyboardAccelerator? shortcut = null)
     {
-        var button = StudioVisuals.Tool(label, icon, id);
+        var button = StudioVisuals.Tool(label, icon, id, shortcut);
         button.Click += async (_, _) => { try { await action(); } catch (Exception error) { Fail(error); } };
         return button;
     }
@@ -224,6 +262,7 @@ public sealed partial class MainWindow : Window
             ? new TransitionCollection { new EntranceThemeTransition { FromVerticalOffset = 8, IsStaggeringEnabled = false } }
             : null;
         run = cancel = null;
+        loadTool = null;
         hint = null;
         editorA = editorB = null;
         expanderB = null;
@@ -243,15 +282,18 @@ public sealed partial class MainWindow : Window
         }
         var toolbar = StudioVisuals.Toolbar();
         toolbar.HorizontalAlignment = HorizontalAlignment.Right;
-        toolbar.PrimaryCommands.Add(Tool(T("Load workspace", "載入工作區", "ワークスペースを開く"), Symbol.OpenFile, LoadWorkspace, "workspace-load"));
-        toolbar.PrimaryCommands.Add(Tool(T("Save workspace", "儲存工作區", "ワークスペースを保存"), Symbol.Save, SaveWorkspace, "workspace-save"));
+        loadTool = Tool(T("Load workspace", "載入工作區", "ワークスペースを開く"), Symbol.OpenFile, LoadWorkspace, "workspace-load",
+            StudioVisuals.Shortcut(VirtualKey.O, VirtualKeyModifiers.Control));
+        toolbar.PrimaryCommands.Add(loadTool);
+        toolbar.PrimaryCommands.Add(Tool(T("Save workspace", "儲存工作區", "ワークスペースを保存"), Symbol.Save, SaveWorkspace, "workspace-save",
+            StudioVisuals.Shortcut(VirtualKey.S, VirtualKeyModifiers.Control)));
         toolbar.PrimaryCommands.Add(Tool(T("Swap A / B", "交換 A／B", "A / B を交換"), Symbol.Switch, () =>
         {
             model.Swap();
             editorA?.Refresh();
             editorB?.Refresh();
             return Task.CompletedTask;
-        }, "workspace-swap"));
+        }, "workspace-swap", StudioVisuals.Shortcut(VirtualKey.X, VirtualKeyModifiers.Menu)));   // not Ctrl+Shift+X: see the constructor
 
         var optionsCard = Column();
         var options = Row();
@@ -268,7 +310,7 @@ public sealed partial class MainWindow : Window
             UpdateControls();
         };
         options.Children.Add(operationPicker);
-        options.Children.Add(Choice(T("Arithmetic", "運算模式", "計算モード"),
+        var arithmetic = Choice(T("Arithmetic", "運算模式", "計算モード"),
             [T("Floating point", "浮點數", "浮動小数点"), T("Exact fractions", "精確分數", "厳密な分数")], (int)mode,
             index =>
             {
@@ -276,7 +318,16 @@ public sealed partial class MainWindow : Window
                 UpdateControls();
                 editorA?.Reinterpret();   // pi is fine in floating point but not exact: re-mark the cells
                 editorB?.Reinterpret();
-            }, "arithmetic"));
+            }, "arithmetic");
+        // Ctrl+M toggles the mode; handled here so the accelerator does not open the drop-down.
+        var toggleMode = StudioVisuals.Shortcut(VirtualKey.M, VirtualKeyModifiers.Control);
+        toggleMode.Invoked += (_, args) =>
+        {
+            args.Handled = true;
+            if (arithmetic.IsEnabled && !arithmetic.IsDropDownOpen) arithmetic.SelectedIndex = 1 - arithmetic.SelectedIndex;
+        };
+        arithmetic.KeyboardAccelerators.Add(toggleMode);
+        options.Children.Add(arithmetic);
         var stepCheck = new CheckBox { Content = T("Show steps", "顯示步驟", "途中式を表示"), IsChecked = steps, VerticalAlignment = VerticalAlignment.Bottom };
         AutomationProperties.SetAutomationId(stepCheck, "show-steps");
         stepCheck.Click += (_, _) => steps = stepCheck.IsChecked == true;
@@ -284,8 +335,12 @@ public sealed partial class MainWindow : Window
         run = AsyncCommand(T("Calculate", "計算", "計算"), Calculate, "calculate");
         run.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         run.VerticalAlignment = VerticalAlignment.Bottom;
+        // A disabled button disables its accelerators, so both keys follow the button's state.
+        run.KeyboardAccelerators.Add(StudioVisuals.Shortcut(VirtualKey.Enter, VirtualKeyModifiers.Control));
+        run.KeyboardAccelerators.Add(StudioVisuals.Shortcut(VirtualKey.F5));
         options.Children.Add(run);
         cancel = Command(T("Cancel", "取消", "キャンセル"), model.Cancel, "cancel");
+        cancel.KeyboardAccelerators.Add(StudioVisuals.Shortcut(VirtualKey.Escape));   // only enabled while calculating
         cancel.VerticalAlignment = VerticalAlignment.Bottom;
         options.Children.Add(cancel);
         var operationBar = new Grid { ColumnSpacing = 12 };
@@ -458,6 +513,8 @@ public sealed partial class MainWindow : Window
         run.IsEnabled = model.CanCalculate && invalid is null;
         cancel.IsEnabled = model.IsBusy;
         cancel.Visibility = model.IsBusy ? Visibility.Visible : Visibility.Collapsed;
+        // Loading replaces A, B and the result, which conflicts with a running calculation.
+        if (loadTool is not null) loadTool.IsEnabled = !model.IsBusy;
     }
 
     private async Task Calculate()
@@ -579,12 +636,28 @@ public sealed partial class MainWindow : Window
         foreach (string warning in result.Warnings) panel.Children.Add(new InfoBar { IsOpen = true, Severity = InfoBarSeverity.Warning, Message = LocalizeMessage(warning) });
         var outputs = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
         panel.Children.Add(outputs);
+        bool reuseShortcuts = false;
+        if (workspace)
+        {
+            outputViews.Clear();
+            selectedOutput = 0;
+        }
         for (int outputIndex = 0; outputIndex < result.Outputs.Length; outputIndex++)
         {
             var item = result.Outputs[outputIndex];
             var block = Column();
             outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            StudioVisuals.Place(outputs, block, outputIndex, 0);
+            // With several workspace outputs, the one last clicked or focused is the selected output (Ctrl+E exports
+            // it); a frame marks it.
+            Border? frame = null;
+            if (workspace && result.Outputs.Length > 1)
+            {
+                frame = new Border { Child = block, Style = StudioVisuals.Style("StudioOutputStyle") };
+                int index = outputIndex;
+                frame.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => SelectOutput(index)), true);
+                frame.GotFocus += (_, _) => SelectOutput(index);
+            }
+            StudioVisuals.Place(outputs, (FrameworkElement?)frame ?? block, outputIndex, 0);
             bool scalarResult = resultOperation is "trace" or "determinant" or "rank" or "condition" or
                 "norm" or "norm-frobenius" or "norm-1" or "norm-2" or "norm-inf" or "dot" or "length" or "angle";
             var caption = StudioVisuals.Caption(scalarResult ? T("Scalar", "純量", "スカラー")
@@ -604,11 +677,24 @@ public sealed partial class MainWindow : Window
                 Clipboard.SetContent(package);
                 if (large) Message(T("Copied the full result as tab-separated values.", "已將完整結果以 Tab 分隔格式複製。", "結果全体をタブ区切りでコピーしました。"), InfoBarSeverity.Success);
             }, $"result-copy-{outputIndex + 1}"));
-            toolbar.PrimaryCommands.Add(Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => SaveMatrix(item.Cells, item.Name), $"result-export-{outputIndex + 1}"));
+            // The keys themselves are window shortcuts (see the constructor) acting on the workspace result: Ctrl+E
+            // exports the selected output, Alt+A / Alt+B reuse the first reusable output. Here they are only shown.
+            var export = Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => SaveMatrix(item.Cells, item.Name), $"result-export-{outputIndex + 1}");
+            toolbar.PrimaryCommands.Add(export);
+            if (workspace) outputViews.Add((frame, export));
             if (workspace && item.CanReuse)
             {
-                toolbar.SecondaryCommands.Add(Tool(T("Use as A", "送回 A", "A に設定"), Symbol.Add, () => { Use(model.A, item); return Task.CompletedTask; }));
-                toolbar.SecondaryCommands.Add(Tool(T("Use as B", "送回 B", "B に設定"), Symbol.Add, () => { Use(model.B, item); return Task.CompletedTask; }));
+                bool first = !reuseShortcuts;
+                reuseShortcuts = true;
+                var useA = Tool(T("Use as A", "送回 A", "A に設定"), Symbol.Add, () => { Use(model.A, item); return Task.CompletedTask; }, $"result-use-a-{outputIndex + 1}");
+                var useB = Tool(T("Use as B", "送回 B", "B に設定"), Symbol.Add, () => { Use(model.B, item); return Task.CompletedTask; }, $"result-use-b-{outputIndex + 1}");
+                if (first)
+                {
+                    useA.KeyboardAcceleratorTextOverride = "Alt+A";
+                    useB.KeyboardAcceleratorTextOverride = "Alt+B";
+                }
+                toolbar.SecondaryCommands.Add(useA);
+                toolbar.SecondaryCommands.Add(useB);
             }
             if (outputIndex == 0)
                 toolbar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result)));
@@ -636,6 +722,7 @@ public sealed partial class MainWindow : Window
                 heatmap: workspace && ReferenceEquals(result, model.Result));
             else AddPreview(block, item.Display, valuesId);
         }
+        if (workspace && outputViews.Count > 0) SelectOutput(0);
         if (outputs.Children.Count > 1)
         {
             outputs.ColumnDefinitions.Add(new ColumnDefinition());
@@ -879,6 +966,45 @@ public sealed partial class MainWindow : Window
         FontSize = 16, IsTextSelectionEnabled = true
     };
 
+    /// <summary>
+    /// Makes an output of the workspace result the selected one: its frame is marked and its Export button's
+    /// ToolTip carries "(Ctrl+E)", in the form WinUI gives buttons that own their accelerator.
+    /// </summary>
+    private void SelectOutput(int index)
+    {
+        if (index < 0 || index >= outputViews.Count) return;
+        selectedOutput = index;
+        for (int i = 0; i < outputViews.Count; i++)
+        {
+            var (frame, export) = outputViews[i];
+            if (frame is not null) frame.Style = StudioVisuals.Style(i == index ? "StudioSelectedOutputStyle" : "StudioOutputStyle");
+            ToolTipService.SetToolTip(export, i == index ? $"{export.Label} (Ctrl+E)" : export.Label);
+        }
+    }
+
+    /// <summary>
+    /// Ctrl+E: exports the selected output of the workspace result. Nothing to export (no result, or a result
+    /// without outputs) only shows a short note; it never falls back to the report.
+    /// </summary>
+    private void ExportResult()
+    {
+        if (resultPanel is null) return;   // not a calculation page
+        if (model.Result?.Outputs is not { Length: > 0 } outputs)
+        {
+            Message(T("There is no result output to export.", "沒有可匯出的運算結果。", "エクスポートできる計算結果がありません。"), InfoBarSeverity.Informational);
+            return;
+        }
+        var item = outputs[Math.Clamp(selectedOutput, 0, outputs.Length - 1)];
+        _ = SaveMatrix(item.Cells, item.Name);
+    }
+
+    /// <summary>Alt+A / Alt+B: the first reusable output of the workspace result into A or B.</summary>
+    private void UseResult(MatrixEditorModel destination)
+    {
+        if (resultPanel is null || model.Result?.Outputs.FirstOrDefault(output => output.CanReuse) is not { } item) return;
+        Use(destination, item);
+    }
+
     private void Use(MatrixEditorModel destination, ResultMatrix item)
     {
         destination.Replace(item.Cells);
@@ -950,6 +1076,7 @@ public sealed partial class MainWindow : Window
             "オフライン対応の行列・線形代数計算ツールです。ソースコードは MIT ライセンスです。")));
         panel.Children.Add(StudioVisuals.Caption(".NET 11  ·  FSharp.Core 11.0.101  ·  Math.NET Numerics 5.0.0  ·  Windows App SDK / WinUI 3 2.7.0"));
         ContentPanel.Children.Add(StudioVisuals.Surface(panel));
+        ContentPanel.Children.Add(StudioVisuals.Surface(ShortcutList()));
         var notices = Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-NOTICES.txt");
         if (File.Exists(notices))
         {
@@ -962,6 +1089,61 @@ public sealed partial class MainWindow : Window
             license.Children.Add(noticeText);
             ContentPanel.Children.Add(StudioVisuals.Surface(license));
         }
+    }
+
+    /// <summary>The keyboard shortcuts, in the interface language, for the About page.</summary>
+    private StackPanel ShortcutList()
+    {
+        var list = Column();
+        AutomationProperties.SetAutomationId(list, "shortcut-list");
+        void Group(string title, (string Keys, string Action)[] entries)
+        {
+            list.Children.Add(StudioVisuals.Section(title));
+            var grid = new Grid { ColumnSpacing = 24, RowSpacing = 4 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            foreach (var (keys, action) in entries)
+            {
+                int row = grid.RowDefinitions.Count;
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var key = NumericLabel(keys);
+                key.FontSize = 14;
+                var label = Label(action);
+                AutomationProperties.SetName(label, $"{action}: {keys}");
+                StudioVisuals.Place(grid, key, row, 0);
+                StudioVisuals.Place(grid, label, row, 1);
+            }
+            list.Children.Add(grid);
+        }
+        Group(T("Keyboard shortcuts", "鍵盤快捷鍵", "キーボード ショートカット"),
+        [
+            ("Ctrl+Enter / F5", T("Calculate", "計算", "計算")),
+            ("Esc", T("Cancel the running calculation", "取消進行中的運算", "実行中の計算をキャンセル")),
+            ("Ctrl+M", T("Switch between floating point and exact fractions", "切換浮點數／精確分數模式", "浮動小数点と厳密な分数を切り替え")),
+            ("Alt+X", T("Swap A / B", "交換 A／B", "A / B を交換")),
+            ("Alt+A / Alt+B", T("Use the result as A / B", "結果送回 A／B", "結果を A / B に設定")),
+            ("Ctrl+O / Ctrl+S", T("Load / save workspace", "載入／儲存工作區", "ワークスペースを開く / 保存")),
+            ("Ctrl+E", T("Export the selected result output (framed; click or Tab into another output to select it)",
+                "匯出目前選取的結果輸出（有外框者；點選或用 Tab 移到其他輸出即可切換）",
+                "選択中の結果出力（枠付き）をエクスポート（別の出力をクリックするか Tab で移動すると切り替わります）")),
+            ("Ctrl+1 … Ctrl+9", T("Go to the pages in navigation order", "依導覽列順序切換頁面", "ナビゲーションの順にページを切り替え")),
+            ("Alt+1 / Alt+2 / Alt+3", T("Focus matrix A / matrix B / the scalar field", "焦點移到矩陣 A／矩陣 B／純量欄", "行列 A / 行列 B / スカラー欄にフォーカス"))
+        ]);
+        Group(T("Matrix cells", "矩陣儲存格", "行列のセル"),
+        [
+            ("↑ ↓ ← → / Enter", T("Move between cells (← → at the start or end of the text)", "在儲存格間移動（← → 須在文字開頭或結尾）", "セル間を移動（← → は文字の先頭または末尾で）")),
+            ("Tab / Shift+Tab", T("Next / previous cell, wrapping to the next row", "下一格／上一格，到列尾時換列", "次 / 前のセル（行末で折り返し）")),
+            ("Shift+↑ ↓ ← →", T("Extend the selection for Copy", "延伸選取範圍以供複製", "コピー用に選択範囲を広げる")),
+            ("Ctrl+V", T("Paste a table from the clipboard into the cells", "把剪貼簿中的表格貼入儲存格", "クリップボードの表をセルに貼り付け")),
+            ("Ctrl+A / C / X / Z", T("Edit the text of the cell", "編輯儲存格文字", "セルの文字を編集"))
+        ]);
+        Group(T("2D transform and heatmap", "2D 變換與熱力圖", "2D 変換とヒートマップ"),
+        [
+            ("↑ ↓ ← →", T("Pan", "平移", "移動")),
+            ("+ / −", T("Zoom in / out", "放大／縮小", "拡大 / 縮小")),
+            ("0 / Home", T("Reset the view", "重設檢視", "表示をリセット"))
+        ]);
+        return list;
     }
 
     private async Task FileAction(Func<Task> action)
@@ -1148,6 +1330,29 @@ public sealed partial class MainWindow : Window
                 break;
         }
     }
+    /// <summary>Keyboard focus to matrix A (0), matrix B (1) or the scalar field (2), when the page has it.</summary>
+    private void FocusInput(int target)
+    {
+        switch (target)
+        {
+            case 0: editorA?.FocusCurrentCell(); break;
+            case 1 when editorB is not null:
+                if (expanderB is { IsExpanded: false })
+                {
+                    // The collapsed content is not laid out yet: focus it once the expander has opened.
+                    expanderB.IsExpanded = true;
+                    var editor = editorB;
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => editor.FocusCurrentCell());
+                }
+                else editorB.FocusCurrentCell();
+                break;
+            case 2 when scalarField is not null:
+                scalarField.Focus(FocusState.Keyboard);
+                scalarField.SelectAll();
+                break;
+        }
+    }
+
     private void Message(string message, InfoBarSeverity severity)
     {
         if (closed) return;

@@ -19,6 +19,9 @@
                            FontSize="12" FontWeight="SemiBold" />
             </StackPanel>
         </Grid>
+        <!-- Holds the window-wide shortcuts that belong to no single button (see MainWindow constructor). -->
+        <Border x:Name="WindowShortcuts" Width="0" Height="0" KeyboardAcceleratorPlacementMode="Hidden"
+                AutomationProperties.AccessibilityView="Raw" />
         <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left"
                         OpenPaneLength="208" CompactPaneLength="50" IsPaneOpen="True" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsTitleBarAutoPaddingEnabled="False"

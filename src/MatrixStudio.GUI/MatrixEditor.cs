@@ -339,9 +339,9 @@ internal sealed class MatrixEditor : StackPanel
     /// Shows a cell (paging to it if needed), focuses it and selects the characters [start, start + length),
     /// for example the part of an expression that failed.
     /// </summary>
-    public void Reveal(int row, int column, int start, int length)
+    public bool Reveal(int row, int column, int start, int length, FocusState how = FocusState.Programmatic)
     {
-        if (row < 0 || row >= model.Rows || column < 0 || column >= model.Columns) return;
+        if (row < 0 || row >= model.Rows || column < 0 || column >= model.Columns) return false;
         if (!visible.ContainsKey((row, column)))
         {
             firstRow = row / PageRows * PageRows;
@@ -350,11 +350,12 @@ internal sealed class MatrixEditor : StackPanel
         }
         var box = visible[(row, column)];
         (currentRow, currentColumn, anchorRow, anchorColumn) = (row, column, row, column);
-        box.Focus(FocusState.Programmatic);
+        bool focused = box.Focus(how);
         int from = Math.Clamp(start, 0, box.Text.Length);
         box.Select(from, Math.Clamp(length, 0, box.Text.Length - from));
         PaintSelection();
         Reinterpret();
+        return focused;
     }
 
     private static TextBlock Coordinate(int number)
@@ -378,12 +379,13 @@ internal sealed class MatrixEditor : StackPanel
 
     private void OnKey(TextBox box, KeyRoutedEventArgs args, int row, int column)
     {
-        bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) &
-                      Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+        bool shift = IsDown(VirtualKey.Shift);
         var target = args.Key switch
         {
             VirtualKey.Up => (row - 1, column),
-            VirtualKey.Down or VirtualKey.Enter => (row + 1, column),
+            VirtualKey.Down => (row + 1, column),
+            // Ctrl+Enter is the Calculate shortcut: leave it unhandled so the keyboard accelerator runs.
+            VirtualKey.Enter when !IsDown(VirtualKey.Control) => (row + 1, column),
             VirtualKey.Left when shift || box.SelectionStart == 0 => (row, column - 1),
             VirtualKey.Right when shift || box.SelectionStart + box.SelectionLength == box.Text.Length => (row, column + 1),
             VirtualKey.Tab when shift && column > 0 => (row, column - 1),
@@ -406,6 +408,12 @@ internal sealed class MatrixEditor : StackPanel
         if (!extending) visible[target].SelectAll();
         extending = false;
     }
+
+    private static bool IsDown(VirtualKey key) =>
+        (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+
+    /// <summary>Moves keyboard focus to the current cell (paging to it if needed) and selects its text.</summary>
+    public bool FocusCurrentCell() => Reveal(currentRow, currentColumn, 0, int.MaxValue, FocusState.Keyboard);
 
     private void PaintSelection()
     {

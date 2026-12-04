@@ -1,7 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
 
 namespace MatrixStudio.Gui;
 
@@ -27,14 +29,22 @@ internal static class StudioVisuals
         ClosedDisplayMode = AppBarClosedDisplayMode.Compact
     };
 
-    public static AppBarButton Tool(string label, Symbol icon, string? id = null)
+    /// <param name="shortcut">
+    /// Keyboard shortcut of the command. With one, no ToolTip is set: the button's default ToolTip shows the label
+    /// followed by the key combination (an explicit ToolTip would hide it).
+    /// </param>
+    public static AppBarButton Tool(string label, Symbol icon, string? id = null, KeyboardAccelerator? shortcut = null)
     {
         var button = new AppBarButton { Label = label, Icon = new SymbolIcon(icon), IsCompact = true, MinWidth = 40 };
         AutomationProperties.SetName(button, label);
-        ToolTipService.SetToolTip(button, label);
+        if (shortcut is null) ToolTipService.SetToolTip(button, label);
+        else button.KeyboardAccelerators.Add(shortcut);
         if (id is not null) AutomationProperties.SetAutomationId(button, id);
         return button;
     }
+
+    public static KeyboardAccelerator Shortcut(VirtualKey key, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None) =>
+        new() { Key = key, Modifiers = modifiers };
 
     public static Border Bracketed(Grid numbers, Grid? columnHeaders = null, Grid? rowHeaders = null)
     {
