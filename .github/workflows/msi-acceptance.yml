@@ -76,8 +76,9 @@ jobs:
           "Checking Release inputs in job $env:GITHUB_JOB" | Set-Content -LiteralPath $report
           function Verify-Hash([string]$path, [string]$expected) {
             $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-            if ($actual -ne $expected) {
-              $message = "SHA-256 mismatch for ${path}. Expected $expected, got $actual."
+            if ($actual -isnot [string] -or $actual -notmatch '^[0-9A-F]{64}$' -or $actual -ne $expected) {
+              $received = ConvertTo-Json -InputObject $actual -Compress
+              $message = "SHA-256 mismatch for ${path}. Expected $expected, got $received."
               Add-Content -LiteralPath $report -Value $message
               throw $message
             }
@@ -169,11 +170,24 @@ jobs:
           $diskRoot = if (Test-Path -LiteralPath 'D:\') { 'D:\' } else { "$env:SystemDrive\" }
           $target = Join-Path $diskRoot "MSI Acceptance\Matrix Studio $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           $exe = Join-Path $target 'GUI\MatrixStudio.exe'
+          $guidPattern = '^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$'
 
           function Record([string]$message) {
             $message | Tee-Object -FilePath $report -Append
           }
+          function Assert-ValueShape([string]$check, $value, [type]$expectedType, [string]$pattern = '') {
+            if ($null -ne $value -and $value.GetType() -eq $expectedType -and
+                (-not $pattern -or $value -match $pattern)) {
+              return
+            }
+            $typeName = if ($null -eq $value) { '<null>' } else { $value.GetType().FullName }
+            $count = if ($null -eq $value) { 0 } else { @($value).Count }
+            $received = ConvertTo-Json -InputObject $value -Compress
+            Record "FAIL $check | type: $typeName | element count: $count | value: $received"
+            throw "Invalid value for $check. Expected one $($expectedType.FullName) matching '$pattern'."
+          }
           function Assert-Equal([string]$check, $actual, $expected) {
+            Assert-ValueShape $check $actual ($expected.GetType())
             if ($actual -ne $expected) {
               Record "FAIL $check | expected: $expected | actual: $actual"
               throw "Failed: $check"
@@ -183,9 +197,18 @@ jobs:
           function Read-ProductCode([string]$msi) {
             $db = $installer.OpenDatabase($msi, 0)
             $view = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductCode'")
-            $view.Execute()
+            $null = $view.Execute()
             $record = $view.Fetch()
-            return $record.StringData(1)
+            $rawCode = if ($null -ne $record) { $record.StringData(1) }
+            Assert-ValueShape "MSI ProductCode ($msi)" $rawCode ([string])
+            $code = $rawCode.Trim()
+            Assert-ValueShape "MSI ProductCode ($msi)" $code ([string]) $guidPattern
+            return $code
+          }
+          function Read-Sha256([string]$path) {
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            Assert-ValueShape "SHA-256 ($path)" $hash ([string]) '^[0-9A-F]{64}$'
+            return $hash
           }
           function Invoke-Msi([string]$step, [int]$expectedExit, [string[]]$arguments) {
             $log = Join-Path $evidence "$step.log"
@@ -200,6 +223,7 @@ jobs:
             Assert-Equal "$stage ARP name" $arp.DisplayName 'Matrix Studio'
             Assert-Equal "$stage ARP version" $arp.DisplayVersion $version
             $location = (Get-ItemProperty -LiteralPath $registration).InstallPath
+            Assert-ValueShape "$stage install path" $location ([string])
             Assert-Equal "$stage install path" $location.TrimEnd('\') $target
             $versionInfo = (Get-Item -LiteralPath $exe).VersionInfo
             Assert-Equal "$stage EXE file version" $versionInfo.FileVersion "$version.0"
@@ -213,12 +237,14 @@ jobs:
             # 解析 MSI 公告捷徑的元件路徑，避免啟動應用程式或觸發修復。
             $shortcut = $installer.ShortcutTarget($startLink)
             Assert-Equal "$stage Start menu shortcut ProductCode" ($shortcut.StringData(1)) $newCode
-            $shortcutPath = $installer.ComponentPath($newCode, $shortcut.StringData(3))
+            $component = $shortcut.StringData(3)
+            Assert-ValueShape "$stage Start menu shortcut ComponentCode" $component ([string]) $guidPattern
+            $shortcutPath = $installer.ComponentPath($newCode, $component)
             Assert-Equal "$stage Start menu shortcut target" $shortcutPath $exe
           }
           function Assert-UserData([string]$stage) {
             foreach ($path in $userHashes.Keys) {
-              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+              $hash = Read-Sha256 $path
               Assert-Equal "$stage SHA-256 $path" $hash $userHashes[$path]
             }
           }
@@ -226,7 +252,7 @@ jobs:
             $hashes = @{}
             foreach ($file in Get-ChildItem -LiteralPath $path -File -Force -Recurse) {
               $relative = $file.FullName.Substring($path.Length + 1)
-              $hashes.Add($relative, (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)
+              $null = $hashes.Add($relative, (Read-Sha256 $file.FullName))
             }
             return $hashes
           }
@@ -245,7 +271,7 @@ jobs:
             Set-Content -LiteralPath $workspace -Encoding UTF8
           $userHashes = @{}
           foreach ($path in @($preferences, $workspace)) {
-            $userHashes[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            $userHashes[$path] = Read-Sha256 $path
             Record "Baseline SHA-256 $($userHashes[$path]) $path"
           }
 
