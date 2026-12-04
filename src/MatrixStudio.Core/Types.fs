@@ -74,10 +74,6 @@ module internal Limits =
     let display precision (value: double) = value.ToString($"G{precision}", invariant)
     let roundTrip (value: double) = value.ToString("R", invariant)
 
-    let read exact parse (data: string array array) =
-        let columns = rectangular exact data
-        Array2D.init data.Length columns (fun row col -> parse data.[row].[col])
-
     let jagged (data: 'T[,]) =
         Array.init (data.GetLength 0) (fun row -> Array.init (data.GetLength 1) (fun col -> data[row,col]))
 

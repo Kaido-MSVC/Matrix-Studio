@@ -119,9 +119,10 @@ type MatrixTransform private () =
             Limits.fail "The last row of a homogeneous transformation cannot be all zero."
         TransformMatrix(kind, copy)
 
-    /// Parses invariant-culture text cells (as the matrix editor holds them) into a 2D transform.
+    /// Parses text cells (plain numbers or floating-point expressions such as "cos(pi/6)") into a 2D transform.
+    /// A bad cell raises an ArgumentException carrying an ExpressionException; plain-number errors keep their v0.2.0 text.
     static member Parse2D(cells: string array array) =
-        let rows = Limits.read false Limits.parseFloat cells
+        let rows = Expression.readFloat null System.Threading.CancellationToken.None cells
         MatrixTransform.From2D rows
 
     static member Identity2D(homogeneous: bool) =

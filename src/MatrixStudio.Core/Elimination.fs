@@ -79,8 +79,8 @@ module internal Elimination =
         let trace = Trace(field, request.ShowSteps, token)
         let output name = Limits.output name field.Format field.Pretty
         let result status outputs = CalculationResult(outputs, trace.Steps, status, Nullable(), trace.Warnings)
-        let a = lazy (Limits.read true Rational.Parse request.A)
-        let b = lazy (Limits.read true Rational.Parse request.B)
+        let a = lazy (Expression.readExact "A" token request.A)
+        let b = lazy (Expression.readExact "B" token request.B)
         let binary operation =
             let x, y = a.Value, b.Value
             if x.GetLength 0 <> y.GetLength 0 || x.GetLength 1 <> y.GetLength 1 then Limits.fail "Matrix dimensions must match."
@@ -117,7 +117,7 @@ module internal Elimination =
         | "hadamard" -> binary field.Multiply |> matrix
         | "multiply" -> multiply a.Value b.Value |> matrix
         | "scale" | "divide" ->
-            let factor = Rational.Parse request.Scalar
+            let factor = Expression.scalarExact request.Scalar
             if request.Operation = "divide" && factor.IsZero then Limits.fail "Cannot divide by zero."
             let apply v = if request.Operation = "scale" then field.Multiply v factor else field.Divide v factor
             Array2D.map apply a.Value |> matrix

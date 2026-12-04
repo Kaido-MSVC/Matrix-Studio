@@ -24,12 +24,37 @@ let private help () =
     printfn "  %s" (String.concat ", " MatrixEngine.Operations)
     printfn "Options"
     printfn "  --mode float|exact   --precision 1..17   --tolerance 1e-16..0.1"
-    printfn "  --scalar N   --exponent N   --rows N   --columns N"
+    printfn "  --scalar N|EXPR   --exponent N   --rows N   --columns N"
+    printfn "  --scalar also takes an expression; quote it, e.g. --scalar \"2pi\" or --scalar \"-1/3\"."
+    printfn "  Expressions: + - * / ^ ( ), implicit multiplication (2pi), repeating decimals 0.(3),"
+    printfn "  pi e deg sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs (radians)."
+    printfn "  Exact mode allows only rational arithmetic, integer powers and abs."
     printfn "  --min N   --max N   --seed N   --steps   --report"
     printfn "  --format txt|csv|tsv|json   --output PATH   --force"
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
     printfn "  Batch-relative paths resolve from the batch file. Paths without output write to stdout."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
+
+/// Columns a character takes in a console: 2 for East Asian wide and full-width forms.
+let private columnWidth (c: char) =
+    let code = int c
+    if (code >= 0x1100 && code <= 0x115F) || (code >= 0x2E80 && code <= 0xA4CF) || (code >= 0xAC00 && code <= 0xD7A3)
+       || (code >= 0xF900 && code <= 0xFAFF) || (code >= 0xFE30 && code <= 0xFE4F) || (code >= 0xFF00 && code <= 0xFF60)
+       || (code >= 0xFFE0 && code <= 0xFFE6) then 2
+    else 1
+
+/// Prints an error; for an expression error also the input with a caret line under the faulty span.
+let private printError (error: exn) =
+    eprintfn "%s" error.Message
+    match error.InnerException with
+    | :? ExpressionException as detail when not (isNull detail.Text) && detail.Text.Length <= 200 ->
+        let text = String(detail.Text.ToCharArray() |> Array.map (fun c -> if Char.IsControl c then ' ' else c))
+        let position = min detail.Error.Position text.Length
+        let padding = text.Substring(0, position) |> Seq.sumBy columnWidth
+        let span = text.Substring(position, min detail.Error.Length (text.Length - position)) |> Seq.sumBy columnWidth
+        eprintfn "  %s" text
+        eprintfn "  %s%s" (String(' ', padding)) (String('^', max 1 span))
+    | _ -> ()
 
 let private parseArguments (args: string array) =
     let flags = set ["--steps"; "--report"; "--force"]
@@ -154,11 +179,12 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
             if op = "" then Console.WriteLine(content)
             else writeOutput op content
         with
-        | :? IOException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e ->
+        // InvalidDataException (bad file content) is not an IOException: list it, or it escapes as a crash.
+        | :? IOException | :? InvalidDataException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e ->
             eprintfn "%s" e.Message
             code <- max code 3
         | :? ArgumentException | :? ArithmeticException | :? InvalidOperationException as e ->
-            eprintfn "%s" e.Message
+            printError e
             code <- max code 4
     code
 
@@ -177,5 +203,5 @@ let main args =
         | _ -> invalidArg "operation" "Unknown operation. Run --help for usage."
     with
     | :? OperationCanceledException -> 130
-    | :? IOException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e -> eprintfn "%s" e.Message; 3
+    | :? IOException | :? InvalidDataException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e -> eprintfn "%s" e.Message; 3
     | :? ArgumentException as e -> eprintfn "%s" e.Message; 2

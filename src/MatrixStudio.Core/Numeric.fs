@@ -34,7 +34,7 @@ module internal Numeric =
         | "identity" -> checkSquare (); generate (fun r c -> if r = c then 1.0 else 0.0)
         | "hilbert" -> generate (fun r c -> 1.0 / double (r + c + 1))
         | "diagonal" ->
-            let diagonal = Limits.read false Limits.parseFloat request.A |> DenseMatrix.OfArray |> vector
+            let diagonal = Expression.readFloat "A" CancellationToken.None request.A |> DenseMatrix.OfArray |> vector
             if diagonal.Count <> min rows cols then Limits.fail "The input vector must match the diagonal length."
             generate (fun r c -> if r = c then diagonal[r] else 0.0)
         | "random" -> generate (fun _ _ -> next ())
@@ -71,8 +71,8 @@ module internal Numeric =
         let simple outputs = result "" None outputs
         let matrix value = simple [| output "result" value |]
         let scalar value = simple [| outputArray "result" (array2D [[value]]) |]
-        let a = lazy (Limits.read false Limits.parseFloat request.A |> DenseMatrix.OfArray :> Matrix<double>)
-        let b = lazy (Limits.read false Limits.parseFloat request.B |> DenseMatrix.OfArray :> Matrix<double>)
+        let a = lazy (Expression.readFloat "A" token request.A |> DenseMatrix.OfArray :> Matrix<double>)
+        let b = lazy (Expression.readFloat "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>)
         let square (value: Matrix<double>) = Limits.square value.RowCount value.ColumnCount
         let same (x: Matrix<double>) (y: Matrix<double>) =
             if x.RowCount <> y.RowCount || x.ColumnCount <> y.ColumnCount then Limits.fail "Matrix dimensions must match."
@@ -193,9 +193,9 @@ module internal Numeric =
             let x, y = a.Value, b.Value
             Limits.dimensions false (x.RowCount * y.RowCount) (x.ColumnCount * y.ColumnCount)
             x.KroneckerProduct(y) |> matrix
-        | "scale" -> a.Value.Multiply(Limits.parseFloat request.Scalar) |> matrix
+        | "scale" -> a.Value.Multiply(Expression.scalarFloat request.Scalar) |> matrix
         | "divide" ->
-            let factor = Limits.parseFloat request.Scalar
+            let factor = Expression.scalarFloat request.Scalar
             if factor = 0.0 then Limits.fail "Cannot divide by zero."
             a.Value.Map(fun x -> x / factor) |> matrix
         | "transpose" -> a.Value.Transpose() |> matrix
@@ -316,7 +316,7 @@ module internal Numeric =
             match operation with
             | "vector-add" -> sameLength (); vectorResult (x + y.Value)
             | "vector-subtract" -> sameLength (); vectorResult (x - y.Value)
-            | "vector-scale" -> vectorResult (x * Limits.parseFloat request.Scalar)
+            | "vector-scale" -> vectorResult (x * Expression.scalarFloat request.Scalar)
             | "dot" -> sameLength (); x.DotProduct(y.Value) |> scalar
             | "outer" ->
                 Limits.dimensions false x.Count y.Value.Count

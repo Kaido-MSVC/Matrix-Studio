@@ -31,6 +31,30 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task ScalarExpressionAndCaret()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "1,1/2");
+            var scaled = await Run("scale", "--input", a, "--scalar", "2pi", "--format", "csv");
+            Assert.AreEqual(0, scaled.Code, scaled.Error);
+            Assert.AreEqual(2 * Math.PI, double.Parse(scaled.Output.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture), 1e-12);
+            var exact = await Run("scale", "--input", a, "--scalar", "-1/3", "--mode", "exact", "--format", "csv");
+            Assert.AreEqual("\"'-1/3\",\"'-1/6\"", exact.Output.Trim());
+            var bad = await Run("scale", "--input", a, "--scalar", "2pie");
+            Assert.AreEqual(4, bad.Code);
+            var lines = bad.Error.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+            CollectionAssert.AreEqual(new[] { "Scalar: Unknown name 'pie' at character 2.", "  2pie", "   ^^^" }, lines[..3]);
+            // Matrix files still accept numbers only.
+            File.WriteAllText(a, "2pi,1");
+            Assert.AreEqual(3, (await Run("transpose", "--input", a)).Code);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactRrefBatchAndNoOverwrite()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

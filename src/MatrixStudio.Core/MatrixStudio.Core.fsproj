@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Types.fs" />
+    <Compile Include="Expression.fs" />
     <Compile Include="Elimination.fs" />
     <Compile Include="Numeric.fs" />
     <Compile Include="Engine.fs" />
