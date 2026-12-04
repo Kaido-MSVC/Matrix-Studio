@@ -4,18 +4,21 @@ on:
   push:
     branches: [ci/msi-acceptance]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  accept:
+  fetch:
+    permissions:
+      contents: write
     runs-on: windows-latest
     timeout-minutes: 25
     defaults:
       run:
         shell: powershell
+    outputs:
+      asset_id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
-      - name: Download and verify Release assets
+      - name: Download draft and published Release assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -24,21 +27,61 @@ jobs:
           $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
           $null = New-Item -ItemType Directory $evidence, "$inputs\v0.3.0", "$inputs\v0.2.0"
           $report = Join-Path $evidence 'downloads.txt'
-          $assets = [ordered]@{
-            'SHA256SUMS.txt' = @(831787726, '350fb99c632c6f129e752e3d2ef144e7c99ab08db5abb21cf02e48ecbb751c8a')
-            'MatrixStudio-v0.3.0-win-x64.msi' = @(831787719, '11cf2e9d191830c2ab44e85ff3d77666ca12a66b535d78117e45cce5a5fdda1d')
-            'MatrixStudio-v0.3.0-win-x64-Portable.zip' = @(831787762, 'c767797831a42e4bbc60c2f0f4d8a43f38c747d0d6f69d7a1df72270d6cecd96')
-            'MatrixStudio-CLI-v0.3.0-win-x64-Portable.zip' = @(831787711, 'bd0e61ebffb309fadbc49f284d6db8d5b72c8c92178f986eb99ba43d087c80da')
+          $draftAssets = [ordered]@{
+            'SHA256SUMS.txt' = 831787726
+            'MatrixStudio-v0.3.0-win-x64.msi' = 831787719
+            'MatrixStudio-v0.3.0-win-x64-Portable.zip' = 831787762
+            'MatrixStudio-CLI-v0.3.0-win-x64-Portable.zip' = 831787711
           }
           $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           function Record([string]$message) {
             $message | Tee-Object -FilePath $report -Append
           }
+          Record 'Draft release 469048622. Download via asset IDs using GITHUB_TOKEN with contents: write.'
+          foreach ($name in $draftAssets.Keys) {
+            $id = $draftAssets[$name]
+            try {
+              Invoke-WebRequest -Uri "$api/assets/$id" -Headers $headers -OutFile "$inputs\v0.3.0\$name"
+              Record "Downloaded draft asset $id ($name)"
+            } catch {
+              Record "FAIL draft asset $id ($name). $($_.Exception.Message)"
+              throw
+            }
+          }
+          $published = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v0.2.0"
+          foreach ($name in @('SHA256SUMS.txt', 'MatrixStudio-v0.2.0-win-x64.msi')) {
+            try {
+              Invoke-WebRequest -Uri "$published/$name" -OutFile "$inputs\v0.2.0\$name"
+              Record "Downloaded published v0.2.0 asset $name"
+            } catch {
+              Record "FAIL published v0.2.0 asset ${name}. $($_.Exception.Message)"
+              throw
+            }
+          }
+
+      - &verify_assets
+        name: Verify Release file hashes and manifests
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
+          $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
+          $report = Join-Path $evidence 'verified-sha256.txt'
+          $candidateHashes = [ordered]@{
+            'SHA256SUMS.txt' = '350fb99c632c6f129e752e3d2ef144e7c99ab08db5abb21cf02e48ecbb751c8a'
+            'MatrixStudio-v0.3.0-win-x64.msi' = '11cf2e9d191830c2ab44e85ff3d77666ca12a66b535d78117e45cce5a5fdda1d'
+            'MatrixStudio-v0.3.0-win-x64-Portable.zip' = 'c767797831a42e4bbc60c2f0f4d8a43f38c747d0d6f69d7a1df72270d6cecd96'
+            'MatrixStudio-CLI-v0.3.0-win-x64-Portable.zip' = 'bd0e61ebffb309fadbc49f284d6db8d5b72c8c92178f986eb99ba43d087c80da'
+          }
+          "Checking Release inputs in job $env:GITHUB_JOB" | Set-Content -LiteralPath $report
           function Verify-Hash([string]$path, [string]$expected) {
             $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-            if ($actual -ne $expected) { throw "SHA-256 mismatch for ${path}. Expected $expected, got $actual." }
-            Record "PASS $actual $path"
+            if ($actual -ne $expected) {
+              $message = "SHA-256 mismatch for ${path}. Expected $expected, got $actual."
+              Add-Content -LiteralPath $report -Value $message
+              throw $message
+            }
+            "PASS $actual $path" | Tee-Object -FilePath $report -Append
           }
           function Read-Manifest([string]$path) {
             $manifest = @{}
@@ -48,36 +91,64 @@ jobs:
             }
             return $manifest
           }
-          Record 'Draft release 469048622. Download via asset IDs using GITHUB_TOKEN with contents: read.'
-          foreach ($name in $assets.Keys) {
-            $id, $expected = $assets[$name]
-            $path = Join-Path "$inputs\v0.3.0" $name
-            try {
-              Invoke-WebRequest -Uri "$api/assets/$id" -Headers $headers -OutFile $path
-            } catch {
-              $status = $_.Exception.Response.StatusCode
-              Record "FAIL draft asset $id ($name). HTTP status: $status. $($_.Exception.Message)"
-              throw
-            }
-            Verify-Hash $path $expected
+          foreach ($name in $candidateHashes.Keys) {
+            Verify-Hash "$inputs\v0.3.0\$name" $candidateHashes[$name]
           }
           $manifest = Read-Manifest "$inputs\v0.3.0\SHA256SUMS.txt"
-          if ($manifest.Count -ne ($assets.Count - 1)) { throw 'Unexpected v0.3.0 manifest entries' }
-          foreach ($name in $assets.Keys) {
-            if ($name -ne 'SHA256SUMS.txt' -and $manifest[$name] -ne $assets[$name][1]) {
+          if ($manifest.Count -ne ($candidateHashes.Count - 1)) { throw 'Unexpected v0.3.0 manifest entries' }
+          foreach ($name in $candidateHashes.Keys) {
+            if ($name -ne 'SHA256SUMS.txt' -and $manifest[$name] -ne $candidateHashes[$name]) {
               throw "v0.3.0 manifest does not match the verified digest for $name"
             }
           }
-          Record 'PASS all three v0.3.0 payloads match the draft SHA256SUMS.txt'
+          'PASS all three v0.3.0 payloads match the draft SHA256SUMS.txt' | Tee-Object -FilePath $report -Append
 
           $oldName = 'MatrixStudio-v0.2.0-win-x64.msi'
-          $published = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v0.2.0"
-          foreach ($name in @('SHA256SUMS.txt', $oldName)) {
-            Invoke-WebRequest -Uri "$published/$name" -OutFile "$inputs\v0.2.0\$name"
-          }
           Verify-Hash "$inputs\v0.2.0\SHA256SUMS.txt" '65d00879b984eb9463dbbcfeb0c573f35e2a6f7a7c406bf9c9f467c35c737783'
           $oldManifest = Read-Manifest "$inputs\v0.2.0\SHA256SUMS.txt"
           Verify-Hash "$inputs\v0.2.0\$oldName" $oldManifest[$oldName]
+
+      - name: Transfer verified Release files to install job
+        id: transfer
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: msi-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/msi-inputs/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload fetch evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: msi-fetch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/msi-evidence/
+          if-no-files-found: error
+
+  install:
+    needs: fetch
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Prepare install evidence directory
+        run: |
+          $evidence = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'msi-evidence')
+          'Fetching the verified inputs from this workflow run.' |
+            Set-Content -LiteralPath (Join-Path $evidence.FullName 'inputs.txt')
+
+      - name: Download verified Release files from fetch job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.fetch.outputs.asset_id }}
+          path: ${{ runner.temp }}/msi-inputs/
+
+      - *verify_assets
 
       - name: Test install, upgrade, downgrade and uninstall
         id: install
