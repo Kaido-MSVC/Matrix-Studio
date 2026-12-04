@@ -1,0 +1,254 @@
+name: MSI acceptance
+
+on:
+  push:
+    branches: [ci/msi-acceptance]
+
+permissions:
+  contents: read
+
+jobs:
+  accept:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Download and verify Release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
+          $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
+          $null = New-Item -ItemType Directory $evidence, "$inputs\v0.3.0", "$inputs\v0.2.0"
+          $report = Join-Path $evidence 'downloads.txt'
+          $assets = [ordered]@{
+            'SHA256SUMS.txt' = @(831787726, '350fb99c632c6f129e752e3d2ef144e7c99ab08db5abb21cf02e48ecbb751c8a')
+            'MatrixStudio-v0.3.0-win-x64.msi' = @(831787719, '11cf2e9d191830c2ab44e85ff3d77666ca12a66b535d78117e45cce5a5fdda1d')
+            'MatrixStudio-v0.3.0-win-x64-Portable.zip' = @(831787762, 'c767797831a42e4bbc60c2f0f4d8a43f38c747d0d6f69d7a1df72270d6cecd96')
+            'MatrixStudio-CLI-v0.3.0-win-x64-Portable.zip' = @(831787711, 'bd0e61ebffb309fadbc49f284d6db8d5b72c8c92178f986eb99ba43d087c80da')
+          }
+          $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          function Record([string]$message) {
+            $message | Tee-Object -FilePath $report -Append
+          }
+          function Verify-Hash([string]$path, [string]$expected) {
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($actual -ne $expected) { throw "SHA-256 mismatch for ${path}. Expected $expected, got $actual." }
+            Record "PASS $actual $path"
+          }
+          function Read-Manifest([string]$path) {
+            $manifest = @{}
+            foreach ($line in Get-Content -LiteralPath $path) {
+              if ($line -notmatch '^([0-9a-fA-F]{64})\s+([^\\/]+)$') { throw "Invalid SHA256SUMS entry in $path" }
+              $manifest.Add($Matches[2], $Matches[1])
+            }
+            return $manifest
+          }
+          Record 'Draft release 469048622. Download via asset IDs using GITHUB_TOKEN with contents: read.'
+          foreach ($name in $assets.Keys) {
+            $id, $expected = $assets[$name]
+            $path = Join-Path "$inputs\v0.3.0" $name
+            try {
+              Invoke-WebRequest -Uri "$api/assets/$id" -Headers $headers -OutFile $path
+            } catch {
+              $status = $_.Exception.Response.StatusCode
+              Record "FAIL draft asset $id ($name). HTTP status: $status. $($_.Exception.Message)"
+              throw
+            }
+            Verify-Hash $path $expected
+          }
+          $manifest = Read-Manifest "$inputs\v0.3.0\SHA256SUMS.txt"
+          if ($manifest.Count -ne ($assets.Count - 1)) { throw 'Unexpected v0.3.0 manifest entries' }
+          foreach ($name in $assets.Keys) {
+            if ($name -ne 'SHA256SUMS.txt' -and $manifest[$name] -ne $assets[$name][1]) {
+              throw "v0.3.0 manifest does not match the verified digest for $name"
+            }
+          }
+          Record 'PASS all three v0.3.0 payloads match the draft SHA256SUMS.txt'
+
+          $oldName = 'MatrixStudio-v0.2.0-win-x64.msi'
+          $published = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v0.2.0"
+          foreach ($name in @('SHA256SUMS.txt', $oldName)) {
+            Invoke-WebRequest -Uri "$published/$name" -OutFile "$inputs\v0.2.0\$name"
+          }
+          Verify-Hash "$inputs\v0.2.0\SHA256SUMS.txt" '65d00879b984eb9463dbbcfeb0c573f35e2a6f7a7c406bf9c9f467c35c737783'
+          $oldManifest = Read-Manifest "$inputs\v0.2.0\SHA256SUMS.txt"
+          Verify-Hash "$inputs\v0.2.0\$oldName" $oldManifest[$oldName]
+
+      - name: Test install, upgrade, downgrade and uninstall
+        id: install
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
+          $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
+          $report = Join-Path $evidence 'checks.txt'
+          $oldMsi = "$inputs\v0.2.0\MatrixStudio-v0.2.0-win-x64.msi"
+          $newMsi = "$inputs\v0.3.0\MatrixStudio-v0.3.0-win-x64.msi"
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $registration = 'HKLM:\SOFTWARE\Kaido-MSVC\MatrixStudio'
+          $arpRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+          $startLink = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Matrix Studio.lnk'
+          $desktopLinks = @(
+            Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory', 'DoNotVerify')) 'Matrix Studio.lnk'
+            Join-Path ([Environment]::GetFolderPath('DesktopDirectory', 'DoNotVerify')) 'Matrix Studio.lnk'
+          )
+          $diskRoot = if (Test-Path -LiteralPath 'D:\') { 'D:\' } else { "$env:SystemDrive\" }
+          $target = Join-Path $diskRoot "MSI Acceptance\Matrix Studio $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $exe = Join-Path $target 'GUI\MatrixStudio.exe'
+
+          function Record([string]$message) {
+            $message | Tee-Object -FilePath $report -Append
+          }
+          function Assert-Equal([string]$check, $actual, $expected) {
+            if ($actual -ne $expected) {
+              Record "FAIL $check | expected: $expected | actual: $actual"
+              throw "Failed: $check"
+            }
+            Record "PASS $check | $actual"
+          }
+          function Read-ProductCode([string]$msi) {
+            $db = $installer.OpenDatabase($msi, 0)
+            $view = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductCode'")
+            $view.Execute()
+            $record = $view.Fetch()
+            return $record.StringData(1)
+          }
+          function Invoke-Msi([string]$step, [int]$expectedExit, [string[]]$arguments) {
+            $log = Join-Path $evidence "$step.log"
+            $process = Start-Process -FilePath "$env:WINDIR\System32\msiexec.exe" -Wait -PassThru -ArgumentList (
+              $arguments + @('/qn', '/norestart', '/l*v', ('"{0}"' -f $log))
+            )
+            Assert-Equal "$step exit code" $process.ExitCode $expectedExit
+          }
+          function Assert-Installed([string]$stage, [string]$code, [string]$version) {
+            Assert-Equal "$stage ProductCode state ($code)" ($installer.ProductState($code)) 5
+            $arp = Get-ItemProperty -LiteralPath (Join-Path $arpRoot $code)
+            Assert-Equal "$stage ARP name" $arp.DisplayName 'Matrix Studio'
+            Assert-Equal "$stage ARP version" $arp.DisplayVersion $version
+            $location = (Get-ItemProperty -LiteralPath $registration).InstallPath
+            Assert-Equal "$stage install path" $location.TrimEnd('\') $target
+            $versionInfo = (Get-Item -LiteralPath $exe).VersionInfo
+            Assert-Equal "$stage EXE file version" $versionInfo.FileVersion "$version.0"
+          }
+          function Assert-Removed([string]$stage, [string]$code) {
+            Assert-Equal "$stage ProductCode state ($code)" ($installer.ProductState($code)) -1
+            Assert-Equal "$stage ARP entry absent ($code)" (Test-Path -LiteralPath (Join-Path $arpRoot $code)) $false
+          }
+          function Assert-Shortcut([string]$stage) {
+            Assert-Equal "$stage Start menu shortcut exists" (Test-Path -LiteralPath $startLink -PathType Leaf) $true
+            # 解析 MSI 公告捷徑的元件路徑，避免啟動應用程式或觸發修復。
+            $shortcut = $installer.ShortcutTarget($startLink)
+            Assert-Equal "$stage Start menu shortcut ProductCode" ($shortcut.StringData(1)) $newCode
+            $shortcutPath = $installer.ComponentPath($newCode, $shortcut.StringData(3))
+            Assert-Equal "$stage Start menu shortcut target" $shortcutPath $exe
+          }
+          function Assert-UserData([string]$stage) {
+            foreach ($path in $userHashes.Keys) {
+              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+              Assert-Equal "$stage SHA-256 $path" $hash $userHashes[$path]
+            }
+          }
+          function Get-PayloadHashes([string]$path) {
+            $hashes = @{}
+            foreach ($file in Get-ChildItem -LiteralPath $path -File -Force -Recurse) {
+              $relative = $file.FullName.Substring($path.Length + 1)
+              $hashes.Add($relative, (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)
+            }
+            return $hashes
+          }
+
+          Record "Runner: $env:ImageOS / $env:ImageVersion, install path: $target"
+          $oldCode = Read-ProductCode $oldMsi
+          $newCode = Read-ProductCode $newMsi
+          Assert-Equal 'v0.2.0 MSI ProductCode' $oldCode '{59C11292-C5BB-4F6A-9D4B-699ACA8EB155}'
+          Assert-Equal 'v0.3.0 MSI ProductCode' $newCode '{35D47C14-AB47-4F41-8123-400D25BE9A38}'
+          Assert-Equal 'Install path initially absent' (Test-Path -LiteralPath $target) $false
+          $preferences = Join-Path $env:LOCALAPPDATA 'Matrix Studio\preferences.json'
+          $workspace = Join-Path ([Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')) "Matrix Studio MSI Acceptance $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.matrixstudio"
+          $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $preferences), (Split-Path -Parent $workspace)
+          '{"Theme":2,"Language":"zh","Precision":12,"Width":1220,"Height":850}' | Set-Content -LiteralPath $preferences -Encoding UTF8
+          '{"Version":1,"A":[["1/2","1"],["1","3"]],"B":[["1","0"],["0","1"]],"Mode":"exact","Operation":"add"}' |
+            Set-Content -LiteralPath $workspace -Encoding UTF8
+          $userHashes = @{}
+          foreach ($path in @($preferences, $workspace)) {
+            $userHashes[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            Record "Baseline SHA-256 $($userHashes[$path]) $path"
+          }
+
+          Invoke-Msi '01-install-v0.2.0' 0 @('/i', ('"{0}"' -f $oldMsi), ('INSTALLFOLDER="{0}"' -f $target))
+          Assert-Installed 'Install' $oldCode '0.2.0'
+          Assert-UserData 'Install'
+
+          Invoke-Msi '02-upgrade-v0.3.0' 0 @('/i', ('"{0}"' -f $newMsi))
+          Assert-Installed 'Upgrade' $newCode '0.3.0'
+          Assert-Equal 'Upgrade EXE build commit' (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion '0.3.0+418602e4b9793c96308bba70cf0d3c4c6293b7f2'
+          Assert-Removed 'Upgrade removed previous version' $oldCode
+          Assert-Shortcut 'Upgrade'
+          $portable = Join-Path $inputs 'portable'
+          Expand-Archive -LiteralPath "$inputs\v0.3.0\MatrixStudio-v0.3.0-win-x64-Portable.zip" -DestinationPath $portable
+          $expectedFiles = Get-PayloadHashes $portable
+          $installedFiles = Get-PayloadHashes $target
+          $comparison = foreach ($file in (@($expectedFiles.Keys) + @($installedFiles.Keys) | Sort-Object -Unique)) {
+            [pscustomobject]@{
+              Path = $file
+              PortableSHA256 = $expectedFiles[$file]
+              InstalledSHA256 = $installedFiles[$file]
+              Match = $expectedFiles[$file] -eq $installedFiles[$file]
+            }
+          }
+          $comparison | Export-Csv -LiteralPath (Join-Path $evidence 'payload-sha256.csv') -Encoding UTF8 -NoTypeInformation
+          Assert-Equal 'Upgrade installed file count' $installedFiles.Count $expectedFiles.Count
+          Assert-Equal 'Upgrade payload mismatch count' @($comparison | Where-Object { -not $_.Match }).Count 0
+          Assert-UserData 'Upgrade'
+
+          Invoke-Msi '03-downgrade-v0.2.0' 1603 @('/i', ('"{0}"' -f $oldMsi))
+          Assert-Installed 'Downgrade rejected' $newCode '0.3.0'
+          Assert-Removed 'Downgrade did not restore previous version' $oldCode
+          Assert-Shortcut 'Downgrade'
+          Assert-UserData 'Downgrade'
+
+          Invoke-Msi '04-uninstall-v0.3.0' 0 @('/x', $newCode)
+          Assert-Removed 'Uninstall' $newCode
+          Assert-Equal 'Uninstall app HKLM registration absent' (Test-Path -LiteralPath $registration) $false
+          Assert-Equal 'Uninstall Start menu shortcut absent' (Test-Path -LiteralPath $startLink) $false
+          foreach ($link in $desktopLinks) {
+            Assert-Equal "Uninstall desktop shortcut absent ($link)" (Test-Path -LiteralPath $link) $false
+          }
+          $leftoverFiles = @(if (Test-Path -LiteralPath $target) {
+            Get-ChildItem -LiteralPath $target -Recurse -Force -File
+          })
+          $leftoverFiles.FullName | Out-File -FilePath (Join-Path $evidence 'uninstall-leftovers.txt')
+          Assert-Equal 'Uninstall remaining installed files' $leftoverFiles.Count 0
+          Assert-UserData 'Uninstall'
+
+      - name: Check MSI logs for errors 1321 and 2911
+        if: ${{ always() && steps.install.outcome != 'skipped' }}
+        shell: pwsh
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
+          $report = Join-Path $evidence 'log-scan.txt'
+          $logs = @(Get-ChildItem -LiteralPath $evidence -Filter '*.log' -File)
+          "Scanned $($logs.Count) MSI logs." | Tee-Object -FilePath $report
+          $found = foreach ($log in $logs) {
+            "Checked $($log.Name)" | Tee-Object -FilePath $report -Append | Out-Host
+            Select-String -LiteralPath $log.FullName -Pattern '(?i)\b(?:Error\s+|Note:\s+1:\s*)(?:1321|2911)\b'
+          }
+          if ($found) {
+            $found | Out-String | Tee-Object -FilePath $report -Append
+            throw 'MSI log contains error 1321 or 2911'
+          }
+          if ($env:INSTALL_OUTCOME -eq 'success' -and $logs.Count -ne 4) { throw 'Expected four MSI logs' }
+          'No errors 1321 or 2911 in available logs.' | Tee-Object -FilePath $report -Append
+
+      - name: Upload acceptance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: msi-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/msi-evidence/
+          if-no-files-found: error
