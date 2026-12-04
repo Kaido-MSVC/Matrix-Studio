@@ -34,6 +34,58 @@ type MatrixFiles private () =
             if unquoted.StartsWith("'") && unquoted.Contains('/') && numeric.IsMatch(unquoted.Substring(1)) then unquoted.Substring(1)
             else unquoted)
 
+    /// Splits delimited text into rows with the v0.2.0 rules: the first non-blank line picks Tab, comma or
+    /// white space, blank lines are skipped, and the limits on rows, columns and cells apply.
+    static let readRows (text: string) (format: string) (split: char -> string -> string array) =
+        use reader = new StringReader(text)
+        let mutable line = reader.ReadLine()
+        let rows = ResizeArray<string array>()
+        let mutable total = 0
+        let mutable delimiter =
+            match format with
+            | "csv" -> ','
+            | "tsv" -> '\t'
+            | "auto" -> '\000'
+            | _ -> ' '
+        while not (isNull line) do
+            if not (String.IsNullOrWhiteSpace line) then
+                if rows.Count >= 2000 then Limits.fail "Too many rows."
+                if delimiter = '\000' then
+                    delimiter <- if line.Contains('\t') then '\t' elif line.Contains(',') then ',' else ' '
+                let row = split delimiter line
+                total <- total + row.Length
+                if total > 1_000_000 then Limits.fail "Too many matrix cells."
+                rows.Add(row)
+            line <- reader.ReadLine()
+        rows.ToArray()
+
+    /// A pasted field: surrounding quotes and the leading ' that Format adds against formula injection removed.
+    static let clipboardField (field: string) =
+        let text = field.Trim()
+        let unquoted =
+            if text.Length >= 2 && text[0] = '"' && text[text.Length-1] = '"' then text.Substring(1, text.Length-2).Replace("\"\"", "\"")
+            else text
+        if unquoted.StartsWith("'") then unquoted.Substring(1) else unquoted
+
+    /// White-space separated fields, keeping a double-quoted field (as Format writes "'1 + 2") in one piece.
+    static let splitSpaces (line: string) =
+        let fields = ResizeArray<string>()
+        let mutable i = 0
+        while i < line.Length do
+            while i < line.Length && (line[i] = ' ' || line[i] = '\t') do i <- i + 1
+            if i < line.Length then
+                let start = i
+                if line[i] = '"' then
+                    i <- i + 1
+                    while i < line.Length && not (line[i] = '"' && (i + 1 = line.Length || line[i+1] = ' ' || line[i+1] = '\t')) do
+                        i <- i + 1
+                    i <- min line.Length (i + 1)
+                else
+                    while i < line.Length && line[i] <> ' ' && line[i] <> '\t' do i <- i + 1
+                fields.Add(line.Substring(start, i - start))
+                if fields.Count > 2000 then Limits.fail "Too many columns."
+        fields.ToArray()
+
     static member ReadText(path: string) =
         use stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
         if stream.Length > int64 maxBytes then Limits.fail "The file exceeds 32 MiB."
@@ -61,29 +113,50 @@ type MatrixFiles private () =
                                 | JsonValueKind.String -> yield cell.GetString()
                                 | _ -> Limits.fail "Expected a JSON number or numeric string." |] |]
             |> validate
-        | "csv" | "tsv" | "txt" | "auto" ->
-            use reader = new StringReader(text)
-            let mutable line = reader.ReadLine()
-            let rows = ResizeArray<string array>()
-            let mutable total = 0
-            let mutable delimiter =
-                match format.ToLowerInvariant() with
-                | "csv" -> ','
-                | "tsv" -> '\t'
-                | "auto" -> '\000'
-                | _ -> ' '
-            while not (isNull line) do
-                if not (String.IsNullOrWhiteSpace line) then
-                    if rows.Count >= 2000 then Limits.fail "Too many rows."
-                    if delimiter = '\000' then
-                        delimiter <- if line.Contains('\t') then '\t' elif line.Contains(',') then ',' else ' '
-                    let row = splitCells delimiter line
-                    total <- total + row.Length
-                    if total > 1_000_000 then Limits.fail "Too many matrix cells."
-                    rows.Add(row)
-                line <- reader.ReadLine()
-            rows.ToArray() |> validate
+        | "csv" | "tsv" | "txt" | "auto" as kind -> readRows text kind splitCells |> validate
         | _ -> Limits.fail "Expected CSV, TSV, JSON or plain text."
+
+    /// Clipboard text or a fill value for the GUI editor. Same layout rules as Parse(text, "auto"), but each cell
+    /// may be an expression: it is checked with MatrixExpression.CheckSyntax (mode independent), a leading '
+    /// is removed and blank cells are kept as blank. With white-space separation a line whose fields are not all
+    /// valid is read as one cell when that is valid ("1 + 2" in a single-column paste). A bad cell raises an
+    /// ArgumentException whose InnerException is an ExpressionException with the 1-based row and column.
+    static member ParseCells(text: string) =
+        if isNull text || text.Length > maxBytes then Limits.fail "Input exceeds the text size limit."
+        let valid (field: string) = field.Trim() = "" || isNull (MatrixExpression.CheckSyntax field)
+        let split delimiter (line: string) =
+            match delimiter with
+            | ',' | '\t' ->
+                let fields = line.Split(delimiter, 2001)
+                if fields.Length > 2000 then Limits.fail "Too many columns."
+                fields |> Array.map clipboardField
+            | _ ->
+                let fields = splitSpaces line |> Array.map clipboardField
+                if fields |> Array.forall valid then fields
+                else
+                    let whole = clipboardField line
+                    if valid whole then [| whole |] else fields
+        let rows = readRows text "auto" split
+        Limits.rectangular false rows |> ignore
+        rows |> Array.iteri (fun r row ->
+            row |> Array.iteri (fun c cell -> if cell.Trim() <> "" then Expression.checkCell (r + 1) (c + 1) cell))
+        rows
+
+    /// The cells as numbers for export in the given mode, so the file can be imported again. A cell that is
+    /// already importable numeric data keeps its (trimmed) text; an expression is replaced by its value: the
+    /// round-trip double or the exact fraction. All cells are evaluated first: if any fails, nothing is returned
+    /// and the ArgumentException (InnerException: ExpressionException with operand, row and column) describes it.
+    static member ToNumericCells(cells: string array array, mode: ArithmeticMode, operand: string, token: Threading.CancellationToken) =
+        Limits.rectangular false cells |> ignore
+        let exact = mode = ArithmeticMode.Exact
+        cells |> Array.mapi (fun r row ->
+            token.ThrowIfCancellationRequested()
+            row |> Array.mapi (fun c cell ->
+                let value =
+                    if exact then string (Expression.locate operand (r + 1) (c + 1) Expression.parseExact cell)
+                    else Limits.roundTrip (Expression.locate operand (r + 1) (c + 1) Expression.parseFloat cell)
+                let trimmed = cell.Trim()
+                if numeric.IsMatch(trimmed) then trimmed else value))
 
     static member Load(path: string) =
         let ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant()
@@ -113,6 +186,9 @@ type MatrixFiles private () =
         | "json" -> JsonSerializer.Serialize(cells, jsonOptions)
         | "csv" | "tsv" ->
             let separator = if format.Equals("csv", StringComparison.OrdinalIgnoreCase) then "," else "\t"
+            // Anything but a plain decimal is quoted with a leading ' (also against formula injection). A cell
+            // with white space ("2 pi", " 7") never matches numeric, so it is always quoted and ParseCells keeps
+            // it in one piece even in a single column, where no Tab separates the cells.
             let safe (value: string) =
                 if numeric.IsMatch(value) && not (value.Contains('/')) then value
                 else

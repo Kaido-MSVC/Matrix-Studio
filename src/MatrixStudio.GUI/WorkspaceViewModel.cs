@@ -143,7 +143,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public static WorkspaceFile ReadWorkspace(string path)
     {
         var data = JsonSerializer.Deserialize<WorkspaceFile>(MatrixFiles.ReadText(path), settings);
-        if (data is null || data.Version != 1 || data.Mode is not ("float" or "exact") ||
+        if (data is null || data.Version is not (1 or 2) || data.Mode is not ("float" or "exact") ||
             !MatrixEngine.Operations.Contains(data.Operation))
             throw new InvalidDataException("Unsupported workspace data.");
         static void Check(string[][] cells)
@@ -160,6 +160,20 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
                 option.Seed, option.Tolerance }.Any(value => value is null || value.Length > 260))
             throw new InvalidDataException("Invalid workspace settings.");
         return data;
+    }
+
+    /// <summary>
+    /// Workspace format version: 1 only when v0.2.0 could calculate every non-blank matrix cell and the scalar in the
+    /// saved mode (a plain number its parser accepts: 1/3 in exact mode but not in floating point, 1e3 in floating
+    /// point but not in exact mode); otherwise 2. v0.2.0 then refuses such a workspace when opening it, instead of
+    /// failing later at Calculate. Blank cells stay version 1, as v0.2.0 saved them too. The text is saved as typed.
+    /// </summary>
+    public static int VersionFor(string[][] a, string[][] b, string? scalar, ArithmeticMode mode)
+    {
+        bool Plain(string? cell) => string.IsNullOrWhiteSpace(cell) ||
+            MatrixExpression.Interpret(cell, mode) is { IsValid: true, IsPlainNumber: true };
+        bool expressions = !Plain(scalar) || a.Concat(b).Any(row => !row.All(Plain));
+        return expressions ? 2 : 1;
     }
 
     public static void SaveWorkspace(string path, WorkspaceFile snapshot) =>

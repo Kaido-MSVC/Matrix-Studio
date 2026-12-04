@@ -233,3 +233,69 @@ type ExpressionTests() =
         let transform = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixTransform.Parse2D([| [| "1"; "x" |]; [| "0"; "1" |] |]) |> ignore)
         Assert.AreEqual("Unknown name 'x' at character 1.", transform.Message)
         Assert.AreEqual(2, (transform.InnerException :?> ExpressionException).Column)
+
+    [<TestMethod>]
+    member _.ClipboardRoundTripAndFill() =
+        // Copy (Format as TSV) then paste (ParseCells) gives back the same text, expressions and blanks included.
+        let cells = [| [| "2pi"; "1/3"; "-1+2"; "" |]; [| "sqrt(2)/2"; "0.(3)"; "1.5e3"; "  7 " |] |]
+        let pasted = MatrixFiles.ParseCells(MatrixFiles.Format(cells, "tsv"))
+        CollectionAssert.AreEqual([| "2pi"; "1/3"; "-1+2"; "" |], pasted[0])
+        CollectionAssert.AreEqual([| "sqrt(2)/2"; "0.(3)"; "1.5e3"; "  7 " |], pasted[1])
+        // From Excel or plain text: Tab, comma and space separation as in v0.2.0, and a whole line when that reads.
+        CollectionAssert.AreEqual([| "2pi"; "3" |], (MatrixFiles.ParseCells "2pi\t3\n1\t2")[0])
+        CollectionAssert.AreEqual([| "1"; "2"; "3" |], (MatrixFiles.ParseCells "1 2 3")[0])
+        CollectionAssert.AreEqual([| "1 + 2" |], (MatrixFiles.ParseCells "1 + 2")[0])
+        CollectionAssert.AreEqual([| "pi" |], (MatrixFiles.ParseCells "pi")[0])
+        // A bad cell is reported with its row and column and the position inside the cell.
+        let error = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.ParseCells "1\t2\n3\t2pie" |> ignore)
+        let detail = Assert.IsInstanceOfType<ExpressionException>(error.InnerException)
+        Assert.AreEqual((null, 2, 2, ExpressionErrorCode.UnknownName, 1), (detail.Operand, detail.Row, detail.Column, detail.Error.Code, detail.Error.Position))
+        // Syntax only: pi is accepted whatever mode the calculation will use. File import still takes numbers only.
+        Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.Parse("2pi,1", "csv") |> ignore) |> ignore
+        Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.ParseCells "1\t2\n3" |> ignore) |> ignore
+
+    [<TestMethod>]
+    member _.CopyQuotesCellsWithSpacesInAnyShape() =
+        // Copy quotes every cell containing white space, so the shape and text survive in one column (no Tab
+        // separates the cells there) as well as in several columns.
+        let roundTrip (cells: string array array) =
+            let tsv = MatrixFiles.Format(cells, "tsv")
+            for row in cells do
+                for cell in row do
+                    if cell.Contains ' ' then Assert.Contains($"\"'{cell}\"", tsv)
+            let back = MatrixFiles.ParseCells tsv
+            Assert.HasCount(cells.Length, back)
+            Array.iter2 (fun (expected: string array) actual -> CollectionAssert.AreEqual(expected, actual)) cells back
+        roundTrip [| [| "2 pi" |]; [| "3" |]; [| "" |]; [| " 7 " |]; [| "1 + 2" |] |]
+        roundTrip [| [| "2 pi"; "1" |]; [| "sin(pi / 2)"; "" |] |]
+        roundTrip [| [| "2 pi" |] |]
+        roundTrip [| [| "2 pi"; "3"; "4" |] |]
+
+    [<TestMethod>]
+    member _.ExportConversionIsAllOrNothing() =
+        let none = Threading.CancellationToken.None
+        let cells = [| [| "2pi"; " 0.10 "; "1/3" |]; [| "1e3"; "0.(3)"; "-2^2" |] |]
+        let floats = MatrixFiles.ToNumericCells(cells, ArithmeticMode.Float, "A", none)
+        // Importable numbers keep their text; expressions become round-trip values.
+        CollectionAssert.AreEqual([| (2.0 * Math.PI).ToString("R", invariant); "0.10"; "1/3" |], floats[0])
+        CollectionAssert.AreEqual([| "1e3"; (1.0 / 3.0).ToString("R", invariant); "-4" |], floats[1])
+        Assert.AreEqual(floats.Length, (MatrixFiles.Parse(MatrixFiles.Format(floats, "csv"), "csv")).Length)
+        let exact = MatrixFiles.ToNumericCells([| [| "0.(3)"; "1/2/3"; "2^10" |] |], ArithmeticMode.Exact, "B", none)
+        CollectionAssert.AreEqual([| "1/3"; "1/6"; "1024" |], exact[0])
+        // One failing cell stops the whole export and names it.
+        let error = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.ToNumericCells(cells, ArithmeticMode.Exact, "A", none) |> ignore)
+        let detail = Assert.IsInstanceOfType<ExpressionException>(error.InnerException)
+        Assert.AreEqual(("A", 1, 1, ExpressionErrorCode.NotExact), (detail.Operand, detail.Row, detail.Column, detail.Error.Code))
+        Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.ToNumericCells([| [| "1"; "" |] |], ArithmeticMode.Float, "A", none) |> ignore) |> ignore
+
+    [<TestMethod>]
+    member _.EvaluateCellsAndPlainNumbers() =
+        let values = MatrixExpression.EvaluateCells([| [| "2pi"; ""; "x"; "1/3" |] |], ArithmeticMode.Float)
+        near (2.0 * Math.PI) values[0, 0]
+        Assert.IsTrue(Double.IsNaN values[0, 1] && Double.IsNaN values[0, 2])
+        same (1.0 / 3.0) values[0, 3]
+        let exact = MatrixExpression.EvaluateCells([| [| "-0.(3)"; "pi" |] |], ArithmeticMode.Exact)
+        same (-1.0 / 3.0) exact[0, 0]
+        Assert.IsTrue(Double.IsNaN exact[0, 1])
+        for text in [ "1"; " -2.5e3 "; "3/4"; ".5" ] do Assert.IsTrue(MatrixExpression.IsPlainNumber text, text)
+        for text in [ "2pi"; "1/2/3"; ""; "abc"; null ] do Assert.IsFalse(MatrixExpression.IsPlainNumber text, string text)

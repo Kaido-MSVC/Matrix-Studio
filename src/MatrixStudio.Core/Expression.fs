@@ -35,8 +35,11 @@ type ExpressionErrorCode =
 /// One error in an expression. Position and Length are UTF-16 offsets into the original, untrimmed text,
 /// so a text box can select the span directly.
 [<AllowNullLiteral>]
-type ExpressionError internal (code: ExpressionErrorCode, position: int, length: int, name: string, suggestion: string, message: string) =
+type ExpressionError internal (code: ExpressionErrorCode, position: int, length: int, name: string, suggestion: string, message: string, plainNumber: bool) =
     member _.Code = code
+    /// True when a plain number (v0.2.0 format) was rejected by the v0.2.0 parser; Message is then that parser's
+    /// wording and carries no character position.
+    member _.IsPlainNumberError = plainNumber
     member _.Position = position
     member _.Length = length
     /// The name or character involved (UnknownName, NotExact, DomainError, FunctionNeedsParentheses, UnexpectedCharacter…), else null.
@@ -157,7 +160,7 @@ module internal Expression =
         let text = describe code name
         let hint = if isNull suggestion then "" else $"; did you mean {suggestion}?"
         let message = if hint = "" then $"{text} at character {position + 1}." else $"{text} at character {position + 1}{hint}"
-        ExpressionError(code, position, length, name, suggestion, message)
+        ExpressionError(code, position, length, name, suggestion, message, false)
 
     let fail code position length name =
         raise (ExpressionFailure(error code position length name null))
@@ -168,7 +171,7 @@ module internal Expression =
             if message = "A fraction cannot have a zero denominator." then ExpressionErrorCode.DivisionByZero
             elif message = "A numeric cell exceeds the character limit." then ExpressionErrorCode.TooLong
             else ExpressionErrorCode.NumberOutOfRange
-        ExpressionError(code, 0, (if isNull text then 0 else text.Length), null, null, message)
+        ExpressionError(code, 0, (if isNull text then 0 else text.Length), null, null, message, true)
 
     type Literal =
         { Text: string; Int: string; Frac: string; Rep: string; Exponent: string }
@@ -565,6 +568,14 @@ module internal Expression =
     let scalarFloat text = locate "Scalar" 0 0 parseFloat text
     let scalarExact text = locate "Scalar" 0 0 parseExact text
 
+    /// Syntax check of one cell (mode independent); on failure an ArgumentException whose InnerException is an
+    /// ExpressionException for the given 1-based row and column without an operand name.
+    let checkCell row column (text: string) =
+        let check (value: string) =
+            let trimmed = Limits.token value
+            if not (isPlain false trimmed || isPlain true trimmed) then parse value |> ignore
+        locate null row column check text
+
 /// Reads arithmetic expressions such as "1/2pi", "sqrt(2)/2" or "0.(3)" the way the engine does.
 [<AbstractClass; Sealed>]
 type MatrixExpression private () =
@@ -587,6 +598,34 @@ type MatrixExpression private () =
         with
         | Expression.ExpressionFailure error -> ExpressionInfo(false, null, null, error)
         | :? ArgumentException as plain -> ExpressionInfo(false, null, null, Expression.plainError text plain.Message)
+
+    /// True when the text is a plain number in the v0.2.0 format of either mode (integer, decimal, scientific
+    /// notation or n/d), ignoring surrounding white space. Workspaces holding only plain numbers stay version 1.
+    static member IsPlainNumber(text: string) =
+        not (isNull text) && text.Length <= 10_000
+        && (let trimmed = text.Trim() in Expression.isPlain false trimmed || Expression.isPlain true trimmed)
+
+    /// Values of a rectangular grid of inputs as doubles; blank or unreadable cells become NaN.
+    /// Exact mode evaluates exactly and rounds the fraction to the nearest double.
+    static member EvaluateCells(cells: string array array, mode: ArithmeticMode) : double[,] =
+        if isNull cells || cells.Length = 0 || isNull cells[0] || cells[0].Length = 0 then
+            raise (ArgumentException("A non-empty matrix is required."))
+        let columns = cells[0].Length
+        if cells |> Array.exists (fun row -> isNull row || row.Length <> columns) then
+            raise (ArgumentException("Matrix rows must have the same length."))
+        let exact = mode = ArithmeticMode.Exact
+        let value (text: string) =
+            if String.IsNullOrWhiteSpace text then Double.NaN
+            else
+                try
+                    if exact then
+                        let r = Expression.parseExact text
+                        let magnitude = Expression.toDouble (BigInteger.Abs r.Numerator) r.Denominator
+                        if r.Numerator.Sign < 0 then -magnitude else magnitude
+                    else Expression.parseFloat text
+                with
+                | Expression.ExpressionFailure _ | :? ArgumentException -> Double.NaN
+        Array2D.init cells.Length columns (fun r c -> value (cells[r][c]))
 
     /// Checks only the syntax (names, parentheses, limits), independent of the arithmetic mode; null when valid.
     static member CheckSyntax(text: string) : ExpressionError =

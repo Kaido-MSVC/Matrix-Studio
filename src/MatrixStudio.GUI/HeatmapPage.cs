@@ -1,3 +1,4 @@
+using MatrixStudio.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -118,11 +119,14 @@ internal sealed class HeatmapPage : UserControl
         }
         double[,] data;
         int missing;
+        bool fromEditor = state.Source != HeatmapSource.Result;
         try
         {
             (data, missing) = await Task.Run(() =>
             {
-                var values = HeatmapData.FromCells(cells);
+                // Workspace cells may hold expressions (2pi, 1/3): evaluate them as Calculate does in floating point.
+                // Result cells are always plain numbers or fractions.
+                var values = fromEditor ? MatrixExpression.EvaluateCells(cells, ArithmeticMode.Float) : HeatmapData.FromCells(cells);
                 int count = 0;
                 foreach (double v in values) if (double.IsNaN(v)) count++;
                 return (values, count);
@@ -141,10 +145,10 @@ internal sealed class HeatmapPage : UserControl
         view.SetData(data, labels);
         if (missing == data.Length)
             Show(InfoBarSeverity.Warning, T("No numeric values", "沒有數值", "数値がありません"),
-                T("None of the cells is a number, so the whole map is gray.", "所有格子都不是數值，整張圖以灰色顯示。", "数値のセルがないため、すべて灰色で表示しています。"));
+                T("None of the cells has a numeric value, so the whole map is gray.", "所有格子都無法求得數值，整張圖以灰色顯示。", "数値を求められるセルがないため、すべて灰色で表示しています。"));
         else if (missing > 0)
             Show(InfoBarSeverity.Warning, T("Non-numeric cells", "含非數值的格子", "数値以外のセル"),
-                T($"{missing} cell(s) are empty or not numbers and are shown in gray.", $"有 {missing} 格是空白或不是數值，以灰色顯示。", $"{missing} 個のセルが空欄または数値ではないため、灰色で表示しています。"));
+                T($"{missing} cell(s) are empty or cannot be evaluated and are shown in gray.", $"有 {missing} 格是空白或無法求值，以灰色顯示。", $"{missing} 個のセルが空欄または値を求められないため、灰色で表示しています。"));
         else notice.IsOpen = false;
     }
 

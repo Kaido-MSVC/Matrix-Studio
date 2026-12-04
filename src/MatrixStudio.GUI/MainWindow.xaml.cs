@@ -22,6 +22,8 @@ public sealed partial class MainWindow : Window
     private Preferences preferences = new();
     private LocalText text = new("system");
     private MatrixEditor? editorA, editorB;
+    private Expander? expanderB;       // B on the decomposition page
+    private TextBox? scalarField;
     private ComboBox? operationPicker;
     private StackPanel? resultPanel;
     private ControlRow? parameters;
@@ -224,6 +226,8 @@ public sealed partial class MainWindow : Window
         run = cancel = null;
         hint = null;
         editorA = editorB = null;
+        expanderB = null;
+        scalarField = null;
         resultPanel = null;
         switch (page)
         {
@@ -231,7 +235,7 @@ public sealed partial class MainWindow : Window
             case "about": RenderAbout(); return;
             case "history": RenderHistory(); return;
             case "transform":
-                ContentPanel.Children.Add(new TransformPage(transformState, text, LocalizeMessage) { PlotHeight = PlotHeight() });
+                ContentPanel.Children.Add(new TransformPage(transformState, text, LocalizeMessage, ErrorText) { PlotHeight = PlotHeight() });
                 return;
             case "heatmap":
                 ContentPanel.Children.Add(new HeatmapPage(model, heatmapState, text, OutputName) { PlotHeight = PlotHeight() });
@@ -266,7 +270,13 @@ public sealed partial class MainWindow : Window
         options.Children.Add(operationPicker);
         options.Children.Add(Choice(T("Arithmetic", "運算模式", "計算モード"),
             [T("Floating point", "浮點數", "浮動小数点"), T("Exact fractions", "精確分數", "厳密な分数")], (int)mode,
-            index => { mode = (ArithmeticMode)index; UpdateControls(); }, "arithmetic"));
+            index =>
+            {
+                mode = (ArithmeticMode)index;
+                UpdateControls();
+                editorA?.Reinterpret();   // pi is fine in floating point but not exact: re-mark the cells
+                editorB?.Reinterpret();
+            }, "arithmetic"));
         var stepCheck = new CheckBox { Content = T("Show steps", "顯示步驟", "途中式を表示"), IsChecked = steps, VerticalAlignment = VerticalAlignment.Bottom };
         AutomationProperties.SetAutomationId(stepCheck, "show-steps");
         stepCheck.Click += (_, _) => steps = stepCheck.IsChecked == true;
@@ -312,18 +322,19 @@ public sealed partial class MainWindow : Window
             _ => (T("Matrix A", "矩陣 A", "行列 A"), T("Matrix B", "矩陣 B", "行列 B"))
         };
         editorA = new MatrixEditor(inputA, "A", model.A, text, Fail, UpdateControls,
-            item => _ = Import(item), item => _ = ExportInput(item));
+            item => _ = Import(item), item => _ = ExportInput(item), () => mode, () => preferences.Precision, LocalizeMessage);
         editorB = new MatrixEditor(inputB, "B", model.B, text, Fail, UpdateControls,
-            item => _ = Import(item), item => _ = ExportInput(item));
+            item => _ = Import(item), item => _ = ExportInput(item), () => mode, () => preferences.Precision, LocalizeMessage);
         var left = StudioVisuals.Surface(editorA);
-        FrameworkElement right = page == "decomposition"
+        expanderB = page == "decomposition"
             ? new Expander
             {
                 Header = inputB, Content = editorB,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             }
-            : StudioVisuals.Surface(editorB);
+            : null;
+        FrameworkElement right = expanderB ?? (FrameworkElement)StudioVisuals.Surface(editorB);
         Grid.SetRow(right, 1);
         inputs.RowSpacing = 12;
         inputs.SizeChanged += (_, args) =>
@@ -378,8 +389,14 @@ public sealed partial class MainWindow : Window
     {
         if (parameters is null) return;
         parameters.Children.Clear();
+        scalarField = null;
         if (operation is "scale" or "divide" or "vector-scale")
-            parameters.Children.Add(Field(T("Scalar", "純量", "スカラー"), scalar, v => scalar = v));
+        {
+            scalarField = Field(T("Scalar", "純量", "スカラー"), scalar, v => scalar = v);
+            AutomationProperties.SetAutomationId(scalarField, "scalar");
+            ToolTipService.SetToolTip(scalarField, T("A number or an expression such as 2pi or 1/3", "數值或運算式，例如 2pi、1/3", "数値または式（例：2pi、1/3）"));
+            parameters.Children.Add(scalarField);
+        }
         if (operation == "power")
             parameters.Children.Add(Field(T("Exponent", "指數", "指数"), exponent, v => exponent = v));
         if (MatrixEngine.GeneratorOperations.Contains(operation))
@@ -960,14 +977,41 @@ public sealed partial class MainWindow : Window
         Message(T("Matrix imported.", "已匯入矩陣。", "行列を読み込みました。"), InfoBarSeverity.Success);
     });
 
-    private Task ExportInput(MatrixEditorModel target) => SaveMatrix(Snapshot(target), "matrix");
-    private Task SaveMatrix(string[][] values, string name) => FileAction(async () =>
+    /// <summary>
+    /// Exports an input matrix as numbers in the current mode, so the file can be imported again (imports take
+    /// numbers only). Every cell is evaluated on a background thread before the file dialog opens; if any cell
+    /// fails nothing is written, and the error names and selects that cell.
+    /// </summary>
+    private Task ExportInput(MatrixEditorModel target) => FileAction(async () =>
+    {
+        var cells = Snapshot(target);
+        var exportMode = mode;
+        string operand = target == model.A ? "A" : "B";
+        var (values, converted) = await Task.Run(() =>
+        {
+            var numbers = MatrixFiles.ToNumericCells(cells, exportMode, operand, CancellationToken.None);
+            bool changed = false;
+            for (int r = 0; r < cells.Length && !changed; r++)
+                for (int c = 0; c < cells[r].Length && !changed; c++)
+                    changed = numbers[r][c] != cells[r][c].Trim();
+            return (numbers, changed);
+        });
+        if (closed) return;
+        await WriteMatrix(values, "matrix", converted
+            ? T("Matrix exported (expressions converted to numbers).", "已匯出矩陣（運算式已換算為數值）。", "行列を保存しました（式は数値に変換しました）。")
+            : T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"));
+    });
+
+    private Task SaveMatrix(string[][] values, string name) =>
+        FileAction(() => WriteMatrix(values, name, T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。")));
+
+    private async Task WriteMatrix(string[][] values, string name, string done)
     {
         var path = await SavePath(name, "csv", "tsv", "json", "txt");
         if (path is null || closed) return;
         await Task.Run(() => MatrixFiles.WriteText(path, MatrixFiles.Format(values, Path.GetExtension(path).TrimStart('.')), true));
-        Message(T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"), InfoBarSeverity.Success);
-    });
+        Message(done, InfoBarSeverity.Success);
+    }
 
     private Task SaveReport(CalculationResult result) => FileAction(async () =>
     {
@@ -984,7 +1028,10 @@ public sealed partial class MainWindow : Window
         var snapshot = new WorkspaceFile(1, Snapshot(model.A), Snapshot(model.B),
             mode == ArithmeticMode.Exact ? "exact" : "float", operation,
             new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps));
-        await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path, snapshot));
+        // Version 1 only when v0.2.0 could calculate the content in this mode, so such workspaces still open there.
+        var savedMode = mode;
+        await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path,
+            snapshot with { Version = WorkspaceViewModel.VersionFor(snapshot.A, snapshot.B, snapshot.Options!.Scalar, savedMode) }));
         Message(T("Workspace saved.", "已儲存工作區。", "ワークスペースを保存しました。"), InfoBarSeverity.Success);
     });
 
@@ -1034,10 +1081,52 @@ public sealed partial class MainWindow : Window
             T(message, "矩陣元素必須是有限數值。", "行列の要素は有限の数値にしてください。"),
         "A floating-point cell exceeds 260 characters." =>
             T(message, "數值超過 260 個字元。", "数値が 260 文字を超えています。"),
+        "A numeric cell exceeds the character limit." =>
+            T(message, "數值超過 10,000 個字元。", "数値が 10,000 文字を超えています。"),
+        "Expected an integer with at most 16,384 bits." =>
+            T(message, "整數不可超過 16,384 位元。", "整数は 16,384 ビット以内にしてください。"),
+        "Expected an integer, a fraction, or a finite decimal." =>
+            T(message, "請輸入整數、分數或有限小數。", "整数、分数、または有限小数を入力してください。"),
+        "Enter a single value to fill." =>
+            T(message, "請只輸入一個填滿值。", "入力値は 1 つだけ指定してください。"),
         _ => message
     };
 
-    private void Fail(Exception error) => Message(LocalizeMessage(error.Message), InfoBarSeverity.Error);
+    /// <summary>The localized text of an error; expression errors are translated by their code, with the cell.</summary>
+    private string ErrorText(Exception error) => error switch
+    {
+        SourcedExpressionException sourced =>
+            ExpressionText.Describe(sourced.Detail, text, LocalizeMessage, sourced.Origin, sourced.WithCell),
+        _ when ExpressionText.Find(error) is { } detail => ExpressionText.Describe(detail, text, LocalizeMessage),
+        _ => LocalizeMessage(error.Message)
+    };
+
+    private void Fail(Exception error)
+    {
+        Message(ErrorText(error), InfoBarSeverity.Error);
+        if (error is not SourcedExpressionException && ExpressionText.Find(error) is { } detail) Reveal(detail);
+    }
+
+    /// <summary>Takes the user to the cell or field an expression error came from and selects the faulty part.</summary>
+    private void Reveal(ExpressionException detail)
+    {
+        int start = detail.Error.Position, length = Math.Max(1, detail.Error.Length);
+        switch (detail.Operand)
+        {
+            case "A" when detail.Row > 0 && editorA is not null:
+                editorA.Reveal(detail.Row - 1, detail.Column - 1, start, length);
+                break;
+            case "B" when detail.Row > 0 && editorB is not null:
+                if (expanderB is not null) expanderB.IsExpanded = true;
+                editorB.Reveal(detail.Row - 1, detail.Column - 1, start, length);
+                break;
+            case "Scalar" when scalarField is not null:
+                scalarField.Focus(FocusState.Programmatic);
+                int from = Math.Clamp(start, 0, scalarField.Text.Length);
+                scalarField.Select(from, Math.Clamp(length, 0, scalarField.Text.Length - from));
+                break;
+        }
+    }
     private void Message(string message, InfoBarSeverity severity)
     {
         if (closed) return;

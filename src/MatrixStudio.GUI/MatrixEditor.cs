@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -34,11 +35,22 @@ internal sealed class MatrixEditor : StackPanel
     private readonly string name;
     private readonly string mark;
     private readonly Dictionary<(int Row, int Column), TextBox> visible = [];
+    private readonly Func<ArithmeticMode> mode;
+    private readonly Func<int> precision;
+    private readonly Func<string, string> localize;
+    private readonly StackPanel interpretation = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly FontIcon interpretationIcon = new() { Glyph = "", FontSize = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly TextBlock interpretationText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer debounce;
     private int firstRow, firstColumn, currentRow, currentColumn, anchorRow, anchorColumn;
     private bool extending;
 
+    /// <param name="mode">Arithmetic mode the cells are interpreted in.</param>
+    /// <param name="precision">Significant digits for interpreted values.</param>
+    /// <param name="localize">Translates v0.2.0 plain-number messages.</param>
     public MatrixEditor(string name, string mark, MatrixEditorModel model, LocalText text, Action<Exception> reportError,
-        Action changed, Action<MatrixEditorModel> import, Action<MatrixEditorModel> export)
+        Action changed, Action<MatrixEditorModel> import, Action<MatrixEditorModel> export,
+        Func<ArithmeticMode> mode, Func<int> precision, Func<string, string> localize)
     {
         this.name = name;
         this.model = model;
@@ -46,6 +58,14 @@ internal sealed class MatrixEditor : StackPanel
         this.reportError = reportError;
         this.changed = changed;
         this.mark = mark;
+        this.mode = mode;
+        this.precision = precision;
+        this.localize = localize;
+        debounce = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        debounce.Interval = TimeSpan.FromMilliseconds(150);
+        debounce.IsRepeating = false;
+        debounce.Tick += (_, _) => Reinterpret();
+        Unloaded += (_, _) => debounce.Stop();
         Spacing = 10;
         Identify(this, "editor");
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
@@ -143,6 +163,16 @@ internal sealed class MatrixEditor : StackPanel
         Identify(tableScroll, "cells");
         tableScroll.SizeChanged += (_, _) => UpdateScrollBarClearance();
         Children.Add(tableScroll);
+        // The interpretation of the focused cell: visible while typing with the keyboard, and announced by
+        // screen readers as a live region (a ToolTip would show only for the pointer).
+        interpretationText.Style = StudioVisuals.Style("StudioCaptionStyle");
+        interpretationText.FontFamily = (FontFamily)Application.Current.Resources["StudioNumberFont"];
+        interpretation.Children.Add(interpretationIcon);
+        interpretation.Children.Add(interpretationText);
+        interpretation.Visibility = Visibility.Collapsed;
+        Identify(interpretationText, "interpretation");
+        AutomationProperties.SetLiveSetting(interpretationText, AutomationLiveSetting.Polite);
+        Children.Add(interpretation);
         Children.Add(paging);
         Refresh();
     }
@@ -231,13 +261,20 @@ internal sealed class MatrixEditor : StackPanel
                 var box = new TextBox { Text = model.Cells[row][column], Style = StudioVisuals.Style("StudioCellStyle") };
                 AutomationProperties.SetName(box, $"{name} {T("row", "第", "行")} {row + 1}, {T("column", "欄", "列")} {column + 1}");
                 Identify(box, $"{row + 1}-{column + 1}");
-                box.TextChanged += (_, _) => model.Cells[row][column] = box.Text;
+                box.TextChanged += (_, _) =>
+                {
+                    model.Cells[row][column] = box.Text;
+                    debounce.Stop();
+                    debounce.Start();
+                };
                 box.GotFocus += (_, _) =>
                 {
                     currentRow = row;
                     currentColumn = column;
                     if (!extending) (anchorRow, anchorColumn) = (row, column);
                     PaintSelection();
+                    debounce.Stop();
+                    Reinterpret();
                 };
                 box.Paste += async (_, args) => { args.Handled = true; await PasteAsync(); };
                 box.PreviewKeyDown += (_, args) => OnKey(box, args, row, column);
@@ -247,6 +284,77 @@ internal sealed class MatrixEditor : StackPanel
         }
         UpdateScrollBarClearance();
         PaintSelection();
+        Reinterpret();
+    }
+
+    /// <summary>
+    /// Re-reads the visible cells in the current mode: a red frame on cells that cannot be evaluated, and the
+    /// interpretation line for the current cell. Call it when the arithmetic mode changes.
+    /// </summary>
+    public void Reinterpret()
+    {
+        foreach (var (position, box) in visible)
+            MarkCell(box, model.Cells[position.Row][position.Column]);
+        var line = ExpressionText.Interpretation($"{mark}[{currentRow + 1},{currentColumn + 1}]",
+            model.Cells[currentRow][currentColumn], mode(), precision(), text, localize);
+        if (line is not { } shown)
+        {
+            interpretation.Visibility = Visibility.Collapsed;
+            interpretationText.Text = "";
+            return;
+        }
+        bool changedText = interpretationText.Text != shown.Text;
+        interpretationText.Text = shown.Text;
+        interpretationIcon.Visibility = shown.IsError ? Visibility.Visible : Visibility.Collapsed;
+        if (shown.IsError && Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critical))
+        {
+            interpretationText.Foreground = (Brush)critical;
+            interpretationIcon.Foreground = (Brush)critical;
+        }
+        else interpretationText.ClearValue(TextBlock.ForegroundProperty);
+        interpretation.Visibility = Visibility.Visible;
+        if (changedText)
+            FrameworkElementAutomationPeer.FromElement(interpretationText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    /// <summary>Red frame and help text on a non-blank cell that the current mode cannot evaluate.</summary>
+    private void MarkCell(TextBox box, string value)
+    {
+        var info = string.IsNullOrWhiteSpace(value) ? null : MatrixExpression.Interpret(value, mode());
+        if (info is { IsValid: false } && Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critical))
+        {
+            box.BorderBrush = (Brush)critical;
+            box.BorderThickness = new Thickness(2);
+            AutomationProperties.SetHelpText(box, ExpressionText.Describe(info.Error, text, localize));
+        }
+        else
+        {
+            box.ClearValue(Control.BorderBrushProperty);
+            box.ClearValue(Control.BorderThicknessProperty);
+            box.ClearValue(AutomationProperties.HelpTextProperty);
+        }
+    }
+
+    /// <summary>
+    /// Shows a cell (paging to it if needed), focuses it and selects the characters [start, start + length),
+    /// for example the part of an expression that failed.
+    /// </summary>
+    public void Reveal(int row, int column, int start, int length)
+    {
+        if (row < 0 || row >= model.Rows || column < 0 || column >= model.Columns) return;
+        if (!visible.ContainsKey((row, column)))
+        {
+            firstRow = row / PageRows * PageRows;
+            firstColumn = column / PageColumns * PageColumns;
+            Render();
+        }
+        var box = visible[(row, column)];
+        (currentRow, currentColumn, anchorRow, anchorColumn) = (row, column, row, column);
+        box.Focus(FocusState.Programmatic);
+        int from = Math.Clamp(start, 0, box.Text.Length);
+        box.Select(from, Math.Clamp(length, 0, box.Text.Length - from));
+        PaintSelection();
+        Reinterpret();
     }
 
     private static TextBlock Coordinate(int number)
@@ -315,9 +423,21 @@ internal sealed class MatrixEditor : StackPanel
     private (int, int, int, int) Selection() => (Math.Min(anchorRow, currentRow), Math.Min(anchorColumn, currentColumn),
         Math.Max(anchorRow, currentRow), Math.Max(anchorColumn, currentColumn));
 
+    /// <summary>Fills every cell with one value (blank for Clear). The value may be an expression such as pi.</summary>
     private void Fill(string value)
     {
-        if (value.Length != 0) MatrixFiles.Parse(value, "auto");
+        if (value.Trim().Length != 0)
+        {
+            string[][] cells;
+            try { cells = MatrixFiles.ParseCells(value); }
+            catch (ArgumentException error) when (error.InnerException is ExpressionException detail)
+            {
+                throw new SourcedExpressionException(T("Fill value", "填滿值", "入力値"), false, detail);
+            }
+            if (cells is not [[var single]])
+                throw new ArgumentException("Enter a single value to fill.");
+            value = single;
+        }
         foreach (var row in model.Cells) Array.Fill(row, value);
         Refresh();
     }
@@ -339,7 +459,13 @@ internal sealed class MatrixEditor : StackPanel
             var data = Clipboard.GetContent();
             if (!data.Contains(StandardDataFormats.Text)) return;
             var (row, column, _, _) = Selection();
-            var incoming = MatrixFiles.Parse(await data.GetTextAsync(), "auto");
+            string pasted = await data.GetTextAsync();
+            string[][] incoming;
+            try { incoming = MatrixFiles.ParseCells(pasted); }
+            catch (ArgumentException error) when (error.InnerException is ExpressionException detail)
+            {
+                throw new SourcedExpressionException(T("Clipboard", "剪貼簿", "クリップボード"), true, detail);
+            }
             model.Paste(row, column, incoming);
             Refresh();
             if (visible.TryGetValue((row, column), out var box)) box.Focus(FocusState.Programmatic);

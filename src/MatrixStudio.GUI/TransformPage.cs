@@ -25,6 +25,7 @@ internal sealed class TransformPage : UserControl
     private readonly TransformPageState state;
     private readonly LocalText text;
     private readonly Func<string, string> localize;
+    private readonly Func<Exception, string> describe;
     private readonly TextBox[,] cells = new TextBox[3, 3];
     private readonly Grid matrixGrid = new() { ColumnSpacing = 6, RowSpacing = 6 };
     private readonly InfoBar inputError = new() { Severity = InfoBarSeverity.Error, IsClosable = false };
@@ -35,11 +36,14 @@ internal sealed class TransformPage : UserControl
     private readonly DispatcherQueueTimer debounce;
     private bool suppress;
 
-    public TransformPage(TransformPageState state, LocalText text, Func<string, string> localize)
+    /// <param name="localize">Translates Core warnings and messages.</param>
+    /// <param name="describe">Translates an exception, including expression errors by code and cell.</param>
+    public TransformPage(TransformPageState state, LocalText text, Func<string, string> localize, Func<Exception, string> describe)
     {
         this.state = state;
         this.text = text;
         this.localize = localize;
+        this.describe = describe;
         plot = new TransformPlot(text) { MinHeight = 360 };
         debounce = DispatcherQueue.GetForCurrentThread().CreateTimer();
         debounce.Interval = TimeSpan.FromMilliseconds(150);
@@ -231,11 +235,22 @@ internal sealed class TransformPage : UserControl
     {
         int n = state.Homogeneous ? 3 : 2;
         var input = Enumerable.Range(0, n).Select(r => Enumerable.Range(0, n).Select(c => state.Cells[r][c]).ToArray()).ToArray();
-        // Mark which cells are unreadable; Core below decides whether the matrix as a whole is valid.
+        TransformMatrix matrix;
+        (int Row, int Column)? failed = null;
+        string? message = null;
+        try { matrix = MatrixTransform.Parse2D(input); }
+        catch (ArgumentException error)
+        {
+            // Parse2D stops at the first cell it cannot evaluate (for example sqrt(-1)); mark that one as well.
+            if (ExpressionText.Find(error) is { Row: > 0 } detail) failed = (detail.Row - 1, detail.Column - 1);
+            message = describe(error);
+            matrix = null!;
+        }
+        // Mark the cells with a syntax error, and the cell that failed to evaluate.
         for (int r = 0; r < 3; r++)
             for (int c = 0; c < 3; c++)
             {
-                bool bad = r < n && c < n && !IsNumber(input[r][c]);
+                bool bad = r < n && c < n && (MatrixExpression.CheckSyntax(input[r][c]) is not null || failed == (r, c));
                 if (bad && Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var brush))
                 {
                     cells[r, c].BorderBrush = (Microsoft.UI.Xaml.Media.Brush)brush;
@@ -247,20 +262,15 @@ internal sealed class TransformPage : UserControl
                     cells[r, c].ClearValue(Control.BorderThicknessProperty);
                 }
             }
-        TransformMatrix matrix;
-        try { matrix = MatrixTransform.Parse2D(input); }
-        catch (ArgumentException error)
+        if (message is not null)
         {
-            ShowInputError(localize(error.Message));
+            ShowInputError(message);
             return;
         }
         inputError.IsOpen = false;
         plot.SetTransform(matrix, state.Shape);
         ShowAnalysis(MatrixTransform.Analyze(matrix));
     }
-
-    private static bool IsNumber(string value) =>
-        double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number);
 
     private void ShowAnalysis(TransformAnalysis analysis)
     {
