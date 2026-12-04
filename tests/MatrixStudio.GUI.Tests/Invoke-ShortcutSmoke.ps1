@@ -6,8 +6,23 @@ $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $EvidenceDirectory
 function Invoke-Ui([string[]]$Command) {
     $result = & winapp ui @Command -w $Hwnd
-    if ($LASTEXITCODE -ne 0) { throw "winapp ui $($Command -join ' ') failed: $result" }
+    if ($LASTEXITCODE -ne 0) {
+        # Two transient causes are retried once, after waiting for the condition the command needs:
+        # - an element is rebuilt between lookup and action (page switch, matrix re-render): wait for it again;
+        # - another window took the foreground, so winapp refuses real input: bring the app window back first.
+        if ($Command[0] -in 'focus', 'set-value', 'get-value', 'invoke', 'hover') {
+            & winapp ui wait-for $Command[1] --timeout 5000 -w $Hwnd | Out-Null
+        }
+        if ($Command[0] -in 'send-keys', 'hover', 'focus') { Restore-Foreground }
+        $result = & winapp ui @Command -w $Hwnd
+        if ($LASTEXITCODE -ne 0) { throw "winapp ui $($Command -join ' ') failed: $result" }
+    }
     $result
+}
+function Restore-Foreground {
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) 'matrix-studio-foreground.png'
+    & winapp ui screenshot -w $Hwnd --focus -o $scratch | Out-Null
+    Start-Sleep -Milliseconds 300
 }
 function Send([string]$Keys, [string]$Target) {
     if ($Target) {
@@ -19,9 +34,21 @@ function Send([string]$Keys, [string]$Target) {
     Start-Sleep -Milliseconds 400
 }
 function Select-Option([string]$Selector, [string]$Value) {
-    Invoke-Ui @('invoke', $Selector, '--action', 'expand') | Out-Null
-    Invoke-Ui @('wait-for', $Value, '--type', 'ListItem', '--timeout', '5000') | Out-Null
-    Invoke-Ui @('invoke', $Value, '--type', 'ListItem', '--action', 'select') | Out-Null
+    # The drop-down can still be opening (its items not ready) when the item is selected: close it and try again.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Invoke-Ui @('invoke', $Selector, '--action', 'expand') | Out-Null
+            Invoke-Ui @('wait-for', $Value, '--type', 'ListItem', '--timeout', '5000') | Out-Null
+            Start-Sleep -Milliseconds 200
+            Invoke-Ui @('invoke', $Value, '--type', 'ListItem', '--action', 'select') | Out-Null
+            return
+        }
+        catch {
+            if ($attempt -ge 2) { throw }
+            & winapp ui invoke $Selector --action collapse -w $Hwnd | Out-Null
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 function Expect-Value([string]$Selector, [string]$Part) {
     Invoke-Ui @('wait-for', $Selector, '--value', $Part, '--contains', '--timeout', '5000') | Out-Null
@@ -35,9 +62,16 @@ function Expect-Focus([string]$Part) {
     if ($focused -notlike "*$Part*") { throw "Expected focus on '$Part' but found: $focused" }
 }
 function Expect-ToolTip([string]$Selector, [string]$Text) {
-    Invoke-Ui @('hover', 'Heading') | Out-Null
-    Invoke-Ui @('hover', $Selector) | Out-Null
-    Invoke-Ui @('wait-for', $Text, '--type', 'ToolTip', '--timeout', '5000') | Out-Null
+    # A ToolTip opens only for a pointer that enters the element while the window is in the foreground;
+    # if it does not appear, bring the window forward, move the pointer away and back, and look once more.
+    for ($attempt = 1; ; $attempt++) {
+        Invoke-Ui @('hover', 'Heading') | Out-Null
+        Invoke-Ui @('hover', $Selector) | Out-Null
+        & winapp ui wait-for $Text --type ToolTip --timeout 5000 -w $Hwnd | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -ge 2) { throw "ToolTip '$Text' did not appear over $Selector." }
+        Restore-Foreground
+    }
 }
 function Expect-NoMessage {
     # The status InfoBar is closed on page change and only opens for a message (an error included).

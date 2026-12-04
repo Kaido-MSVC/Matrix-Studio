@@ -40,6 +40,10 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, string> remembered = new();
     private readonly TransformPageState transformState = new();
     private readonly HeatmapPageState heatmapState = new();
+    // The plot pages are built once and reused, so returning to them keeps the drawing and the view;
+    // ApplyPreferences drops them when their text or theme must be rebuilt.
+    private TransformPage? transformPage;
+    private HeatmapPage? heatmapPage;
     private string scalar = "1", exponent = "2", rows = "3", columns = "3", minimum = "0", maximum = "1", seed = "";
     private string tolerance = "1e-12";
     private ArithmeticMode mode;
@@ -168,6 +172,8 @@ public sealed partial class MainWindow : Window
                 2 => TitleBarTheme.Dark,
                 _ => TitleBarTheme.UseDefaultAppMode
             };
+        transformPage = null;   // built again in the new language and theme
+        heatmapPage = null;
         Navigation.MenuItems.Clear();
         Navigation.FooterMenuItems.Clear();
         var pages = new (string Id, Symbol Icon)[]
@@ -200,8 +206,8 @@ public sealed partial class MainWindow : Window
         page = id;
         operation = remembered.GetValueOrDefault(id) ?? Operations(id).FirstOrDefault() ?? operation;
         Status.IsOpen = false;
-        Render(animate: true);
-        PageScroll.ChangeView(null, 0, null);
+        Render();
+        PageScroll.ChangeView(null, 0, null, disableAnimation: true);   // jump to the top, no scroll animation
     }
 
     private static string[] Operations(string id) => id switch
@@ -253,14 +259,14 @@ public sealed partial class MainWindow : Window
         _ => T("Version, components, and license notices.", "版本、使用元件與授權聲明。", "バージョン、コンポーネント、ライセンス情報。")
     };
 
-    private void Render(bool animate = false)
+    private void Render()
     {
         Heading.Text = PageName(page);
         Description.Text = PageDescription();
+        // A page switch replaces the old page with the new one in a single frame, with no entrance transition:
+        // any fade starts from a transparent page, which on the light canvas reads as a white flash. Every page,
+        // the 2D plot and the heatmap included, is complete in its first frame, so there is nothing to hide.
         ContentPanel.Children.Clear();
-        ContentPanel.ChildrenTransitions = animate
-            ? new TransitionCollection { new EntranceThemeTransition { FromVerticalOffset = 8, IsStaggeringEnabled = false } }
-            : null;
         run = cancel = null;
         loadTool = null;
         hint = null;
@@ -274,10 +280,14 @@ public sealed partial class MainWindow : Window
             case "about": RenderAbout(); return;
             case "history": RenderHistory(); return;
             case "transform":
-                ContentPanel.Children.Add(new TransformPage(transformState, text, LocalizeMessage, ErrorText) { PlotHeight = PlotHeight() });
+                transformPage ??= new TransformPage(transformState, text, LocalizeMessage, ErrorText);
+                transformPage.PlotHeight = PlotHeight();
+                ContentPanel.Children.Add(transformPage);
                 return;
             case "heatmap":
-                ContentPanel.Children.Add(new HeatmapPage(model, heatmapState, text, OutputName) { PlotHeight = PlotHeight() });
+                heatmapPage ??= new HeatmapPage(model, heatmapState, text, OutputName);
+                heatmapPage.PlotHeight = PlotHeight();
+                ContentPanel.Children.Add(heatmapPage);
                 return;
         }
         var toolbar = StudioVisuals.Toolbar();
@@ -1335,22 +1345,51 @@ public sealed partial class MainWindow : Window
     {
         switch (target)
         {
-            case 0: editorA?.FocusCurrentCell(); break;
+            case 0 when editorA is not null:
+                var a = editorA;
+                FocusWhenReady(a, () => ReferenceEquals(editorA, a) && a.FocusCurrentCell());
+                break;
             case 1 when editorB is not null:
-                if (expanderB is { IsExpanded: false })
-                {
-                    // The collapsed content is not laid out yet: focus it once the expander has opened.
-                    expanderB.IsExpanded = true;
-                    var editor = editorB;
-                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => editor.FocusCurrentCell());
-                }
-                else editorB.FocusCurrentCell();
+                var b = editorB;
+                if (expanderB is { IsExpanded: false }) expanderB.IsExpanded = true;
+                FocusWhenReady(b, () => ReferenceEquals(editorB, b) && b.FocusCurrentCell());
                 break;
             case 2 when scalarField is not null:
-                scalarField.Focus(FocusState.Keyboard);
-                scalarField.SelectAll();
+                var scalar = scalarField;
+                FocusWhenReady(scalar, () =>
+                {
+                    if (!ReferenceEquals(scalarField, scalar) || !scalar.Focus(FocusState.Keyboard)) return false;
+                    scalar.SelectAll();
+                    return true;
+                });
                 break;
         }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="focus"/> once <paramref name="target"/> can take focus. An element that is in the tree
+    /// and arranged is focused at once. Otherwise (a page built a moment ago and not loaded yet, or the content of
+    /// an expander that has just been opened and still has no size) it waits for the element's Loaded or
+    /// SizeChanged, both raised during the layout pass, and focuses from the dispatcher after that pass, when the
+    /// element is arranged and visible. <paramref name="focus"/> returns false when the page changed meanwhile.
+    /// </summary>
+    private void FocusWhenReady(FrameworkElement target, Func<bool> focus)
+    {
+        if (target.IsLoaded && target.ActualHeight > 0)
+        {
+            focus();   // ready: no later event will come, so never wait (it could take focus at a random moment)
+            return;
+        }
+        void Ready()
+        {
+            target.Loaded -= OnLoaded;
+            target.SizeChanged -= OnSized;
+            DispatcherQueue.TryEnqueue(() => focus());
+        }
+        void OnLoaded(object sender, RoutedEventArgs args) { if (target.ActualHeight > 0) Ready(); }
+        void OnSized(object sender, SizeChangedEventArgs args) { if (args.NewSize.Height > 0) Ready(); }
+        target.Loaded += OnLoaded;
+        target.SizeChanged += OnSized;
     }
 
     private void Message(string message, InfoBarSeverity severity)

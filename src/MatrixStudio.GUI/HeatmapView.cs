@@ -103,7 +103,8 @@ internal sealed class HeatmapView : UserControl
         StudioVisuals.Place(root, body, 1, 0);
         Content = root;
 
-        viewport.SizeChanged += (_, _) => { if (!viewFitted) FitView(); QueueRender(); };
+        // Drawn inside the layout pass, so the first frame at a new size already shows the map.
+        viewport.SizeChanged += (_, _) => { if (!viewFitted) FitView(); Render(); };
         legendLabels.SizeChanged += (_, _) => LayoutLegend();
         _ = new ViewportGestures(viewport, this, () => values is not null, Pan, ZoomAt, ResetView, ShowHover);
         ActualThemeChanged += (_, _) => Recolor();
@@ -139,6 +140,7 @@ internal sealed class HeatmapView : UserControl
         viewFitted = false;
         Recolor();
         FitView();
+        Render();   // at once rather than a frame later, so the board is not shown empty
     }
 
     /// <summary>Shows a Core result matrix; text cells are parsed off the UI thread.</summary>

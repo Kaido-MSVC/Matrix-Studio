@@ -61,17 +61,20 @@ internal sealed class TransformPlot : UserControl
         _ = new ViewportGestures(surface, this, () => transformed is not null, Pan, ZoomAt, ResetView, _ => { });
         ActualThemeChanged += (_, _) => ApplyColors();
         PlotColors.WatchContrast(this, ApplyColors);
-        // DPI or window changes. The page is rebuilt on navigation, so detach to avoid keeping old plots alive.
+        // DPI or window changes. The page is cached and re-entered, so Loaded and Unloaded repeat (and Unloaded
+        // can arrive after the next Loaded): keep exactly one subscription while loaded, none otherwise.
         void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => QueueRender();
         XamlRoot? root = null;
         Loaded += (_, _) =>
         {
             ApplyColors();
+            if (root is not null) root.Changed -= RootChanged;
             root = XamlRoot;
             if (root is not null) root.Changed += RootChanged;
         };
         Unloaded += (_, _) =>
         {
+            if (IsLoaded) return;   // already back in the tree
             if (root is not null) root.Changed -= RootChanged;
             root = null;
         };
@@ -89,7 +92,7 @@ internal sealed class TransformPlot : UserControl
         if (shape != Shape) BuildScene(shape);
         transformed = MatrixTransform.Apply(matrix, world);
         if (!viewMoved) FitView();
-        QueueRender();
+        Render();   // at once, so the plot is never shown empty (a queued render would land a frame later)
     }
 
     public void ResetView()
@@ -150,7 +153,7 @@ internal sealed class TransformPlot : UserControl
             view = view.Pan((size.Width - lastSize.Width) / 2, (size.Height - lastSize.Height) / 2);   // keep the centre
         lastSize = size;
         surface.Clip = new RectangleGeometry { Rect = new Rect(0, 0, size.Width, size.Height) };
-        QueueRender();
+        Render();   // inside the layout pass, so the first frame at this size already shows the plot
     }
 
     /// <summary>Fits the original unit region and the visible part of the transformed shape and basis.</summary>

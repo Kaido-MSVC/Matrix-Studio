@@ -55,7 +55,8 @@ internal sealed record PlotColors(Color Grid, Color Axis, Color Transformed, Col
         };
         element.Unloaded += (_, _) =>
         {
-            if (!attached) return;
+            // A cached page can be loaded again before its previous Unloaded arrives: keep the subscription then.
+            if (!attached || element.IsLoaded) return;
             settings.ColorValuesChanged -= Handler;
             attached = false;
         };
