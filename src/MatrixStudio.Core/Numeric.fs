@@ -6,8 +6,56 @@ open System.Threading
 open MathNet.Numerics.LinearAlgebra
 open MathNet.Numerics.LinearAlgebra.Double
 open MathNet.Numerics.LinearAlgebra.Factorization
+open MathNet.Numerics.Providers.LinearAlgebra
 
 module internal Numeric =
+    /// From this order on the inverse uses blockedInverse instead of Matrix.Inverse() (measured in v0.4.0 stage 1:
+    /// faster from 128 on, with residuals of the same order; below it the result stays bit for bit as in v0.3.0).
+    let blockedInverseOrder = 128
+    let private leafOrder = 32
+
+    /// Solves the triangular block of order nb at (start, start) of t in place for the rows in r: unit lower
+    /// when lower, else upper. The leaf goes through Math.NET's own LU solve (the block packed as the LU factors
+    /// with an identity partner and no pivoting), the same substitution Matrix.Inverse() uses.
+    let private solveLeaf (t: Matrix<double>) start nb lower (r: Matrix<double>) =
+        let packed = Array.zeroCreate<double> (nb * nb)   // column-major, as the provider expects
+        for c in 0 .. nb - 1 do
+            for i in 0 .. nb - 1 do
+                packed[c * nb + i] <-
+                    if lower then (if i > c then t[start + i, start + c] elif i = c then 1.0 else 0.0)
+                    elif i <= c then t[start + i, start + c]
+                    else 0.0
+        let provider = LinearAlgebraControl.Provider :> ILinearAlgebraProvider<double>
+        provider.LUSolveFactored(r.ColumnCount, packed, nb, Array.init nb id, (r :?> DenseMatrix).Values)
+
+    /// Inverse of a nonsingular square matrix from Math.NET's LU (PA = LU): A⁻¹ solves L·U·X = P, done as blocked
+    /// forward and back substitution. The update of each block row is a matrix product (Math.NET's parallel,
+    /// cache-blocked multiply) and only the small diagonal blocks are solved row by row. Matrix.Inverse() solves
+    /// all n columns at once instead, which is slow once the matrix outgrows the cache (6.5 s against 1.0 s at 1000).
+    let blockedInverse (token: CancellationToken) (a: Matrix<double>) =
+        let n = a.RowCount
+        let lu = a.LU()
+        let lower, upper = lu.L, lu.U
+        let x = DenseMatrix.CreateIdentity n
+        x.PermuteRows(lu.P)
+        let starts = [| 0 .. leafOrder .. n - 1 |]
+        for start in starts do
+            let nb = min leafOrder (n - start)
+            let r = x.SubMatrix(start, nb, 0, n)
+            if start > 0 then r.Subtract(lower.SubMatrix(start, nb, 0, start) * x.SubMatrix(0, start, 0, n), r)
+            solveLeaf lower start nb true r
+            x.SetSubMatrix(start, 0, r)
+            token.ThrowIfCancellationRequested()
+        for start in Array.rev starts do
+            let nb = min leafOrder (n - start)
+            let after = start + nb
+            let r = x.SubMatrix(start, nb, 0, n)
+            if after < n then r.Subtract(upper.SubMatrix(start, nb, after, n - after) * x.SubMatrix(after, n - after, 0, n), r)
+            solveLeaf upper start nb false r
+            x.SetSubMatrix(start, 0, r)
+            token.ThrowIfCancellationRequested()
+        x :> Matrix<double>
+
     let maxAbs (a: Matrix<double>) =
         a.Enumerate() |> Seq.fold (fun current value -> max current (abs value)) 0.0
 
@@ -124,7 +172,8 @@ module internal Numeric =
                 Elimination.slice x.RowCount x.ColumnCount x.ColumnCount reduced |> DenseMatrix.OfArray :> Matrix<double>
             else
                 if showSteps then trace.Warn("Inverse steps are available for matrices up to 11 × 11.")
-                norm.Inverse().Map(fun v -> v / scale)
+                let inverse = if x.RowCount >= blockedInverseOrder then blockedInverse token norm else norm.Inverse()
+                inverse.Map(fun v -> v / scale)
         let sumsForTrace operation (x: Matrix<double>) (y: Matrix<double>) =
             same x y
             if request.ShowSteps then

@@ -119,6 +119,16 @@ type BareissTests() =
         agree "inverse" b [||]
 
     [<TestMethod>]
+    member _.FallsBackWhenTheParallelStepOverflows() =
+        // Ten rows of 9,000-bit integers k·2^9000 + 1 with unrelated k: the first step updates nine rows in
+        // parallel and the leading terms do not cancel, so each new entry needs about 18,000 bits. The parallel
+        // loop gives up (without an AggregateException) and the textbook path decides, as with steps shown.
+        let a = Array.init 10 (fun r -> Array.init 10 (fun c -> $"{r * r + r * c + 3 * c + 1}*2^9000+1"))
+        for operation in [ "rank"; "determinant"; "ref"; "rref"; "inverse" ] do
+            agree operation a [||]
+        agree "solve" a (Array.init 10 (fun r -> [| string r |]))
+
+    [<TestMethod>]
     member _.LargestExactInverseIsFastAndCancellable() =
         let a = random (Random(99)) 64 64 true
         let watch = Stopwatch.StartNew()

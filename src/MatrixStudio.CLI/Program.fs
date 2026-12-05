@@ -33,7 +33,12 @@ let private help () =
     printfn "  repeating shows 7/3 as 2.(3) (up to 100 digits after the point, otherwise the fraction)."
     printfn "  CSV, TSV and JSON always keep fractions. Default: fraction."
     printfn "  --min N   --max N   --seed N   --steps   --report"
-    printfn "  --format txt|csv|tsv|json   --output PATH   --force"
+    printfn "  --format txt|csv|tsv|json|latex   --output PATH   --force"
+    printfn "  latex writes an amsmath snippet (every output, named, e.g. L = ...); matrices over"
+    printfn "  20 rows or 10 columns are shortened with \\cdots, \\vdots and \\ddots. Floating-point"
+    printfn "  values use --precision; --exact-format repeating writes 2.\\overline{3}."
+    printfn "  --latex-env bmatrix|pmatrix (default bmatrix)   --latex-document  a complete .tex file."
+    printfn "  Both apply to --format latex only and are ignored otherwise."
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
     printfn "  Batch-relative paths resolve from the batch file. Paths without output write to stdout."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
@@ -60,8 +65,8 @@ let private printError (error: exn) =
     | _ -> ()
 
 let private parseArguments (args: string array) =
-    let flags = set ["--steps"; "--report"; "--force"]
-    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"]
+    let flags = set ["--steps"; "--report"; "--force"; "--latex-document"]
+    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"; "--latex-env"]
     let options = Dictionary<string,string>(StringComparer.Ordinal)
     let mutable index = 0
     while index < args.Length do
@@ -102,15 +107,24 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
         | "exact" -> ArithmeticMode.Exact
         | _ -> invalidArg "--mode" "Expected float or exact."
     let format = (get "--format" "txt").ToLowerInvariant()
-    if not (Array.contains format [|"txt";"csv";"tsv";"json"|]) then invalidArg "--format" "Unknown output format."
-    // Only text output shows repeating decimals; CSV, TSV and JSON keep fractions so they can be read back.
+    if not (Array.contains format [|"txt";"csv";"tsv";"json";"latex"|]) then invalidArg "--format" "Unknown output format."
+    // Only text and LaTeX output show repeating decimals; CSV, TSV and JSON keep fractions so they can be read back.
     let repeating =
         match get "--exact-format" "fraction" with
         | "fraction" -> false
-        | "repeating" -> mode = ArithmeticMode.Exact && format = "txt"
+        | "repeating" -> mode = ArithmeticMode.Exact && (format = "txt" || format = "latex")
         | _ -> invalidArg "--exact-format" "Expected fraction or repeating."
+    // Like --exact-format, the LaTeX options only shape LaTeX output; their values are checked in any case.
+    let latex =
+        LatexOptions(RepeatingDecimals = repeating,
+                     Environment =
+                         (match get "--latex-env" "bmatrix" with
+                          | "bmatrix" -> LatexEnvironment.BMatrix
+                          | "pmatrix" -> LatexEnvironment.PMatrix
+                          | _ -> invalidArg "--latex-env" "Expected bmatrix or pmatrix."))
     let report = has "--report" || has "--steps"
-    if report && (format = "csv" || format = "tsv") then invalidArg "--format" "Reports use TXT or JSON."
+    // LaTeX reports (with steps) are planned; until then a report is TXT or JSON, as for CSV.
+    if report && (format = "csv" || format = "tsv" || format = "latex") then invalidArg "--format" "Reports use TXT or JSON."
     let precision = intOption "--precision" "10"
     let tolerance = realOption "--tolerance" "1e-12"
     let scalar = get "--scalar" "1"
@@ -177,7 +191,10 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                     Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps")
             let result = MatrixEngine.Calculate(request, token)
             let content =
-                if report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format, repeating)
+                if format = "latex" then
+                    if has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
+                    else LatexFormat.Result(result, operation, mode, latex)
+                elif report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format, repeating)
                 else
                     let item = result.Outputs[0]
                     let display =

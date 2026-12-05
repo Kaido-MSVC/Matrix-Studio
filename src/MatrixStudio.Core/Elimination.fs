@@ -72,8 +72,13 @@ module internal Elimination =
         if not remainder.IsZero then raise Abandon
         bounded quotient
 
+    /// Fewer rows to update than this in one step are updated on the calling thread: below it the cost of
+    /// scheduling a parallel loop outweighs the work.
+    let private parallelRows = 8
+
     /// Bareiss (fraction-free) elimination of an exact matrix, with the textbook pivot rule of `reduce` (first
     /// non-zero entry, columns 0 .. coefficientColumns − 1), so the swaps and the resulting matrix are the same.
+    /// The rows of each step are updated in parallel (from 8 rows on); the integers do not depend on the order.
     /// Each row is first scaled to integers by the LCM of its denominators. Every step computes
     /// (pivot · a[i,j] − a[i,c] · a[k,j]) / previous pivot, an exact integer division, for the rows below the pivot
     /// (and, when reduced, the rows above: fraction-free Gauss–Jordan). None when an integer would exceed
@@ -113,17 +118,40 @@ module internal Elimination =
                             scale[candidate] <- held
                             swaps <- swaps + 1
                         let pivot = m[pivotRow,c]
-                        for r in (if reduced then 0 else pivotRow + 1) .. rows - 1 do
-                            if r <> pivotRow then
-                                token.ThrowIfCancellationRequested()
-                                let factor = m[r,c]
-                                // Rows below are zero left of c; rows above (Gauss–Jordan) are updated in full.
-                                for j in (if r > pivotRow then c + 1 else 0) .. columns - 1 do
-                                    if j <> c then
-                                        let product = pivot * m[r,j]
-                                        let value = if factor.IsZero then product else product - factor * m[pivotRow,j]
-                                        m[r,j] <- divideExactly value previous
-                                m[r,c] <- BigInteger.Zero
+                        let divisor = previous
+                        let currentRow = pivotRow
+                        // Writes only row r; reads the pivot row, which no update changes.
+                        let update r =
+                            let factor = m[r,c]
+                            // Rows below are zero left of c; rows above (Gauss–Jordan) are updated in full.
+                            for j in (if r > currentRow then c + 1 else 0) .. columns - 1 do
+                                if j <> c then
+                                    let product = pivot * m[r,j]
+                                    let value = if factor.IsZero then product else product - factor * m[currentRow,j]
+                                    m[r,j] <- divideExactly value divisor
+                            m[r,c] <- BigInteger.Zero
+                        let first = if reduced then 0 else pivotRow + 1
+                        let updated = rows - first - (if reduced then 1 else 0)
+                        if updated < parallelRows then
+                            for r in first .. rows - 1 do
+                                if r <> pivotRow then
+                                    token.ThrowIfCancellationRequested()
+                                    update r
+                        else
+                            // The rows are independent and exact arithmetic gives the same integers in any order.
+                            // As in fractionFreeInverse, nothing is thrown inside the loop (it would arrive wrapped
+                            // in AggregateException): too large an integer only sets a flag.
+                            let abandoned = ref false
+                            Tasks.Parallel.For(first, rows, fun r (loop: Tasks.ParallelLoopState) ->
+                                if r <> currentRow && not loop.IsStopped then
+                                    if token.IsCancellationRequested then loop.Stop()
+                                    else
+                                        try update r
+                                        with Abandon ->
+                                            abandoned.Value <- true
+                                            loop.Stop()) |> ignore
+                            token.ThrowIfCancellationRequested()
+                            if abandoned.Value then raise Abandon
                         previous <- pivot
                         pivots.Add(c)
                         pivotValues.Add(pivot)

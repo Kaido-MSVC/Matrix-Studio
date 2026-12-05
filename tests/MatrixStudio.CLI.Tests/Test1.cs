@@ -111,4 +111,43 @@ public sealed class CliTests
         }
         finally { folder.Delete(true); }
     }
+
+    [TestMethod]
+    public async Task LatexFormat()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "3,0\n0,8\n");
+            // One output: a comment line, then the bare environment; repeating decimals with --exact-format.
+            var single = await Run("inverse", "--input", a, "--mode", "exact", "--format", "latex", "--exact-format", "repeating");
+            Assert.AreEqual(0, single.Code, single.Error);
+            string[] lines = single.Output.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+            Assert.StartsWith("% Matrix Studio ", lines[0]);
+            Assert.EndsWith(": inverse, 2 x 2, exact", lines[0]);
+            CollectionAssert.AreEqual(new[] { @"\begin{bmatrix}", @"0.\overline{3} & 0 \\", @"0 & 0.125", @"\end{bmatrix}" }, lines[1..]);
+            // Several outputs, each named; pmatrix on request; ASCII only.
+            var lu = await Run("lu", "--input", a, "--format", "latex", "--latex-env", "pmatrix");
+            Assert.AreEqual(0, lu.Code, lu.Error);
+            foreach (string name in new[] { "P = ", "L = ", "U = " }) Assert.Contains(name + @"\begin{pmatrix}", lu.Output);
+            Assert.IsTrue(lu.Output.All(c => c < 128), "ASCII only");
+            // A complete document, written through the usual file rules.
+            var tex = Path.Combine(folder.FullName, "result.tex");
+            var document = await Run("svd", "--input", a, "--format", "latex", "--latex-document", "--output", tex);
+            Assert.AreEqual(0, document.Code, document.Error);
+            string saved = File.ReadAllText(tex);
+            Assert.Contains("\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}", saved);
+            Assert.AreEqual(3, saved.Split("\\[").Length - 1, "one display per output");
+            Assert.AreEqual(3, (await Run("svd", "--input", a, "--format", "latex", "--latex-document", "--output", tex)).Code, "no overwrite without --force");
+            // Reports are TXT or JSON until LaTeX reports exist; a bad environment is a usage error.
+            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "latex", "--report")).Code);
+            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "latex", "--steps")).Code);
+            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "latex", "--latex-env", "vmatrix")).Code);
+            // Like --exact-format, the LaTeX options do not change other formats.
+            Assert.AreEqual((await Run("inverse", "--input", a)).Output, (await Run("inverse", "--input", a, "--latex-env", "pmatrix", "--latex-document")).Output);
+            Assert.Contains("--latex-env bmatrix|pmatrix", (await Run("--help")).Output);
+        }
+        finally { folder.Delete(true); }
+    }
 }
