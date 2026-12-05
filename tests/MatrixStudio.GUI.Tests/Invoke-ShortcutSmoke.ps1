@@ -135,11 +135,11 @@ if (Get-Dialog) { throw 'Ctrl+E without a result opened a file dialog.' }
 Send alt+l
 Invoke-Ui @('wait-for', 'There is no result output to copy.', '--timeout', '5000') | Out-Null
 
-Step 'ctrl-1-to-9'
-# Ctrl+1 to Ctrl+9 in navigation order.
-$headings = 'Matrices', 'Vectors', 'Linear equations', 'Decompositions', '2D transform', 'Heatmap', 'History', 'Settings', 'About & licenses'
-for ($i = 9; $i -ge 1; $i--) {
-    Send "ctrl+$i"
+Step 'ctrl-1-to-9-and-0'
+# Ctrl+1 to Ctrl+9, then Ctrl+0, in navigation order (v0.4.0: the 3D page follows the 2D page, About is Ctrl+0).
+$headings = 'Matrices', 'Vectors', 'Linear equations', 'Decompositions', '2D transform', '3D transform', 'Heatmap', 'History', 'Settings', 'About & licenses'
+for ($i = 10; $i -ge 1; $i--) {
+    Send "ctrl+$($i % 10)"
     Expect-Exact Heading $headings[$i - 1]
 }
 
@@ -152,7 +152,8 @@ Expect-ToolTip workspace-load 'Load workspace (Ctrl+O)'
 Expect-ToolTip workspace-save 'Save workspace (Ctrl+S)'
 Expect-ToolTip workspace-swap 'Swap A / B (Alt+X)'
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'tooltip-swap.png')) | Out-Null
-Expect-ToolTip page-heatmap 'Ctrl+6'
+Expect-ToolTip page-heatmap 'Ctrl+7'
+Expect-ToolTip page-about 'Ctrl+0'
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'tooltip-page.png')) | Out-Null
 
 Step 'ctrl-enter-f5'
@@ -352,7 +353,7 @@ Expect-Focus 'Second workspace matrix row'
 
 Step 'heatmap-no-op'
 # Shortcuts that do not apply on the heatmap page do nothing and raise no error.
-Send ctrl+6
+Send ctrl+7
 Expect-Exact Heading 'Heatmap'
 foreach ($keys in 'ctrl+enter', 'f5', 'esc', 'ctrl+m', 'alt+x', 'alt+a', 'alt+b', 'ctrl+o', 'ctrl+s', 'ctrl+e', 'alt+l', 'alt+1', 'alt+2', 'alt+3') {
     Send $keys
@@ -361,4 +362,4 @@ foreach ($keys in 'ctrl+enter', 'f5', 'esc', 'ctrl+m', 'alt+x', 'alt+a', 'alt+b'
 Expect-NoMessage
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'heatmap-no-op.png')) | Out-Null
 Write-Results 'PASS'
-'PASS: Ctrl+1..9, ToolTips, Ctrl+Enter/F5, Ctrl+M, Alt+A/B/X, Alt+L, Alt+1/2/3, Ctrl+S/O/E, cell text editing and paste, no-op on heatmap.'
+'PASS: Ctrl+1..9 and Ctrl+0, ToolTips, Ctrl+Enter/F5, Ctrl+M, Alt+A/B/X, Alt+L, Alt+1/2/3, Ctrl+S/O/E, cell text editing and paste, no-op on heatmap.'

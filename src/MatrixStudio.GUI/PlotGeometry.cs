@@ -122,6 +122,78 @@ public static class PlotGeometry
         return result;
     }
 
+    /// <summary>
+    /// Clips segment a–b (camera coordinates) to the part in front of the near plane, depth ≥ near.
+    /// Returns false when both ends are behind it; when one is, that end moves onto the plane. A segment that
+    /// passes through the camera is therefore cut at the plane, never joined across the view.
+    /// </summary>
+    public static bool ClipNear(ref CameraPoint a, ref CameraPoint b, double near)
+    {
+        bool aBehind = a.Depth < near, bBehind = b.Depth < near;
+        if (aBehind && bBehind) return false;
+        if (!aBehind && !bBehind) return true;
+        double t = (near - a.Depth) / (b.Depth - a.Depth);
+        var cut = new CameraPoint(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, near);
+        if (aBehind) a = cut; else b = cut;
+        return true;
+    }
+
+    /// <summary>
+    /// The 3D counterpart of <see cref="Project"/>: samples [start, start + count) of n × 3 transformed points are
+    /// split at infinity and where w changes sign, moved to camera coordinates, clipped at the near plane
+    /// (perspective only) before the perspective division, and clipped to the rectangle. Every returned
+    /// coordinate is finite and bounded.
+    /// </summary>
+    public static List<PlotPoint[]> ProjectPolyline3D(double[,] points, bool[] finite, double[] weights, int start, int count,
+        PlotCamera camera, double width, double height, PlotRect clip)
+    {
+        var result = new List<PlotPoint[]>();
+        var basis = camera.Basis();
+        double near = camera.Near;
+        foreach (var (runStart, length) in Runs(finite, weights, start, count))
+        {
+            var current = new List<PlotPoint>();
+            var previous = basis.ToCamera(points[runStart, 0], points[runStart, 1], points[runStart, 2]);
+            for (int i = runStart; i < runStart + length - 1; i++)
+            {
+                var ca = previous;
+                var cb = basis.ToCamera(points[i + 1, 0], points[i + 1, 1], points[i + 1, 2]);
+                previous = cb;
+                var (na, nb) = (ca, cb);
+                if (!camera.Orthographic && !ClipNear(ref na, ref nb, near))
+                {
+                    Flush(result, current);
+                    continue;
+                }
+                var a0 = camera.ToScreen(na, width, height);
+                var b0 = camera.ToScreen(nb, width, height);
+                var (a, b) = (a0, b0);
+                if (!double.IsFinite(a.X + a.Y + b.X + b.Y) || !Clip(ref a, ref b, clip))
+                {
+                    Flush(result, current);
+                    continue;
+                }
+                // Continue the polyline only when this segment starts where the previous one ended unclipped.
+                if (current.Count == 0 || a != a0 || na != ca) { Flush(result, current); current.Add(a); }
+                current.Add(b);
+                if (b != b0 || nb != cb) Flush(result, current);
+            }
+            Flush(result, current);
+        }
+        return result;
+    }
+
+    /// <summary>Appends a straight 3D segment as samples + 1 evenly spaced points (x, y, z).</summary>
+    public static void Sample3D(List<(double X, double Y, double Z)> target, (double X, double Y, double Z) a,
+        (double X, double Y, double Z) b, int samples)
+    {
+        for (int i = 0; i <= samples; i++)
+        {
+            double t = (double)i / samples;
+            target.Add((a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t));
+        }
+    }
+
     private static void Flush(List<PlotPoint[]> result, List<PlotPoint> current)
     {
         if (current.Count >= 2) result.Add([.. current]);

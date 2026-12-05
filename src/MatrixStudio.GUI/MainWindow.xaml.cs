@@ -42,10 +42,12 @@ public sealed partial class MainWindow : Window
     private bool waitingForCancelled;   // the status bar says a cancelled calculation is still finishing
     private readonly Dictionary<string, string> remembered = new();
     private readonly TransformPageState transformState = new();
+    private readonly Transform3DPageState transform3DState = new();
     private readonly HeatmapPageState heatmapState = new();
     // The plot pages are built once and reused, so returning to them keeps the drawing and the view;
     // ApplyPreferences drops them when their text or theme must be rebuilt.
     private TransformPage? transformPage;
+    private Transform3DPage? transform3DPage;
     private HeatmapPage? heatmapPage;
     private string scalar = "1", exponent = "2", rows = "3", columns = "3", minimum = "0", maximum = "1", seed = "";
     private string tolerance = "1e-12";
@@ -165,6 +167,7 @@ public sealed partial class MainWindow : Window
         "equation" => T("Linear equations", "線性方程式", "連立一次方程式"),
         "decomposition" => T("Decompositions", "矩陣分解", "行列分解"),
         "transform" => T("2D transform", "2D 變換", "2D 変換"),
+        "transform3d" => T("3D transform", "3D 變換", "3D 変換"),
         "heatmap" => T("Heatmap", "熱力圖", "ヒートマップ"),
         "history" => T("History", "計算歷程", "計算履歴"),
         "settings" => T("Settings", "設定", "設定"),
@@ -183,21 +186,23 @@ public sealed partial class MainWindow : Window
                 _ => TitleBarTheme.UseDefaultAppMode
             };
         transformPage = null;   // built again in the new language and theme
+        transform3DPage = null;
         heatmapPage = null;
         Navigation.MenuItems.Clear();
         Navigation.FooterMenuItems.Clear();
         var pages = new (string Id, Symbol Icon)[]
         {
             ("matrix", Symbol.ViewAll), ("vector", Symbol.Directions), ("equation", Symbol.Calculator),
-            ("decomposition", Symbol.FourBars), ("transform", Symbol.Rotate), ("heatmap", Symbol.Pictures), ("history", Symbol.Clock), ("settings", Symbol.Setting), ("about", Symbol.Help)
+            ("decomposition", Symbol.FourBars), ("transform", Symbol.Rotate), ("transform3d", Symbol.Globe), ("heatmap", Symbol.Pictures),
+            ("history", Symbol.Clock), ("settings", Symbol.Setting), ("about", Symbol.Help)
         };
         for (int index = 0; index < pages.Length; index++)
         {
             var (id, icon) = pages[index];
             var item = new NavigationViewItem { Tag = id, Content = PageName(id), Icon = new SymbolIcon(icon) };
             AutomationProperties.SetAutomationId(item, $"page-{id}");
-            // Ctrl+1 … Ctrl+9 in pane order. Handled here so the item is selected rather than invoked.
-            var go = StudioVisuals.Shortcut(VirtualKey.Number1 + index, VirtualKeyModifiers.Control);
+            // Ctrl+1 … Ctrl+9 and Ctrl+0 (the tenth, About) in pane order. Handled here so the item is selected rather than invoked.
+            var go = StudioVisuals.Shortcut(index < 9 ? VirtualKey.Number1 + index : VirtualKey.Number0, VirtualKeyModifiers.Control);
             go.Invoked += (_, args) => { args.Handled = true; Navigation.SelectedItem = item; };
             item.KeyboardAccelerators.Add(go);
             (id is "settings" or "about" ? Navigation.FooterMenuItems : Navigation.MenuItems).Add(item);
@@ -263,6 +268,9 @@ public sealed partial class MainWindow : Window
         "equation" => T("Solve AX = B and inspect the solution and residual.", "求解 AX = B，檢視解與殘差。", "AX = B を解き、解と残差を確認します。"),
         "decomposition" => T("Factor a matrix and inspect its individual factors.", "分解矩陣，逐一檢視各個因子。", "行列を分解し、各因子を確認します。"),
         "transform" => T("See how a 2 × 2 or 3 × 3 matrix moves the plane, its basis vectors, and a shape.", "觀察 2 × 2 或 3 × 3 矩陣如何變換平面、基底向量與圖形。", "2 × 2 または 3 × 3 の行列が平面、基底ベクトル、図形をどう変換するかを確認します。"),
+        "transform3d" => T("See how a 3 × 3 or 4 × 4 matrix moves space, its basis vectors, the unit cube, and a solid.",
+            "觀察 3 × 3 或 4 × 4 矩陣如何變換空間、基底向量、單位立方體與立體。",
+            "3 × 3 または 4 × 4 の行列が空間、基底ベクトル、単位立方体、立体をどう変換するかを確認します。"),
         "heatmap" => T("Color each entry of a workspace matrix or a result by its value.", "依數值為工作區矩陣或運算結果的每個元素上色。", "作業用の行列や計算結果の各要素を値で色分けします。"),
         "history" => T("Review calculations from this session.", "查看這次開啟程式後的運算結果。", "このセッションの計算結果を確認します。"),
         "settings" => T("Set the interface language, appearance, and numeric display.", "設定介面語言、主題與數值顯示。", "言語、外観、数値表示を設定します。"),
@@ -293,6 +301,11 @@ public sealed partial class MainWindow : Window
                 transformPage ??= new TransformPage(transformState, text, LocalizeMessage, ErrorText);
                 transformPage.PlotHeight = PlotHeight();
                 ContentPanel.Children.Add(transformPage);
+                return;
+            case "transform3d":
+                transform3DPage ??= new Transform3DPage(transform3DState, text, LocalizeMessage, ErrorText);
+                transform3DPage.PlotHeight = PlotHeight();
+                ContentPanel.Children.Add(transform3DPage);
                 return;
             case "heatmap":
                 heatmapPage ??= new HeatmapPage(model, heatmapState, text, OutputName);
@@ -443,6 +456,7 @@ public sealed partial class MainWindow : Window
         foreach (var child in ContentPanel.Children)
         {
             if (child is TransformPage transform) transform.PlotHeight = PlotHeight();
+            else if (child is Transform3DPage transform3D) transform3D.PlotHeight = PlotHeight();
             else if (child is HeatmapPage heatmap) heatmap.PlotHeight = PlotHeight();
         }
     }
@@ -1222,7 +1236,7 @@ public sealed partial class MainWindow : Window
                 "匯出目前選取的結果輸出（有外框者；點選或用 Tab 移到其他輸出即可切換）",
                 "選択中の結果出力（枠付き）をエクスポート（別の出力をクリックするか Tab で移動すると切り替わります）")),
             ("Alt+L", T("Copy the selected result output as LaTeX", "將選取的運算結果複製為 LaTeX", "選択した計算結果を LaTeX としてコピー")),
-            ("Ctrl+1 … Ctrl+9", T("Go to the pages in navigation order", "依導覽列順序切換頁面", "ナビゲーションの順にページを切り替え")),
+            ("Ctrl+1 … Ctrl+9, Ctrl+0", T("Go to the pages in navigation order (Ctrl+0: About)", "依導覽列順序切換頁面（Ctrl+0：關於及授權）", "ナビゲーションの順にページを切り替え（Ctrl+0：アプリとライセンス）")),
             ("Alt+1 / Alt+2 / Alt+3", T("Focus matrix A / matrix B / the scalar field", "焦點移到矩陣 A／矩陣 B／純量欄", "行列 A / 行列 B / スカラー欄にフォーカス"))
         ]);
         Group(T("Matrix cells", "矩陣儲存格", "行列のセル"),
@@ -1238,6 +1252,13 @@ public sealed partial class MainWindow : Window
             ("↑ ↓ ← →", T("Pan", "平移", "移動")),
             ("+ / −", T("Zoom in / out", "放大／縮小", "拡大 / 縮小")),
             ("0 / Home", T("Reset the view", "重設檢視", "表示をリセット"))
+        ]);
+        Group(T("3D transform", "3D 變換", "3D 変換"),
+        [
+            (T("Drag / ↑ ↓ ← →", "拖曳／↑ ↓ ← →", "ドラッグ / ↑ ↓ ← →"), T("Orbit", "環繞", "回転")),
+            (T("Right-drag, Shift+drag / Shift+↑ ↓ ← →", "右鍵拖曳、Shift＋拖曳／Shift+↑ ↓ ← →", "右ドラッグ、Shift＋ドラッグ / Shift+↑ ↓ ← →"), T("Pan", "平移", "移動")),
+            (T("Wheel / + / −", "滾輪／+／−", "ホイール / + / −"), T("Zoom in / out", "拉近／拉遠", "拡大 / 縮小")),
+            (T("Double-click / 0 / Home", "按兩下／0／Home", "ダブルクリック / 0 / Home"), T("Reset the view", "重設視角", "視点をリセット"))
         ]);
         return list;
     }
