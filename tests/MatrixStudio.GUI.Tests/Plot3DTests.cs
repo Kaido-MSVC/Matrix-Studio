@@ -113,6 +113,35 @@ public sealed class Plot3DTests
     }
 
     [TestMethod]
+    public void SkippingSamplesBetweenCornersKeepsTheSamePieces()
+    {
+        // The same projective line as below, with only its two ends marked as corners: every piece keeps its ends
+        // (the samples next to the break) and drops the samples in between, which lie on the same straight line.
+        int count = 81;
+        var world = new double[count, 3];
+        for (int i = 0; i < count; i++) (world[i, 0], world[i, 1], world[i, 2]) = (1, 0, 1 - 6.0 * i / (count - 1));
+        var result = MatrixTransform.Apply(MatrixTransform.Perspective3D(2), world);
+        var corners = new bool[count];
+        corners[0] = corners[count - 1] = true;
+        var clip = new PlotRect(0, 0, 400, 300).Inflate(400);
+        foreach (bool orthographic in new[] { true, false })
+        {
+            var camera = PlotCamera.Default(orthographic).Fit(-3, 3, -3, 3, -3, 3, 400, 300);
+            var dense = PlotGeometry.ProjectPolyline3D(result.Points, result.Finite, result.Weights, 0, count, camera, 400, 300, clip);
+            var sparse = PlotGeometry.ProjectPolyline3D(result.Points, result.Finite, result.Weights, 0, count, camera, 400, 300, clip, corners);
+            Assert.HasCount(dense.Count, sparse);
+            for (int k = 0; k < dense.Count; k++)
+            {
+                Assert.IsLessThan(dense[k].Length, sparse[k].Length + 1);
+                Assert.AreEqual(dense[k][0].X, sparse[k][0].X, 1e-6);
+                Assert.AreEqual(dense[k][0].Y, sparse[k][0].Y, 1e-6);
+                Assert.AreEqual(dense[k][^1].X, sparse[k][^1].X, 1e-6);
+                Assert.AreEqual(dense[k][^1].Y, sparse[k][^1].Y, 1e-6);
+            }
+        }
+    }
+
+    [TestMethod]
     public void ProjectiveLinesBreakWhereWChangesSign()
     {
         // w = 1 + z/2 changes sign at z = −2 on the line x = 1, y = 0, z from 1 to −5.

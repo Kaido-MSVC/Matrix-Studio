@@ -41,6 +41,7 @@ internal sealed class Transform3DPage : UserControl
     private readonly TextBlock determinant = new() { IsTextSelectionEnabled = true };
     private readonly TextBlock volume = new() { IsTextSelectionEnabled = true };
     private readonly StackPanel notices = new() { Spacing = 6 };
+    private readonly ContentControl legend = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
     private readonly DispatcherQueueTimer debounce;
     private bool suppress;
 
@@ -187,8 +188,6 @@ internal sealed class Transform3DPage : UserControl
         right.Children.Add(facts);
         right.Children.Add(notices);
         right.Children.Add(plot);
-        var legend = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
-        void RefreshLegend() => legend.Content = Legend();
         right.Children.Add(legend);
         ActualThemeChanged += (_, _) => RefreshLegend();
         PlotColors.WatchContrast(this, RefreshLegend);
@@ -220,6 +219,8 @@ internal sealed class Transform3DPage : UserControl
     public double PlotHeight { set => plot.Height = Math.Max(360, value); }
 
     private string T(string en, string zh, string ja) => text.Get(en, zh, ja);
+
+    private void RefreshLegend() => legend.Content = Legend();
 
     private static double Radians(double degrees) => degrees * Math.PI / 180;
 
@@ -274,6 +275,7 @@ internal sealed class Transform3DPage : UserControl
         try { matrix = build(); }
         catch (ArgumentException error) { ShowInputError(localize(error.Message)); return; }
         LayoutCells();
+        plot.FitOnNextTransform();   // a preset fits the view to its result
         suppress = true;
         for (int r = 0; r < matrix.Size; r++)
             for (int c = 0; c < matrix.Size; c++)

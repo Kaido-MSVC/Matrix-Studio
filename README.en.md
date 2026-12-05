@@ -26,6 +26,7 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 ### Visualization and results
 
 - **2D transform**: enter a 2 × 2 linear or 3 × 3 homogeneous matrix, or apply a rotation, scale, shear, reflection, or translation preset. The plot shows the original and transformed grids, the i and j basis vectors, and a sample shape, with the determinant, area scale, orientation reversal, and singular matrices called out. For projective transforms, lines break where points reach infinity (w near 0) and a notice explains why. Use the wheel to zoom, drag to pan, and double-click or press 0 to reset.
+- **3D transform**: enter a 3 × 3 linear or 4 × 4 homogeneous matrix, or apply a rotation (about the x, y, or z axis, or any vector), scale, shear, reflection across a plane, translation, or perspective preset. The plot shows the z = 0 grid, the axes, the unit cube, the i, j, and k basis vectors, and an L block (or a cube) in perspective or orthographic projection, with the unit cube and solid before the transform dashed. The page shows the determinant and volume scale; a negative determinant is explained as reversed orientation (the solid is mirrored), and a singular matrix as space collapsing onto a plane, a line, or a point, by the dimension of the image. For projective transforms the volume scale varies with position, lines break where they pass through infinity, and faces there are not filled. Drag to orbit, right-drag or Shift+drag to pan, use the wheel to zoom, and double-click or select Reset view to reset; for the keys, see [On the plots](#on-the-plots).
 - **Heatmap**: colors each entry of matrix A, B, or the latest result by its value, on a linear or symmetric-log scale. Hover a cell to read its value. Empty or non-numeric cells are gray and called out.
 - **Calculation statistics**: the result area and history show the calculation time, input sizes, arithmetic mode, display precision, relative residual, and warning count.
 - **Large results**: an output above 100,000 cells is summarized with its size, maximum, minimum, Frobenius norm (floating point), and time, and can be opened as a heatmap. Copy and CSV or JSON export still contain every value.
@@ -78,10 +79,23 @@ An expression combines numbers, `+ - * / ^`, parentheses, constants, and functio
 | Ctrl+O / Ctrl+S | Load / save workspace |
 | Ctrl+E | Export the selected result output (framed; click or Tab into another output to select it) |
 | Alt+L | Copy the selected result output as LaTeX |
-| Ctrl+1 … Ctrl+9 | Go to the pages in navigation order |
+| Ctrl+1 … Ctrl+9, Ctrl+0 | Go to the pages in navigation order: Matrices, Vectors, Linear equations, Decompositions, 2D transform, 3D transform, Heatmap, History, Settings; Ctrl+0 opens About & licenses |
 | Alt+1 / Alt+2 / Alt+3 | Focus matrix A / matrix B / the scalar field |
 
 Ctrl+A/C/X/Z and the matrix paste of Ctrl+V keep working inside a cell. Shortcuts that do not apply to the current page do nothing. Button ToolTips and the About page list the shortcuts.
+
+### On the plots
+
+Click a plot or Tab to it to use the keys.
+
+| Action | 2D transform and heatmap | 3D transform |
+|---|---|---|
+| Pan | Drag, ↑ ↓ ← → | Right-drag, Shift+drag, Shift+↑ ↓ ← → |
+| Orbit | — | Drag, ↑ ↓ ← → |
+| Zoom in / out | Wheel, + / − | Wheel, + / − |
+| Reset | Double-click, 0, Home | Double-click, 0, Home, Reset view button |
+
+Ctrl+0 on a plot opens About & licenses and leaves the view as it is. The 3D page switches between perspective and orthographic projection; resetting the view keeps the projection.
 
 ## CLI examples
 

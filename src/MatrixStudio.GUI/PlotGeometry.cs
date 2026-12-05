@@ -144,8 +144,14 @@ public static class PlotGeometry
     /// (perspective only) before the perspective division, and clipped to the rectangle. Every returned
     /// coordinate is finite and bounded.
     /// </summary>
+    /// <param name="corners">
+    /// Optional: true for the samples where the original polyline turns or ends. A projective map sends a straight
+    /// segment on which w keeps its sign to a straight segment, and so do the camera and the near-plane clip; the
+    /// samples in between only locate where w changes sign. Within a run, samples that are not corners are
+    /// therefore skipped; the first and last sample of every run are always kept. Null keeps every sample.
+    /// </param>
     public static List<PlotPoint[]> ProjectPolyline3D(double[,] points, bool[] finite, double[] weights, int start, int count,
-        PlotCamera camera, double width, double height, PlotRect clip)
+        PlotCamera camera, double width, double height, PlotRect clip, bool[]? corners = null)
     {
         var result = new List<PlotPoint[]>();
         var basis = camera.Basis();
@@ -154,10 +160,15 @@ public static class PlotGeometry
         {
             var current = new List<PlotPoint>();
             var previous = basis.ToCamera(points[runStart, 0], points[runStart, 1], points[runStart, 2]);
-            for (int i = runStart; i < runStart + length - 1; i++)
+            int last = runStart + length - 1;
+            for (int i = runStart; i < last; i++)
             {
+                int next = i + 1;
+                if (corners is not null)
+                    while (next < last && !corners[next]) next++;
+                i = next - 1;
                 var ca = previous;
-                var cb = basis.ToCamera(points[i + 1, 0], points[i + 1, 1], points[i + 1, 2]);
+                var cb = basis.ToCamera(points[next, 0], points[next, 1], points[next, 2]);
                 previous = cb;
                 var (na, nb) = (ca, cb);
                 if (!camera.Orthographic && !ClipNear(ref na, ref nb, near))
