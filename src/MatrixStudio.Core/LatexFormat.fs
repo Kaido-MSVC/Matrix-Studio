@@ -95,7 +95,12 @@ type LatexFormat private () =
         // "2 \times 10^{-3}\,i" keeps the unit apart from the power; "1i" is written "i".
         let unit = if imaginary.Contains("\\times") then "\\,i" else "i"
         let imaginary = if imaginary = "1" then "" else imaginary
-        $"{decimalLatex m.Groups[1].Value} {m.Groups[2].Value} {imaginary}{unit}"
+        let real = decimalLatex m.Groups[1].Value
+        // A zero real part (0, -0, 0.0, 0E+00) is left out: "0-1i" → "-i".
+        if real.TrimStart('-') |> Seq.forall (fun c -> c = '0' || c = '.') then
+            let sign = if m.Groups[2].Value = "-" then "-" else ""
+            $"{sign}{imaginary}{unit}"
+        else $"{real} {m.Groups[2].Value} {imaginary}{unit}"
 
     static let name (output: string) =
         match output with

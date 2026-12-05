@@ -38,6 +38,11 @@ type LatexFormatTests() =
               "1.5+2i", false, "1.5 + 2i"
               "1.5-2E-03i", false, "1.5 - 2 \\times 10^{-3}\\,i"
               "-0.5-1i", false, "-0.5 - i"
+              "0+1i", false, "i"                                  // a zero real part is left out
+              "0-1i", false, "-i"
+              "-0+2i", false, "2i"
+              "0-2E-03i", false, "-2 \\times 10^{-3}\\,i"
+              "0.000+1.5i", false, "1.5i"
               "NaN", false, "\\text{NaN}" ]
         for cell, repeating, expected in cases do
             Assert.AreEqual(expected, LatexFormat.Cell(cell, repeating), cell)
@@ -89,7 +94,7 @@ type LatexFormatTests() =
         let rotation = [| [| "0"; "-1" |]; [| "1"; "0" |] |]
         let eigen = LatexFormat.Result(calculate "eigen" ArithmeticMode.Float rotation, "eigen", ArithmeticMode.Float, options)
         Assert.Contains("\\lambda = ", eigen)
-        Assert.Contains(" + i", eigen)
+        Assert.Contains("i \\\\\n-i", eigen)
         let solve =
             MatrixEngine.Calculate(CalculationRequest(Operation = "solve", Mode = ArithmeticMode.Exact,
                                                       A = [| [| "1"; "1" |]; [| "2"; "2" |] |], B = [| [| "1" |]; [| "2" |] |]))

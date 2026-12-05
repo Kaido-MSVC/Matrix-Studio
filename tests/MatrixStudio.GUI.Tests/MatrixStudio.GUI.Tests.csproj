@@ -11,6 +11,7 @@
     <Compile Include="../../src/MatrixStudio.GUI/HeatmapScale.cs" Link="HeatmapScale.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/PlotGeometry.cs" Link="PlotGeometry.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ResultSummary.cs" Link="ResultSummary.cs" />
+    <Compile Include="../../src/MatrixStudio.GUI/LatexExport.cs" Link="LatexExport.cs" />
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
   </ItemGroup>
 </Project>

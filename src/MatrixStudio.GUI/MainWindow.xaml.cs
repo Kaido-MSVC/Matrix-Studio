@@ -32,8 +32,11 @@ public sealed partial class MainWindow : Window
     private Button? run, cancel;
     private AppBarButton? loadTool;
     // Outputs of the workspace result (frame only with several outputs) and the selected one, for Ctrl+E.
-    private readonly List<(Border? Frame, AppBarButton Export)> outputViews = [];
+    private readonly List<(Border? Frame, AppBarButton Export, AppBarButton Latex, CommandBar Tools)> outputViews = [];
     private int selectedOutput;
+    // The operation and mode of the workspace result, for its LaTeX header.
+    private string resultCode = "";
+    private ArithmeticMode resultMode;
     private TextBlock? hint;
     private string page = "matrix", operation = "add";
     private bool waitingForCancelled;   // the status bar says a cancelled calculation is still finishing
@@ -74,7 +77,8 @@ public sealed partial class MainWindow : Window
         {
             preferences = WorkspaceViewModel.ReadPreferences(preferencePath);
             if (preferences.Language is not ("system" or "en" or "zh" or "ja") || preferences.Theme is < 0 or > 2 ||
-                preferences.Precision is < 1 or > 17 || preferences.ExactDisplay is < 0 or > 1)
+                preferences.Precision is < 1 or > 17 || preferences.ExactDisplay is < 0 or > 1 ||
+                preferences.LatexEnvironment is < 0 or > 1)
                 preferences = new();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException) { }
@@ -119,6 +123,12 @@ public sealed partial class MainWindow : Window
         // meaning in a TextBox and reaches the app through the IME.
         Shortcut(VirtualKey.A, VirtualKeyModifiers.Menu, () => UseResult(model.A));
         Shortcut(VirtualKey.B, VirtualKeyModifiers.Menu, () => UseResult(model.B));
+        // Alt+L copies the selected output as LaTeX. No AccessKey in the app uses L (it has none at all), and like
+        // Alt+A / B / X it means nothing in a TextBox and passes the Bopomofo and Japanese IMEs.
+        Shortcut(VirtualKey.L, VirtualKeyModifiers.Menu, async () =>
+        {
+            try { await CopyResultLatex(); } catch (Exception error) { Fail(error); }
+        });
         Closed += (_, _) =>
         {
             closed = true;
@@ -387,9 +397,11 @@ public sealed partial class MainWindow : Window
             _ => (T("Matrix A", "矩陣 A", "行列 A"), T("Matrix B", "矩陣 B", "行列 B"))
         };
         editorA = new MatrixEditor(inputA, "A", model.A, text, Fail, UpdateControls,
-            item => _ = Import(item), item => _ = ExportInput(item), () => mode, () => preferences.Precision, LocalizeMessage);
+            item => _ = Import(item), item => _ = ExportInput(item), item => _ = CopyInputLatex(item),
+            () => mode, () => preferences.Precision, LocalizeMessage);
         editorB = new MatrixEditor(inputB, "B", model.B, text, Fail, UpdateControls,
-            item => _ = Import(item), item => _ = ExportInput(item), () => mode, () => preferences.Precision, LocalizeMessage);
+            item => _ = Import(item), item => _ = ExportInput(item), item => _ = CopyInputLatex(item),
+            () => mode, () => preferences.Precision, LocalizeMessage);
         var left = StudioVisuals.Surface(editorA);
         expanderB = page == "decomposition"
             ? new Expander
@@ -647,10 +659,13 @@ public sealed partial class MainWindow : Window
         var outputs = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
         panel.Children.Add(outputs);
         bool reuseShortcuts = false;
+        var outputMode = statistics?.Mode ?? mode;
         if (workspace)
         {
             outputViews.Clear();
             selectedOutput = 0;
+            resultCode = resultOperation;
+            resultMode = outputMode;
         }
         for (int outputIndex = 0; outputIndex < result.Outputs.Length; outputIndex++)
         {
@@ -689,9 +704,13 @@ public sealed partial class MainWindow : Window
             }, $"result-copy-{outputIndex + 1}"));
             // The keys themselves are window shortcuts (see the constructor) acting on the workspace result: Ctrl+E
             // exports the selected output, Alt+A / Alt+B reuse the first reusable output. Here they are only shown.
-            var export = Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => SaveMatrix(item.Cells, item.Name), $"result-export-{outputIndex + 1}");
+            var export = Tool(T("Export", "匯出", "エクスポート"), Symbol.Save,
+                () => SaveOutput(item, resultOperation, outputMode), $"result-export-{outputIndex + 1}");
             toolbar.PrimaryCommands.Add(export);
-            if (workspace) outputViews.Add((frame, export));
+            // Copy as LaTeX acts on this output; Alt+L (a window shortcut) on the selected one, shown in SelectOutput.
+            var latex = Tool(CopyLatexLabel, Symbol.Copy, () => CopyLatex(item, resultOperation, outputMode), $"result-latex-{outputIndex + 1}");
+            toolbar.SecondaryCommands.Add(latex);
+            if (workspace) outputViews.Add((frame, export, latex, toolbar));
             if (workspace && item.CanReuse)
             {
                 bool first = !reuseShortcuts;
@@ -986,11 +1005,70 @@ public sealed partial class MainWindow : Window
         selectedOutput = index;
         for (int i = 0; i < outputViews.Count; i++)
         {
-            var (frame, export) = outputViews[i];
+            var (frame, export, latex, tools) = outputViews[i];
             if (frame is not null) frame.Style = StudioVisuals.Style(i == index ? "StudioSelectedOutputStyle" : "StudioOutputStyle");
             ToolTipService.SetToolTip(export, i == index ? $"{export.Label} (Ctrl+E)" : export.Label);
+            ToolTipService.SetToolTip(latex, i == index ? $"{latex.Label} (Alt+L)" : latex.Label);
+            string keys = i == index ? "Alt+L" : "";
+            if (latex.KeyboardAcceleratorTextOverride == keys) continue;
+            latex.KeyboardAcceleratorTextOverride = keys;
+            // The overflow menu sizes its key column when commands are added, not when the text changes: re-add it.
+            int position = tools.SecondaryCommands.IndexOf(latex);
+            if (position < 0) continue;
+            tools.SecondaryCommands.RemoveAt(position);
+            tools.SecondaryCommands.Insert(position, latex);
         }
     }
+
+    private string CopyLatexLabel => T("Copy as LaTeX", "複製為 LaTeX", "LaTeX としてコピー");
+
+    /// <summary>Alt+L: copies the selected output of the workspace result as a LaTeX snippet.</summary>
+    private Task CopyResultLatex()
+    {
+        if (resultPanel is null) return Task.CompletedTask;   // not a calculation page
+        if (LatexExport.Selected(model.Result, selectedOutput) is not { } item)
+        {
+            Message(T("There is no result output to copy.", "沒有可複製的運算結果。", "コピーできる計算結果がありません。"), InfoBarSeverity.Informational);
+            return Task.CompletedTask;
+        }
+        return CopyLatex(item, resultCode, resultMode);
+    }
+
+    /// <summary>Copies one result output as a LaTeX snippet; formatted off the UI thread, like a large Copy.</summary>
+    private async Task CopyLatex(ResultMatrix item, string code, ArithmeticMode outputMode)
+    {
+        var options = LatexExport.Options(preferences, outputMode);
+        var latex = await Task.Run(() => LatexExport.Snippet(item, code, outputMode, options));
+        CopyText(latex);
+    }
+
+    private void CopyText(LatexText latex)
+    {
+        if (closed) return;
+        var package = new DataPackage();
+        package.SetText(latex.Text);
+        Clipboard.SetContent(package);
+        string done = latex.Shortened
+            ? T("Copied as LaTeX (large matrix shown with ⋯ and ⋮).", "已複製為 LaTeX（大矩陣以 ⋯ 與 ⋮ 省略）。", "LaTeX としてコピーしました（大きな行列は ⋯ と ⋮ で省略）。")
+            : T("Copied as LaTeX.", "已複製為 LaTeX。", "LaTeX としてコピーしました。");
+        Message(LatexNote(done, latex), latex.LongEntries ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+    }
+
+    /// <summary>A completion message, with the long-entry note when it applies.</summary>
+    private string LatexNote(string done, LatexText latex) => latex.LongEntries
+        ? done + " " + T("Some entries are long and may not fit the page width.", "部分元素很長，排版時可能超出頁寬。", "一部の要素が長く、ページ幅に収まらない場合があります。")
+        : done;
+
+    /// <summary>Copies an input matrix as LaTeX; any cell that cannot be evaluated stops it and is named.</summary>
+    private Task CopyInputLatex(MatrixEditorModel target) => FileAction(async () =>
+    {
+        var cells = Snapshot(target);
+        var copyMode = mode;
+        string operand = target == model.A ? "A" : "B";
+        var options = LatexExport.Options(preferences, copyMode);
+        var latex = await Task.Run(() => LatexExport.Input(cells, operand, copyMode, options, false));
+        CopyText(latex);
+    });
 
     /// <summary>
     /// Ctrl+E: exports the selected output of the workspace result. Nothing to export (no result, or a result
@@ -1005,7 +1083,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var item = outputs[Math.Clamp(selectedOutput, 0, outputs.Length - 1)];
-        _ = SaveMatrix(item.Cells, item.Name);
+        _ = SaveOutput(item, resultCode, resultMode);
     }
 
     /// <summary>Alt+A / Alt+B: the first reusable output of the workspace result into A or B.</summary>
@@ -1068,9 +1146,16 @@ public sealed partial class MainWindow : Window
             [T("Fractions", "分數", "分数"), T("Repeating decimals", "循環小數", "循環小数")], preferences.ExactDisplay,
             i => preferences = preferences with { ExactDisplay = i }, "exact-display"));
         numbers.Children.Add(StudioVisuals.Caption(T(
-            "Repeating decimals show 7/3 as 2.(3), up to 100 digits after the point. Copy, export and Use as A/B keep fractions.",
-            "循環小數會把 7/3 顯示為 2.(3)，小數點後最多 100 位。複製、匯出與送回 A／B 仍使用分數。",
-            "循環小数では 7/3 を 2.(3) と表示します（小数点以下 100 桁まで）。コピー、エクスポート、A／B への設定は分数のままです。")));
+            "Repeating decimals show 7/3 as 2.(3), up to 100 digits after the point. Copy, export (except TEX) and Use as A/B keep fractions.",
+            "循環小數會把 7/3 顯示為 2.(3)，小數點後最多 100 位。複製、匯出（TEX 除外）與送回 A／B 仍使用分數。",
+            "循環小数では 7/3 を 2.(3) と表示します（小数点以下 100 桁まで）。コピー、エクスポート（TEX を除く）、A／B への設定は分数のままです。")));
+        numbers.Children.Add(Choice(T("LaTeX matrix environment", "LaTeX 矩陣環境", "LaTeX の行列環境"),
+            [T("Square brackets (bmatrix)", "方括號（bmatrix）", "角かっこ（bmatrix）"), T("Parentheses (pmatrix)", "圓括號（pmatrix）", "丸かっこ（pmatrix）")],
+            preferences.LatexEnvironment, i => preferences = preferences with { LatexEnvironment = i }, "latex-environment"));
+        numbers.Children.Add(StudioVisuals.Caption(T(
+            "Copy as LaTeX (Alt+L) and TEX export write repeating decimals as \\overline when exact results show repeating decimals.",
+            "複製為 LaTeX（Alt+L）與 TEX 匯出：精確結果顯示設為循環小數時，以 \\overline 表示循環節。",
+            "LaTeX としてコピー（Alt+L）と TEX エクスポートでは、厳密な結果を循環小数で表示する設定のとき循環節を \\overline で表します。")));
         ContentPanel.Children.Add(StudioVisuals.Surface(fields));
         ContentPanel.Children.Add(StudioVisuals.Surface(numbers));
     }
@@ -1136,6 +1221,7 @@ public sealed partial class MainWindow : Window
             ("Ctrl+E", T("Export the selected result output (framed; click or Tab into another output to select it)",
                 "匯出目前選取的結果輸出（有外框者；點選或用 Tab 移到其他輸出即可切換）",
                 "選択中の結果出力（枠付き）をエクスポート（別の出力をクリックするか Tab で移動すると切り替わります）")),
+            ("Alt+L", T("Copy the selected result output as LaTeX", "將選取的運算結果複製為 LaTeX", "選択した計算結果を LaTeX としてコピー")),
             ("Ctrl+1 … Ctrl+9", T("Go to the pages in navigation order", "依導覽列順序切換頁面", "ナビゲーションの順にページを切り替え")),
             ("Alt+1 / Alt+2 / Alt+3", T("Focus matrix A / matrix B / the scalar field", "焦點移到矩陣 A／矩陣 B／純量欄", "行列 A / 行列 B / スカラー欄にフォーカス"))
         ]);
@@ -1210,20 +1296,43 @@ public sealed partial class MainWindow : Window
             return (numbers, changed);
         });
         if (closed) return;
+        var options = LatexExport.Options(preferences, exportMode);
         await WriteMatrix(values, "matrix", converted
             ? T("Matrix exported (expressions converted to numbers).", "已匯出矩陣（運算式已換算為數值）。", "行列を保存しました（式は数値に変換しました）。")
-            : T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"));
+            : T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"),
+            () => LatexExport.InputDocument(values, operand, exportMode, options));
     });
 
-    private Task SaveMatrix(string[][] values, string name) =>
-        FileAction(() => WriteMatrix(values, name, T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。")));
-
-    private async Task WriteMatrix(string[][] values, string name, string done)
+    /// <summary>Exports one result output; a .tex file holds just that output as a complete document.</summary>
+    private Task SaveOutput(ResultMatrix item, string code, ArithmeticMode outputMode)
     {
-        var path = await SavePath(name, "csv", "tsv", "json", "txt");
+        var options = LatexExport.Options(preferences, outputMode);
+        return FileAction(() => WriteMatrix(item.Cells, item.Name, T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"),
+            () => LatexExport.Document(item, code, outputMode, options)));
+    }
+
+    /// <summary>
+    /// Writes a matrix in the format of the chosen extension. TEX takes the LaTeX document (formatted on a
+    /// background thread from the shown values); the others the round-trip values.
+    /// </summary>
+    private async Task WriteMatrix(string[][] values, string name, string done, Func<LatexText> tex)
+    {
+        var path = await SavePath(name, "csv", "tsv", "json", "txt", "tex");
         if (path is null || closed) return;
-        await Task.Run(() => MatrixFiles.WriteText(path, MatrixFiles.Format(values, Path.GetExtension(path).TrimStart('.')), true));
-        Message(done, InfoBarSeverity.Success);
+        string format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        LatexText? latex = null;
+        await Task.Run(() =>
+        {
+            string content;
+            if (format == "tex")
+            {
+                latex = tex();
+                content = latex.Text;
+            }
+            else content = MatrixFiles.Format(values, format);
+            MatrixFiles.WriteText(path, content, true);
+        });
+        Message(latex is null ? done : LatexNote(done, latex), latex is { LongEntries: true } ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
     }
 
     private Task SaveReport(CalculationResult result) => FileAction(async () =>

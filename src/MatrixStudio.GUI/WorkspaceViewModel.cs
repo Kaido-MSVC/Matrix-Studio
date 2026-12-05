@@ -44,8 +44,9 @@ public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, stri
     WorkspaceOptions? Options = null);
 public sealed record HistoryEntry(string Operation, CalculationResult Result, CalculationStatistics Statistics);
 /// <param name="ExactDisplay">Exact results: 0 fractions (default), 1 repeating decimals. Missing in v0.2.0 files.</param>
+/// <param name="LatexEnvironment">LaTeX matrices: 0 bmatrix (default), 1 pmatrix. Missing in v0.3.0 files.</param>
 public sealed record Preferences(int Theme = 0, string Language = "system", int Precision = 10,
-    int X = 0, int Y = 0, int Width = 1220, int Height = 850, int ExactDisplay = 0);
+    int X = 0, int Y = 0, int Width = 1220, int Height = 850, int ExactDisplay = 0, int LatexEnvironment = 0);
 
 public sealed class WorkspaceViewModel : INotifyPropertyChanged
 {

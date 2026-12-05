@@ -4,6 +4,8 @@
 
 - 反矩陣加速：精確模式的 Bareiss 前進消去改為逐列平行計算，行列式、秩、REF、RREF、解方程與反矩陣共用，結果與 v0.3.0 逐位元相同。浮點模式 128 階以上改以 Math.NET 的 LU 分解加分塊三角代換求反矩陣，127 階以下的結果不變；奇異判斷、病態警告與殘差計算不變。CLI（含啟動）：精確 64 × 64 整數反矩陣 0.65 → 0.47 秒、Hilbert 1.05 → 0.72 秒；浮點 1000 × 1000 反矩陣 11.45 → 5.79 秒。顯示步驟時的演算法不變。
 - LaTeX 匯出（CLI）：`--format latex` 輸出 amsmath 片段，多輸出運算依序輸出並加上名稱（`L = …`、`\Sigma`、`V^{\mathsf{T}}`、`\lambda`、解為 `x`、零空間基底為 `N`），純量結果只輸出數字。分數寫成 `\frac`，`--exact-format repeating` 時循環小數寫成 `\overline`，浮點數依顯示精度並以 `\times 10^{n}` 表示指數，條件數無限大為 `\infty`。超過 20 列或 10 欄時以 `\cdots`、`\vdots`、`\ddots` 省略。`--latex-env bmatrix|pmatrix` 選擇矩陣環境，`--latex-document` 輸出可直接編譯的完整文件。輸出只含 ASCII，只轉換 Matrix Studio 自己產生的數值格式。`--report`／`--steps` 搭配 LaTeX 為用法錯誤。
+- LaTeX 匯出（GUI）：每個結果輸出與矩陣 A、B 的「…」選單新增「複製為 LaTeX」，Alt+L 複製選取的結果輸出（片段）。Ctrl+E 與「匯出」新增 TEX 檔案類型，寫出只含選取輸出的完整文件。輸入矩陣沿用匯出規則，先換算為數值，任何一格失敗就不匯出並指出該格。設定頁新增「LaTeX 矩陣環境」（方括號 bmatrix／圓括號 pmatrix，舊設定檔預設方括號），循環小數跟著「精確結果顯示」。完成訊息會說明大矩陣已省略，以及部分元素很長可能超出頁寬（省略後顯示的任一格超過 40 字元）。格式化在背景執行緒進行。「關於」頁與快捷鍵腳本加入 Alt+L。
+- LaTeX 的複數特徵值在實部為 0 時省略實部（`0-1i` → `-i`）。
 - 新增 `tests/Measure-Inverse.ps1`，以 CLI 量測反矩陣，並可與舊版 CLI 比對精確模式輸出的 SHA-256。[驗收紀錄](docs/VALIDATION.md)
 - 不新增相依套件。.NET SDK、Windows App SDK、FSharp.Core、Math.NET 與 WiX 版本不變。
 

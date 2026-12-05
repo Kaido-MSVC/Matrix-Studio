@@ -55,7 +55,7 @@ internal sealed class MatrixEditor : StackPanel
     /// <param name="precision">Significant digits for interpreted values.</param>
     /// <param name="localize">Translates v0.2.0 plain-number messages.</param>
     public MatrixEditor(string name, string mark, MatrixEditorModel model, LocalText text, Action<Exception> reportError,
-        Action changed, Action<MatrixEditorModel> import, Action<MatrixEditorModel> export,
+        Action changed, Action<MatrixEditorModel> import, Action<MatrixEditorModel> export, Action<MatrixEditorModel> copyLatex,
         Func<ArithmeticMode> mode, Func<int> precision, Func<string, string> localize)
     {
         this.name = name;
@@ -112,6 +112,7 @@ internal sealed class MatrixEditor : StackPanel
         tools.PrimaryCommands.Add(paste);
         tools.SecondaryCommands.Add(Tool(T("Import", "匯入", "インポート"), Symbol.OpenFile, () => import(model), "import"));
         tools.SecondaryCommands.Add(Tool(T("Export", "匯出", "エクスポート"), Symbol.Save, () => export(model), "export"));
+        tools.SecondaryCommands.Add(Tool(T("Copy as LaTeX", "複製為 LaTeX", "LaTeX としてコピー"), Symbol.Copy, () => copyLatex(model), "latex"));
         tools.SecondaryCommands.Add(Tool(T("Clear", "清空", "クリア"), Symbol.Clear, () => Fill(""), "clear"));
         tools.SecondaryCommands.Add(Tool(T("Reset", "重設", "リセット"), Symbol.Refresh, () =>
         {

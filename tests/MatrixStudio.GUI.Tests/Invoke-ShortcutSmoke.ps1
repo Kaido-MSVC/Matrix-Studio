@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][long]$Hwnd, [Parameter(Mandatory)][string]$EvidenceDirectory)
-# Keyboard shortcut check for v0.3.0 stage 5. Uses send-input (real key events), so the app window must be able
+# Keyboard shortcut check for v0.3.0 stage 5 (Alt+L added in v0.4.0). Uses send-input (real key events), so the app window must be able
 # to take the foreground. The clipboard text is saved and restored around the paste checks.
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $EvidenceDirectory
@@ -131,6 +131,9 @@ Send ctrl+1
 Send ctrl+e
 Invoke-Ui @('wait-for', 'There is no result output to export.', '--timeout', '5000') | Out-Null
 if (Get-Dialog) { throw 'Ctrl+E without a result opened a file dialog.' }
+# Alt+L (v0.4.0) likewise only says there is nothing to copy.
+Send alt+l
+Invoke-Ui @('wait-for', 'There is no result output to copy.', '--timeout', '5000') | Out-Null
 
 Step 'ctrl-1-to-9'
 # Ctrl+1 to Ctrl+9 in navigation order.
@@ -277,7 +280,32 @@ try {
             throw "Output $output exported [$($actual -join ',')] but shows [$($expected -join ',')]"
         }
         "Output $output exported: $($actual -join ',')"
+        # Alt+L copies the same selected output as a LaTeX snippet (and only that output), also from a cell.
+        $name = @{ 2 = 'L'; 3 = 'U' }[$output]
+        foreach ($target in '', 'A-1-1') {   # focusing a cell does not change the selected output
+            Set-Clipboard -Value 'none'
+            Send alt+l $target
+            $deadline = (Get-Date).AddSeconds(5)
+            while ("$($latex = Get-Clipboard -Raw; $latex)".Trim() -in 'none', '') {
+                if ((Get-Date) -gt $deadline) { throw "Alt+L on output $output (from '$target') copied nothing." }
+                Start-Sleep -Milliseconds 200
+            }
+            Invoke-Ui @('wait-for', 'Copied as LaTeX.', '--timeout', '5000') | Out-Null
+            if ($latex -notmatch "(?m)^% Matrix Studio .*: lu, 3 x 3, float" -or $latex -notmatch "(?m)^$name = \\begin\{bmatrix\}" -or
+                $latex -match '\\documentclass' -or ($latex -split "`n" | Where-Object { $_ -match '^[PLU] = ' }).Count -ne 1) {
+                throw "Alt+L on output $output copied: $latex"
+            }
+            Invoke-Ui @('focus', "result-copy-$output") | Out-Null
+            Start-Sleep -Milliseconds 300
+        }
+        "Output $output copied as LaTeX ($name)"
     }
+    # The overflow menu shows Alt+L next to Copy as LaTeX of the selected output.
+    Invoke-Ui @('invoke', 'MoreButton', '--root', 'result-tools-3', '--action', 'invoke') | Out-Null
+    Invoke-Ui @('wait-for', 'result-latex-3', '--timeout', '5000') | Out-Null
+    Start-Sleep -Milliseconds 500
+    Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'overflow-latex.png')) | Out-Null
+    Send esc
 }
 finally { if ($null -ne $savedClipboard) { Set-Clipboard -Value $savedClipboard } }
 Send ctrl+1
@@ -326,11 +354,11 @@ Step 'heatmap-no-op'
 # Shortcuts that do not apply on the heatmap page do nothing and raise no error.
 Send ctrl+6
 Expect-Exact Heading 'Heatmap'
-foreach ($keys in 'ctrl+enter', 'f5', 'esc', 'ctrl+m', 'alt+x', 'alt+a', 'alt+b', 'ctrl+o', 'ctrl+s', 'ctrl+e', 'alt+1', 'alt+2', 'alt+3') {
+foreach ($keys in 'ctrl+enter', 'f5', 'esc', 'ctrl+m', 'alt+x', 'alt+a', 'alt+b', 'ctrl+o', 'ctrl+s', 'ctrl+e', 'alt+l', 'alt+1', 'alt+2', 'alt+3') {
     Send $keys
     Expect-Exact Heading 'Heatmap'
 }
 Expect-NoMessage
 Invoke-Ui @('screenshot', '-o', (Join-Path $EvidenceDirectory 'heatmap-no-op.png')) | Out-Null
 Write-Results 'PASS'
-'PASS: Ctrl+1..9, ToolTips, Ctrl+Enter/F5, Ctrl+M, Alt+A/B/X, Alt+1/2/3, Ctrl+S/O/E, cell text editing and paste, no-op on heatmap.'
+'PASS: Ctrl+1..9, ToolTips, Ctrl+Enter/F5, Ctrl+M, Alt+A/B/X, Alt+L, Alt+1/2/3, Ctrl+S/O/E, cell text editing and paste, no-op on heatmap.'

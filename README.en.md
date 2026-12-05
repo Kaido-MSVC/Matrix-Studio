@@ -37,6 +37,13 @@ Matrix cells, the scalar field, the fill value, and the 2D transform cells accep
 
 The "Exact results" setting shows exact results as fractions (the default) or as repeating decimals: `7/3` becomes `2.(3)`, `-1/3` becomes `-0.(3)`, and `1/8` becomes `0.125`. It applies to the result preview, scalar results, and steps in exact mode; the ToolTip shows the other form. A fraction whose non-repeating part plus period exceeds 100 digits stays a fraction, and the ToolTip says so. Copy, using a result as A or B, CSV/TSV/JSON export, and exported reports always use fractions.
 
+### LaTeX export
+
+- **Copy as LaTeX**: the "…" menu of each result output and of matrices A and B has "Copy as LaTeX", and Alt+L copies the selected result output. The clipboard gets a snippet: a comment line, then the matrix environment, named for operations with several outputs (such as `L = \begin{bmatrix}…`). A scalar result is just the number. Paste it into any math environment of your own.
+- **Save as .tex**: choose TEX as the file type in Ctrl+E or Export to write a complete document that needs only amsmath and compiles as is, holding the selected output. Input matrices first have their expressions converted to numbers in the current mode; if any cell cannot be evaluated, nothing is exported and the app moves to that cell.
+- **Format**: fractions use `\frac`; with "Exact results" set to repeating decimals, the period is written with `\overline`. Floating-point values use the display precision, with exponents as `\times 10^{n}`. Matrices over 20 rows or 10 columns are shortened with `\cdots`, `\vdots`, and `\ddots`, and the completion message warns when some entries are long enough to overflow the page width. The output is ASCII only and does not depend on the interface language.
+- The "LaTeX matrix environment" setting chooses square brackets (`bmatrix`, the default) or parentheses (`pmatrix`).
+
 ## Expressions
 
 An expression combines numbers, `+ - * / ^`, parentheses, constants, and functions; spaces are optional. From highest to lowest precedence:
@@ -70,6 +77,7 @@ An expression combines numbers, `+ - * / ^`, parentheses, constants, and functio
 | Alt+A / Alt+B | Use the result as A / B |
 | Ctrl+O / Ctrl+S | Load / save workspace |
 | Ctrl+E | Export the selected result output (framed; click or Tab into another output to select it) |
+| Alt+L | Copy the selected result output as LaTeX |
 | Ctrl+1 … Ctrl+9 | Go to the pages in navigation order |
 | Alt+1 / Alt+2 / Alt+3 | Focus matrix A / matrix B / the scalar field |
 
@@ -86,9 +94,13 @@ Ctrl+A/C/X/Z and the matrix paste of Ctrl+V keep working inside a cell. Shortcut
 .\matrixstudio-cli.exe transpose --batch jobs.json --format tsv
 .\matrixstudio-cli.exe scale --input A.csv --scalar "1/2pi"
 .\matrixstudio-cli.exe inverse --input A.csv --mode exact --exact-format repeating
+.\matrixstudio-cli.exe svd --input A.csv --format latex --latex-env pmatrix
+.\matrixstudio-cli.exe inverse --input A.csv --mode exact --format latex --latex-document --output inverse.tex
 ```
 
-`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files take plain numbers only, as in v0.2.0.
+`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files take plain numbers only, as in v0.2.0.
+
+`--format latex` writes a LaTeX snippet; for several outputs it writes them all in order, each named. `--latex-env bmatrix|pmatrix` (default `bmatrix`) chooses the matrix environment and `--latex-document` writes a complete document instead. Both are flags, not inferred from the file extension, and have no effect with other formats. `--report` and `--steps` do not support LaTeX yet and exit with code 2.
 
 Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage, 3 for I/O, 4 for calculation errors, and 130 for cancellation. An inconsistent system is a valid mathematical result.
 
