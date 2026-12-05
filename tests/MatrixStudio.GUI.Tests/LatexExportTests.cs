@@ -19,6 +19,7 @@ public sealed class LatexExportTests
             File.WriteAllText(path, """{"Theme":0,"Language":"zh","Precision":10,"X":0,"Y":0,"Width":1220,"Height":850,"ExactDisplay":1}""");
             var old = WorkspaceViewModel.ReadPreferences(path);
             Assert.AreEqual(0, old.LatexEnvironment);
+            CollectionAssert.AreEqual(Preferences.MatrixFormats, old.ExportFormats(), "v0.3.0 files keep the usual order");
             Assert.AreEqual(1, old.ExactDisplay);
             Assert.AreEqual(LatexEnvironment.BMatrix, LatexExport.Options(old, ArithmeticMode.Exact).Environment);
         }
@@ -29,6 +30,22 @@ public sealed class LatexExportTests
         // Repeating decimals follow "Exact results", and only for exact results.
         Assert.IsFalse(LatexExport.Options(new Preferences(ExactDisplay: 1), ArithmeticMode.Float).RepeatingDecimals);
         Assert.IsFalse(LatexExport.Options(new Preferences(), ArithmeticMode.Exact).RepeatingDecimals);
+    }
+
+    [TestMethod]
+    public void TheLastExportTypeIsListedFirst()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-gui-");
+        try
+        {
+            string path = Path.Combine(folder.FullName, "preferences.json");
+            WorkspaceViewModel.SavePreferences(path, new Preferences(ExportFormat: "tex"));
+            CollectionAssert.AreEqual(new[] { "tex", "csv", "tsv", "json", "txt" }, WorkspaceViewModel.ReadPreferences(path).ExportFormats());
+        }
+        finally { folder.Delete(true); }
+        CollectionAssert.AreEqual(new[] { "json", "csv", "tsv", "txt", "tex" }, new Preferences(ExportFormat: "json").ExportFormats());
+        CollectionAssert.AreEqual(Preferences.MatrixFormats, new Preferences(ExportFormat: "exe").ExportFormats());
+        CollectionAssert.AreEqual(Preferences.MatrixFormats, new Preferences(ExportFormat: null!).ExportFormats());
     }
 
     [TestMethod]

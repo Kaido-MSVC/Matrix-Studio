@@ -1317,7 +1317,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task WriteMatrix(string[][] values, string name, string done, Func<LatexText> tex)
     {
-        var path = await SavePath(name, "csv", "tsv", "json", "txt", "tex");
+        var path = await SavePath(name, preferences.ExportFormats());
         if (path is null || closed) return;
         string format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         LatexText? latex = null;
@@ -1332,6 +1332,8 @@ public sealed partial class MainWindow : Window
             else content = MatrixFiles.Format(values, format);
             MatrixFiles.WriteText(path, content, true);
         });
+        // Results and A / B share one remembered type: the one just written comes first next time.
+        if (Preferences.MatrixFormats.Contains(format)) preferences = preferences with { ExportFormat = format };
         Message(latex is null ? done : LatexNote(done, latex), latex is { LongEntries: true } ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
     }
 
@@ -1401,6 +1403,14 @@ public sealed partial class MainWindow : Window
             T(message, "齊次矩陣的最後一列不可全為 0。", "同次行列の最終行をすべて 0 にすることはできません。"),
         "Transformation entries must be finite." =>
             T(message, "矩陣元素必須是有限數值。", "行列の要素は有限の数値にしてください。"),
+        "A 3D transformation must be 3 × 3 (linear) or 4 × 4 (homogeneous)." =>
+            T(message, "3D 變換矩陣必須是 3 × 3（線性）或 4 × 4（齊次）。", "3D 変換の行列は 3 × 3（線形）または 4 × 4（同次）にしてください。"),
+        "The rotation axis cannot be the zero vector." =>
+            T(message, "旋轉軸不可為零向量。", "回転軸をゼロベクトルにすることはできません。"),
+        "The reflection normal cannot be the zero vector." =>
+            T(message, "鏡射平面的法向量不可為零向量。", "鏡映面の法線をゼロベクトルにすることはできません。"),
+        "The perspective distance d cannot be zero." =>
+            T(message, "透視距離 d 不可為 0。", "透視の距離 d を 0 にすることはできません。"),
         "A floating-point cell exceeds 260 characters." =>
             T(message, "數值超過 260 個字元。", "数値が 260 文字を超えています。"),
         "A numeric cell exceeds the character limit." =>

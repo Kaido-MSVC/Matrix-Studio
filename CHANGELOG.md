@@ -6,6 +6,8 @@
 - LaTeX 匯出（CLI）：`--format latex` 輸出 amsmath 片段，多輸出運算依序輸出並加上名稱（`L = …`、`\Sigma`、`V^{\mathsf{T}}`、`\lambda`、解為 `x`、零空間基底為 `N`），純量結果只輸出數字。分數寫成 `\frac`，`--exact-format repeating` 時循環小數寫成 `\overline`，浮點數依顯示精度並以 `\times 10^{n}` 表示指數，條件數無限大為 `\infty`。超過 20 列或 10 欄時以 `\cdots`、`\vdots`、`\ddots` 省略。`--latex-env bmatrix|pmatrix` 選擇矩陣環境，`--latex-document` 輸出可直接編譯的完整文件。輸出只含 ASCII，只轉換 Matrix Studio 自己產生的數值格式。`--report`／`--steps` 搭配 LaTeX 為用法錯誤。
 - LaTeX 匯出（GUI）：每個結果輸出與矩陣 A、B 的「…」選單新增「複製為 LaTeX」，Alt+L 複製選取的結果輸出（片段）。Ctrl+E 與「匯出」新增 TEX 檔案類型，寫出只含選取輸出的完整文件。輸入矩陣沿用匯出規則，先換算為數值，任何一格失敗就不匯出並指出該格。設定頁新增「LaTeX 矩陣環境」（方括號 bmatrix／圓括號 pmatrix，舊設定檔預設方括號），循環小數跟著「精確結果顯示」。完成訊息會說明大矩陣已省略，以及部分元素很長可能超出頁寬（省略後顯示的任一格超過 40 字元）。格式化在背景執行緒進行。「關於」頁與快捷鍵腳本加入 Alt+L。
 - LaTeX 的複數特徵值在實部為 0 時省略實部（`0-1i` → `-i`）。
+- 匯出矩陣時記住上次使用的檔案類型，下次排在存檔類型清單第一個（結果輸出與 A、B 共用，存進設定檔；舊設定檔維持 CSV 優先）。修正在未登記 .tex 的電腦上輸入 `x.tex` 會被存成 `x.tex.csv`。
+- 3D 變換（Core）：新增 3 × 3 線性與 4 × 4 齊次變換，以及繞 X／Y／Z 軸與任意軸（Rodrigues）旋轉、縮放、剪切、對平面鏡射、平移與透視等預設。分析結果提供行列式、體積倍率、像的維度（0～3）、方向翻轉與是否為射影；4 × 4 行列式以部分主元 LU 計算，射影矩陣的秩以 SVD 判斷。射影變換在 w 接近 0 處標記無窮遠點。2D 的行為與 API 不變。
 - 新增 `tests/Measure-Inverse.ps1`，以 CLI 量測反矩陣，並可與舊版 CLI 比對精確模式輸出的 SHA-256。[驗收紀錄](docs/VALIDATION.md)
 - 不新增相依套件。.NET SDK、Windows App SDK、FSharp.Core、Math.NET 與 WiX 版本不變。
 

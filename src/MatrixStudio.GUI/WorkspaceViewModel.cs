@@ -45,8 +45,22 @@ public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, stri
 public sealed record HistoryEntry(string Operation, CalculationResult Result, CalculationStatistics Statistics);
 /// <param name="ExactDisplay">Exact results: 0 fractions (default), 1 repeating decimals. Missing in v0.2.0 files.</param>
 /// <param name="LatexEnvironment">LaTeX matrices: 0 bmatrix (default), 1 pmatrix. Missing in v0.3.0 files.</param>
+/// <param name="ExportFormat">The file type last used to export a matrix, listed first next time. Missing in v0.3.0 files.</param>
 public sealed record Preferences(int Theme = 0, string Language = "system", int Precision = 10,
-    int X = 0, int Y = 0, int Width = 1220, int Height = 850, int ExactDisplay = 0, int LatexEnvironment = 0);
+    int X = 0, int Y = 0, int Width = 1220, int Height = 850, int ExactDisplay = 0, int LatexEnvironment = 0,
+    string ExportFormat = "csv")
+{
+    /// <summary>The matrix export file types, in their usual order.</summary>
+    public static readonly string[] MatrixFormats = ["csv", "tsv", "json", "txt", "tex"];
+
+    /// <summary>
+    /// The export file types with the last used one first. The save dialog preselects the first type, and where an
+    /// extension is not registered with Windows (.tex usually is not) a typed "x.tex" would otherwise get the
+    /// preselected type's extension appended. An unknown or missing value keeps the usual order.
+    /// </summary>
+    public string[] ExportFormats() =>
+        MatrixFormats.Contains(ExportFormat) ? [ExportFormat, .. MatrixFormats.Where(format => format != ExportFormat)] : MatrixFormats;
+}
 
 public sealed class WorkspaceViewModel : INotifyPropertyChanged
 {

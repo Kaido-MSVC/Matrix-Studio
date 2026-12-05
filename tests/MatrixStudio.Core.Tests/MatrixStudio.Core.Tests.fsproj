@@ -3,6 +3,7 @@
   <ItemGroup>
     <Compile Include="Test1.fs" />
     <Compile Include="TransformTests.fs" />
+    <Compile Include="Transform3DTests.fs" />
     <Compile Include="ExpressionTests.fs" />
     <Compile Include="ExpressionFuzzTests.fs" />
     <Compile Include="BareissTests.fs" />
