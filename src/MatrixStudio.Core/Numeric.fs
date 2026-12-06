@@ -190,7 +190,7 @@ module internal Numeric =
                 for r in 0 .. x.RowCount-1 do
                     for c in 0 .. y.ColumnCount-1 do
                         data[r,c] <- x.Row(r).DotProduct(y.Column(c))
-                        trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data)
+                        trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data, StepKind.ProductCell, r + 1, 0, c + 1, null, 0)
                 DenseMatrix.OfArray data :> Matrix<double>
             else
                 if request.ShowSteps then trace.Warn("Multiplication steps are available for up to 256 output cells.")

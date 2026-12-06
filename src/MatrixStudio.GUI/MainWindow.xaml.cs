@@ -629,7 +629,7 @@ public sealed partial class MainWindow : Window
         var details = Column();
         if (animate) details.Transitions = new TransitionCollection { new EntranceThemeTransition { FromVerticalOffset = 8 } };
         resultPanel.Children.Add(details);
-        RenderResultInto(details, result, model.History[0].Operation, model.Statistics, true);
+        RenderResultInto(details, result, model.History[0].Operation, model.Statistics, true, model.History[0].Request);
     }
 
     private Grid StatisticsGrid(CalculationStatistics statistics)
@@ -653,7 +653,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void RenderResultInto(StackPanel panel, CalculationResult result, string resultOperation,
-        CalculationStatistics? statistics, bool workspace)
+        CalculationStatistics? statistics, bool workspace, CalculationRequest request)
     {
         if (workspace) panel.Children.Add(StudioVisuals.Caption(text.Operation(resultOperation)));
         if (statistics is not null) panel.Children.Add(StatisticsGrid(statistics));
@@ -740,7 +740,7 @@ public sealed partial class MainWindow : Window
                 toolbar.SecondaryCommands.Add(useB);
             }
             if (outputIndex == 0)
-                toolbar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result)));
+                toolbar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result, request)));
             block.Children.Add(toolbar);
             string valuesId = outputIndex == 0 ? "result-values" : $"result-values-{outputIndex + 1}";
             if (scalarResult)
@@ -823,7 +823,7 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(expander);
         }
         if (result.Outputs.Length == 0)
-            panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result)));
+            panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result, request)));
     }
 
     private string OutputName(string name) => name switch
@@ -1117,12 +1117,12 @@ public sealed partial class MainWindow : Window
     {
         if (model.History.Count == 0)
             ContentPanel.Children.Add(StudioVisuals.Surface(StudioVisuals.Caption(T("No calculations yet.", "目前沒有計算紀錄。", "計算履歴はありません。"))));
-        foreach (var (code, result, statistics) in model.History)
+        foreach (var (code, result, statistics, request) in model.History)
         {
             var details = Column();
             var expander = new Expander { Header = text.Operation(code), Content = details, HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            expander.Expanding += (_, _) => { if (details.Children.Count == 0) RenderResultInto(details, result, code, statistics, false); };
+            expander.Expanding += (_, _) => { if (details.Children.Count == 0) RenderResultInto(details, result, code, statistics, false, request); };
             ContentPanel.Children.Add(expander);
         }
     }
@@ -1358,12 +1358,31 @@ public sealed partial class MainWindow : Window
         Message(latex is null ? done : LatexNote(done, latex), latex is { LongEntries: true } ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
     }
 
-    private Task SaveReport(CalculationResult result) => FileAction(async () =>
+    /// <summary>
+    /// Exports the report of a calculation as TXT, JSON or TEX (a LaTeX document with the inputs and steps, from
+    /// the request that produced the result). Reports share the matrix exports' remembered file type.
+    /// </summary>
+    private Task SaveReport(CalculationResult result, CalculationRequest request) => FileAction(async () =>
     {
-        var path = await SavePath("matrix-report", "txt", "json");
+        var path = await SavePath("matrix-report", preferences.ReportFormatsOrdered());
         if (path is null || closed) return;
-        await Task.Run(() => MatrixFiles.WriteText(path, MatrixFiles.FormatReport(result, Path.GetExtension(path).TrimStart('.')), true));
-        Message(T("Report exported.", "已匯出報告。", "レポートを保存しました。"), InfoBarSeverity.Success);
+        string format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        var options = LatexExport.Options(preferences, request.Mode);
+        LatexText? latex = null;
+        await Task.Run(() =>
+        {
+            string content;
+            if (format == "tex")
+            {
+                latex = LatexExport.Report(request, result, options);
+                content = latex.Text;
+            }
+            else content = MatrixFiles.FormatReport(result, format);
+            MatrixFiles.WriteText(path, content, true);
+        });
+        if (Preferences.ReportFormats.Contains(format)) preferences = preferences with { ExportFormat = format };
+        string done = T("Report exported.", "已匯出報告。", "レポートを保存しました。");
+        Message(latex is null ? done : LatexNote(done, latex), latex is { LongEntries: true } ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
     });
 
     private Task SaveWorkspace() => FileAction(async () =>

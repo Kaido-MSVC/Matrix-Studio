@@ -46,6 +46,24 @@ public sealed class LatexExportTests
         CollectionAssert.AreEqual(new[] { "json", "csv", "tsv", "txt", "tex" }, new Preferences(ExportFormat: "json").ExportFormats());
         CollectionAssert.AreEqual(Preferences.MatrixFormats, new Preferences(ExportFormat: "exe").ExportFormats());
         CollectionAssert.AreEqual(Preferences.MatrixFormats, new Preferences(ExportFormat: null!).ExportFormats());
+        // Reports share the remembered type when it is a report type.
+        CollectionAssert.AreEqual(new[] { "tex", "txt", "json" }, new Preferences(ExportFormat: "tex").ReportFormatsOrdered());
+        CollectionAssert.AreEqual(new[] { "json", "txt", "tex" }, new Preferences(ExportFormat: "json").ReportFormatsOrdered());
+        CollectionAssert.AreEqual(Preferences.ReportFormats, new Preferences(ExportFormat: "csv").ReportFormatsOrdered());
+    }
+
+    [TestMethod]
+    public void TheReportIsMeasuredOnItsEntriesOnly()
+    {
+        // Text lines ("Relative residual: ...") are not entries; the [A | I] array cells are.
+        var request = new CalculationRequest { Operation = "inverse", Mode = ArithmeticMode.Exact, A = [["2", "1"], ["1", "3"]], ShowSteps = true };
+        var report = LatexExport.Report(request, MatrixEngine.Calculate(request), LatexExport.Options(new Preferences(), ArithmeticMode.Exact));
+        Assert.IsFalse(report.Shortened || report.LongEntries);
+        Assert.AreEqual(@"-\frac{1}{5}".Length, LatexExport.LongestEntry(report.Text));
+        var solve = new CalculationRequest { Operation = "solve", A = [["1", "2"], ["3", "4"]], B = [["1"], ["2"]], ShowSteps = true };
+        var floatReport = LatexExport.Report(solve, MatrixEngine.Calculate(solve), LatexExport.Options(new Preferences(), ArithmeticMode.Float));
+        StringAssert.Contains(floatReport.Text, "Relative residual: $");
+        Assert.IsFalse(floatReport.LongEntries);
     }
 
     [TestMethod]

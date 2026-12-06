@@ -42,7 +42,8 @@ public sealed record WorkspaceOptions(string Scalar, string Exponent, string Row
     string Minimum, string Maximum, string Seed, string Tolerance, bool ShowSteps);
 public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, string Mode, string Operation,
     WorkspaceOptions? Options = null);
-public sealed record HistoryEntry(string Operation, CalculationResult Result, CalculationStatistics Statistics);
+/// <param name="Request">The request that produced Result: a LaTeX report writes its input matrices.</param>
+public sealed record HistoryEntry(string Operation, CalculationResult Result, CalculationStatistics Statistics, CalculationRequest Request);
 /// <param name="ExactDisplay">Exact results: 0 fractions (default), 1 repeating decimals. Missing in v0.2.0 files.</param>
 /// <param name="LatexEnvironment">LaTeX matrices: 0 bmatrix (default), 1 pmatrix. Missing in v0.3.0 files.</param>
 /// <param name="ExportFormat">The file type last used to export a matrix, listed first next time. Missing in v0.3.0 files.</param>
@@ -58,8 +59,20 @@ public sealed record Preferences(int Theme = 0, string Language = "system", int 
     /// extension is not registered with Windows (.tex usually is not) a typed "x.tex" would otherwise get the
     /// preselected type's extension appended. An unknown or missing value keeps the usual order.
     /// </summary>
-    public string[] ExportFormats() =>
-        MatrixFormats.Contains(ExportFormat) ? [ExportFormat, .. MatrixFormats.Where(format => format != ExportFormat)] : MatrixFormats;
+    public string[] ExportFormats() => Ordered(MatrixFormats);
+
+    /// <summary>The report file types, in their usual order.</summary>
+    public static readonly string[] ReportFormats = ["txt", "json", "tex"];
+
+    /// <summary>
+    /// The report file types, with the remembered type first when it is one of them. Reports and matrix exports
+    /// share one remembered type (ExportFormat): a report saved as TEX lists TEX first for matrices too, and the
+    /// other way round; a remembered CSV or TSV keeps the usual report order.
+    /// </summary>
+    public string[] ReportFormatsOrdered() => Ordered(ReportFormats);
+
+    private string[] Ordered(string[] formats) =>
+        formats.Contains(ExportFormat) ? [ExportFormat, .. formats.Where(format => format != ExportFormat)] : formats;
 }
 
 public sealed class WorkspaceViewModel : INotifyPropertyChanged
@@ -110,9 +123,9 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
             source.Token.ThrowIfCancellationRequested();   // cancelled just as it finished: discard
             Result = result;
             Statistics = CalculationStatistics.From(request, result, elapsed);
-            History.Insert(0, new(request.Operation, result, Statistics));
+            History.Insert(0, new(request.Operation, result, Statistics, request));
             if (History.Count > 15) History.RemoveAt(History.Count - 1);
-            while (History.Count > 1 && History.Sum(entry => CellCount(entry.Result)) > 100_000)
+            while (History.Count > 1 && History.Sum(HistoryCells) > HistoryCellLimit)
                 History.RemoveAt(History.Count - 1);
             return result;
         }
@@ -144,6 +157,18 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
 
     /// <summary>Completes when no cancelled calculation is still running (for tests and orderly shutdown).</summary>
     public Task WhenIdleAsync() => abandoned ?? Task.CompletedTask;
+
+    /// <summary>The most cells the history keeps (results, steps and inputs together); the newest entry always stays.</summary>
+    public const long HistoryCellLimit = 100_000;
+
+    /// <summary>
+    /// Cells an entry holds: its outputs and step snapshots, and the input matrices of its request (the editor's
+    /// cells copied at calculation time, so a large input with a one-cell result still counts in full).
+    /// </summary>
+    public static long HistoryCells(HistoryEntry entry) =>
+        CellCount(entry.Result) + CellCount(entry.Request.A) + CellCount(entry.Request.B);
+
+    private static long CellCount(string[][]? cells) => cells is null ? 0 : cells.Sum(row => (long)(row?.Length ?? 0));
 
     private static long CellCount(CalculationResult result) =>
         result.Outputs.Sum(item => item.Cells.Sum(row => (long)row.Length)) +

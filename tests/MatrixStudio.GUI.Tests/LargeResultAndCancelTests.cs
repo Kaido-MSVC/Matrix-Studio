@@ -52,6 +52,31 @@ public sealed class LargeResultTests
 public sealed class CancelTests
 {
     [TestMethod]
+    public async Task HistoryCountsInputCellsToo()
+    {
+        static string[][] Square(int n) => Enumerable.Range(0, n).Select(r => Enumerable.Range(0, n).Select(c => r == c ? "2" : "1").ToArray()).ToArray();
+        var model = new WorkspaceViewModel();
+        // 200 × 200 inputs (40,000 cells) with a one-cell result: at most two fit in 100,000 cells.
+        for (int i = 0; i < 5; i++)
+        {
+            var request = new CalculationRequest { Operation = "trace", A = Square(200) };
+            await model.CalculateAsync(request);
+            Assert.AreSame(request, model.History[0].Request, "the newest entry is kept");
+            Assert.IsLessThanOrEqualTo(WorkspaceViewModel.HistoryCellLimit, model.History.Sum(WorkspaceViewModel.HistoryCells));
+        }
+        Assert.HasCount(2, model.History);
+        Assert.AreEqual(40_001L, WorkspaceViewModel.HistoryCells(model.History[0]));
+        // A newest entry over the limit on its own stays, alone.
+        var large = new CalculationRequest { Operation = "trace", A = Square(400) };
+        await model.CalculateAsync(large);
+        Assert.HasCount(1, model.History);
+        Assert.AreSame(large, model.History[0].Request);
+        // Binary operations count both inputs.
+        await model.CalculateAsync(new CalculationRequest { Operation = "add", A = Square(10), B = Square(10) });
+        Assert.AreEqual(300L, WorkspaceViewModel.HistoryCells(model.History[0]));
+    }
+
+    [TestMethod]
     public async Task CancelEndsTheWaitAndDiscardsTheResult()
     {
         var model = new WorkspaceViewModel();

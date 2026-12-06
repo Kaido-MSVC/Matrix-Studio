@@ -36,13 +36,14 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 
 ### 循環小數顯示
 
-設定頁的「精確結果顯示」可選「分數」（預設）或「循環小數」，例如 `7/3` 顯示為 `2.(3)`、`-1/3` 為 `-0.(3)`、`1/8` 為 `0.125`。設定只影響精確模式的結果預覽、純量結果與步驟，ToolTip 同時列出另一種表示法。非循環部分加循環節超過 100 位時維持分數，並在 ToolTip 註明。複製、送回 A／B、CSV／TSV／JSON 匯出與匯出報告一律使用分數。
+設定頁的「精確結果顯示」可選「分數」（預設）或「循環小數」，例如 `7/3` 顯示為 `2.(3)`、`-1/3` 為 `-0.(3)`、`1/8` 為 `0.125`。設定只影響精確模式的結果預覽、純量結果與步驟，ToolTip 同時列出另一種表示法。非循環部分加循環節超過 100 位時維持分數，並在 ToolTip 註明。複製、送回 A／B、CSV／TSV／JSON 匯出與 TXT／JSON 報告一律使用分數。
 
 ### LaTeX 匯出
 
 - **複製為 LaTeX**：每個結果輸出及矩陣 A、B 的「…」選單都有「複製為 LaTeX」，Alt+L 複製目前選取的結果輸出。剪貼簿放的是片段：第一行是註解，接著是矩陣環境，多輸出運算會加上名稱（如 `L = \begin{bmatrix}…`），純量結果只有數字，可直接貼進自己的數學環境。
 - **存成 .tex**：Ctrl+E 或「匯出」的存檔類型選 TEX，寫出只需 amsmath、可直接編譯的完整文件，內容是選取的那一個輸出。輸入矩陣先依目前模式把運算式換算成數值，任何一格無法求值就不匯出，並跳到出錯的儲存格。
 - **格式**：分數寫成 `\frac`，「精確結果顯示」設為循環小數時以 `\overline` 表示循環節；浮點數使用顯示精度後的值，指數寫成 `\times 10^{n}`。超過 20 列或 10 欄時以 `\cdots`、`\vdots`、`\ddots` 省略，部分元素很長時完成訊息會提醒可能超出頁寬。內容只有 ASCII，不受介面語言影響。
+- **報告存成 .tex**：「匯出報告」的存檔類型選 TEX，寫出可直接編譯的完整報告：標頭（運算、模式、尺寸）、輸入矩陣、每個步驟、結果與警告。每個步驟各自一段（`\paragraph{Step k}` 加上步驟說明，如 `R_1 \leftrightarrow R_2`、`R_2 \div 3`、`R_3 \leftarrow R_3 - 2R_1`），可在步驟之間換頁。步驟中的矩陣一律完整輸出，不套用 20 × 10 的省略；增廣矩陣 [A | I]、[A | b] 以直線分隔；最寬的矩陣超過 10 欄時自動加上 `\setcounter{MaxMatrixCols}{N}`。輸入與結果不超過 256 格時也完整輸出，更大的照一般規則省略。報告與矩陣匯出共用上次使用的檔案類型。
 - 設定頁的「LaTeX 矩陣環境」可選方括號（`bmatrix`，預設）或圓括號（`pmatrix`）。
 
 ## 運算式
@@ -110,11 +111,12 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 .\matrixstudio-cli.exe inverse --input A.csv --mode exact --exact-format repeating
 .\matrixstudio-cli.exe svd --input A.csv --format latex --latex-env pmatrix
 .\matrixstudio-cli.exe inverse --input A.csv --mode exact --format latex --latex-document --output inverse.tex
+.\matrixstudio-cli.exe rref --input A.csv --mode exact --steps --format latex --output rref-steps.tex
 ```
 
 `--scalar` 接受運算式，請加上引號，例如 `--scalar "2pi"`、`--scalar "-1/3"`。運算式有誤時，錯誤訊息下方以 `^` 標出出錯的字元。`--exact-format fraction|repeating`（預設 `fraction`）只影響精確模式的 TXT、LaTeX 輸出與 TXT 報告，CSV、TSV、JSON 一律使用分數。矩陣輸入檔與 v0.2.0 相同，只接受數值，不接受運算式。
 
-`--format latex` 輸出 LaTeX 片段，多輸出運算依序輸出全部並加上名稱。`--latex-env bmatrix|pmatrix`（預設 `bmatrix`）選擇矩陣環境，`--latex-document` 改輸出完整文件；兩者依旗標而不是副檔名決定，搭配其他格式時不起作用。`--report`、`--steps` 目前不支援 LaTeX，會以結束代碼 2 結束。
+`--format latex` 輸出 LaTeX 片段，多輸出運算依序輸出全部並加上名稱。`--latex-env bmatrix|pmatrix`（預設 `bmatrix`）選擇矩陣環境，`--latex-document` 改輸出完整文件；兩者依旗標而不是副檔名決定，搭配其他格式時不起作用。`--report` 或 `--steps` 搭配 `--format latex` 輸出完整的報告文件（內容同 GUI 的 TEX 報告），`--steps` 加上運算步驟，行為與 TXT 報告相同；`--latex-env` 與 `--exact-format repeating` 同樣適用。報告不支援 CSV、TSV。
 
 一般 JSON 矩陣格式為巢狀陣列，例如 `[[1,"2/3"],[3,4]]`。純文字可使用空格、定位字元或逗號分隔。批次 JSON 為最多 100 組工作，例如 `[{"a":"A.csv","output":"A-transposed.tsv"}]`，同一批次共用一個運算及其命令列參數。相對路徑以清單所在目錄為準。清單代表檔案操作指令，請在執行前確認來源及路徑。輸出檔預設禁止覆寫，`--force` 啟用覆寫。退出碼為 0（成功）、2（參數）、3（輸入／輸出）、4（運算）、130（取消）。聯立方程式無解是有效的數學結果。
 

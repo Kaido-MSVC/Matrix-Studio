@@ -20,7 +20,9 @@ module internal Elimination =
         let pivots = ResizeArray<int>()
         let mutable pivotRow = 0
         let mutable swaps = 0
-        trace.Record("Start", a)
+        // An augmented matrix [A | B] (inverse, solve) is drawn with a bar after the coefficient columns.
+        let split = if coefficientColumns < columns then coefficientColumns else 0
+        trace.Record("Start", a, StepKind.Text, 0, 0, 0, null, split)
         for c in 0 .. coefficientColumns - 1 do
             trace.Token.ThrowIfCancellationRequested()
             if pivotRow < rows then
@@ -34,12 +36,14 @@ module internal Elimination =
                             a[pivotRow,j] <- a[candidate,j]
                             a[candidate,j] <- previous
                         swaps <- swaps + 1
-                        trace.Record($"R{pivotRow+1} ↔ R{candidate+1}", a)
+                        trace.Record($"R{pivotRow+1} ↔ R{candidate+1}", a, StepKind.SwapRows, pivotRow + 1, candidate + 1, 0, null, split)
                     let pivot = a[pivotRow,c]
                     if reduced then
                         for j in 0 .. columns - 1 do
                             a[pivotRow,j] <- field.Divide a[pivotRow,j] pivot
-                        if trace.CanRecord then trace.Record($"R{pivotRow+1} ÷ ({field.Format pivot})", a)
+                        if trace.CanRecord then
+                            let divisor = field.Format pivot
+                            trace.Record($"R{pivotRow+1} ÷ ({divisor})", a, StepKind.DivideRow, pivotRow + 1, 0, 0, divisor, split)
                     let start = if reduced then 0 else pivotRow + 1
                     for r in start .. rows - 1 do
                         if r <> pivotRow && field.Score a[r,c] > 0.0 then
@@ -47,7 +51,10 @@ module internal Elimination =
                             for j in 0 .. columns - 1 do
                                 a[r,j] <- field.Subtract a[r,j] (field.Multiply factor a[pivotRow,j])
                             a[r,c] <- field.Zero
-                            if trace.CanRecord then trace.Record($"R{r+1} ← R{r+1} − ({field.Format factor}) × R{pivotRow+1}", a)
+                            if trace.CanRecord then
+                                let multiple = field.Format factor
+                                trace.Record($"R{r+1} ← R{r+1} − ({multiple}) × R{pivotRow+1}", a,
+                                             StepKind.SubtractRowMultiple, r + 1, pivotRow + 1, 0, multiple, split)
                     pivots.Add(c)
                     pivotRow <- pivotRow + 1
         a, pivots.ToArray(), swaps
@@ -264,7 +271,7 @@ module internal Elimination =
                         sum <- field.Add sum (field.Multiply x[r,k] y[k,c])
                     data[r,c] <- sum
                     if trace.CanRecord && data.Length <= 256 then
-                        trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data)
+                        trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data, StepKind.ProductCell, r + 1, 0, c + 1, null, 0)
             if request.ShowSteps && data.Length > 256 then trace.Record("Result", data)
             data
         // Shown steps (up to 256 cells, the most a snapshot holds) use the textbook elimination, so they match

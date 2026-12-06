@@ -140,13 +140,26 @@ public sealed class CliTests
             Assert.Contains("\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}", saved);
             Assert.AreEqual(3, saved.Split("\\[").Length - 1, "one display per output");
             Assert.AreEqual(3, (await Run("svd", "--input", a, "--format", "latex", "--latex-document", "--output", tex)).Code, "no overwrite without --force");
-            // Reports are TXT or JSON until LaTeX reports exist; a bad environment is a usage error.
-            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "latex", "--report")).Code);
-            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "latex", "--steps")).Code);
+            // --report and --steps with latex write a complete report document: one paragraph per step, as TXT.
+            var plain = await Run("inverse", "--input", a, "--mode", "exact", "--format", "latex", "--report");
+            Assert.AreEqual(0, plain.Code, plain.Error);
+            Assert.Contains("\\subsection*{Result}", plain.Output);
+            Assert.DoesNotContain("\\paragraph{Step", plain.Output);
+            var steps = await Run("inverse", "--input", a, "--mode", "exact", "--format", "latex", "--steps");
+            Assert.AreEqual(0, steps.Code, steps.Error);
+            Assert.AreEqual("", steps.Error, "a report prints nothing else, as TXT");
+            var text = await Run("inverse", "--input", a, "--mode", "exact", "--steps");
+            int textSteps = text.Output.ReplaceLineEndings("\n").Split('\n').Count(line => line.Length > 2 && char.IsAsciiDigit(line[0]) && line.Contains(". "));
+            Assert.AreEqual(textSteps, steps.Output.Split("\\paragraph{Step ").Length - 1);
+            Assert.Contains("\\left[\\begin{array}{cc|cc}", steps.Output);
+            Assert.IsTrue(steps.Output.All(c => c < 128), "ASCII only");
+            // CSV and TSV still cannot hold a report; a bad environment is a usage error.
+            Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "csv", "--report")).Code);
             Assert.AreEqual(2, (await Run("inverse", "--input", a, "--format", "latex", "--latex-env", "vmatrix")).Code);
             // Like --exact-format, the LaTeX options do not change other formats.
             Assert.AreEqual((await Run("inverse", "--input", a)).Output, (await Run("inverse", "--input", a, "--latex-env", "pmatrix", "--latex-document")).Output);
             Assert.Contains("--latex-env bmatrix|pmatrix", (await Run("--help")).Output);
+            Assert.Contains("A latex report is a complete .tex file", (await Run("--help")).Output);
         }
         finally { folder.Delete(true); }
     }

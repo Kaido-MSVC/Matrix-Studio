@@ -3,6 +3,7 @@ namespace MatrixStudio.Core
 open System
 open System.Globalization
 open System.Numerics
+open System.Text.Json.Serialization
 open System.Text.RegularExpressions
 open System.Threading
 
@@ -30,9 +31,44 @@ type ResultMatrix internal (name: string, cells: string array array, display: st
     member _.Display = display
     member _.CanReuse = canReuse
 
-type CalculationStep internal (description: string, snapshot: ResultMatrix) =
+/// What a calculation step did, so it can be written in other notations (LaTeX) without parsing Description.
+type StepKind =
+    /// A fixed label: Start, A, B or Result. Description is the whole text.
+    | Text = 0
+    /// R{Row} ↔ R{SourceRow}.
+    | SwapRows = 1
+    /// R{Row} ÷ (Factor).
+    | DivideRow = 2
+    /// R{Row} ← R{Row} − (Factor) × R{SourceRow}.
+    | SubtractRowMultiple = 3
+    /// C[Row,Column] ← A row Row · B column Column.
+    | ProductCell = 4
+
+/// One shown step. The structured members (Kind and after) are not written to JSON reports: they describe
+/// Description, which stays as it was.
+type CalculationStep internal (description: string, snapshot: ResultMatrix, kind: StepKind, row: int, sourceRow: int,
+                               column: int, factor: string, split: int) =
+    internal new(description, snapshot) = CalculationStep(description, snapshot, StepKind.Text, 0, 0, 0, null, 0)
     member _.Description = description
     member _.Snapshot = snapshot
+    [<JsonIgnore>]
+    member _.Kind = kind
+    /// The 1-based row the step changes (SwapRows, DivideRow, SubtractRowMultiple) or the row of C (ProductCell).
+    [<JsonIgnore>]
+    member _.Row = row
+    /// The other 1-based row: the one swapped with Row, or the one whose multiple is subtracted. 0 otherwise.
+    [<JsonIgnore>]
+    member _.SourceRow = sourceRow
+    /// The 1-based column of C (ProductCell); 0 otherwise.
+    [<JsonIgnore>]
+    member _.Column = column
+    /// The divisor (DivideRow) or the multiple (SubtractRowMultiple) as Core writes cells: a fraction in exact
+    /// mode, a round-trip decimal in floating point. The same text Description shows. Null otherwise.
+    [<JsonIgnore>]
+    member _.Factor = factor
+    /// For a snapshot of an augmented matrix [A | B]: the columns of A, left of the bar. 0 for a plain matrix.
+    [<JsonIgnore>]
+    member _.SplitColumn = split
 
 type CalculationResult internal (outputs: ResultMatrix array, steps: CalculationStep array, status: string, residual: Nullable<double>, warnings: string array) =
     member _.Outputs = outputs
@@ -150,11 +186,15 @@ type internal Trace<'T>(field: Field<'T>, enabled: bool, token: CancellationToke
     member _.Steps = steps.ToArray()
     member _.Warnings = warnings.ToArray()
     member _.Warn message = warnings.Add(message)
-    member _.Record(message, data: 'T[,]) =
+    /// A labelled snapshot (StepKind.Text): Start, A, B or Result.
+    member this.Record(message: string, data: 'T[,]) = this.Record(message, data, StepKind.Text, 0, 0, 0, null, 0)
+    /// A snapshot with what the step did; message is its Description (see CalculationStep for the other values).
+    member _.Record(message: string, data: 'T[,], kind: StepKind, row: int, sourceRow: int, column: int, factor: string, split: int) =
         token.ThrowIfCancellationRequested()
         if enabled then
             if data.Length <= 256 && steps.Count < 150 then
-                steps.Add(CalculationStep(message, Limits.output "step" field.Format field.Pretty data))
+                let snapshot = Limits.output "step" field.Format field.Pretty data
+                steps.Add(CalculationStep(message, snapshot, kind, row, sourceRow, column, factor, split))
             elif not truncated then
                 truncated <- true
                 warnings.Add("Step limit reached (256 cells per snapshot, 150 snapshots).")

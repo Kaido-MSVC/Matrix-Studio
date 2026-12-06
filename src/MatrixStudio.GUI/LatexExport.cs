@@ -54,6 +54,21 @@ public static class LatexExport
     public static LatexText InputDocument(string[][] numbers, string operand, ArithmeticMode mode, LatexOptions options) =>
         Measure(LatexFormat.Document(numbers, operand, mode, options), numbers, options);
 
+    /// <summary>
+    /// The .tex report of a calculation (inputs, steps, result, warnings). request must be the one that produced
+    /// result. Shortened: an input or output over 256 cells was larger than the shown 20 × 10 (steps are always
+    /// written in full).
+    /// </summary>
+    public static LatexText Report(CalculationRequest request, CalculationResult result, LatexOptions options,
+        CancellationToken token = default)
+    {
+        string latex = LatexFormat.Report(request, result, options, token);
+        bool Large(string[][]? cells) => cells is { Length: > 0 } && cells[0] is { } first && cells.Length * first.Length > 256
+            && (cells.Length > options.MaxRows || first.Length > options.MaxColumns);
+        bool shortened = Large(request.A) || Large(request.B) || result.Outputs.Any(output => Large(output.Display));
+        return new(latex, shortened, LongestEntry(latex) > LongEntry);
+    }
+
     private static LatexText Measure(string latex, string[][] cells, LatexOptions options)
     {
         bool shortened = cells.Length > options.MaxRows || cells.Length > 0 && cells[0].Length > options.MaxColumns;
@@ -61,8 +76,9 @@ public static class LatexExport
     }
 
     /// <summary>
-    /// The longest entry in the LaTeX: the cells between " &amp; " inside matrix environments, or the number of a
-    /// scalar snippet. Read from LatexFormat's own output, so the GUI does not repeat its elision rules.
+    /// The longest entry in the LaTeX: the cells between " &amp; " inside matrix (and augmented array) environments,
+    /// or the number of a scalar snippet. Read from LatexFormat's own output, so the GUI does not repeat its elision
+    /// rules. A report's text lines ("Mode: exact") have a colon, which no number has, and are not entries.
     /// </summary>
     public static int LongestEntry(string latex)
     {
@@ -71,14 +87,15 @@ public static class LatexExport
         foreach (string raw in latex.Split('\n'))
         {
             string line = raw.TrimEnd('\r');
-            if (line.EndsWith("matrix}", StringComparison.Ordinal) && line.Contains("\\begin{", StringComparison.Ordinal)) { inside = true; continue; }
+            if (line.Contains("\\begin{", StringComparison.Ordinal)
+                && (line.EndsWith("matrix}", StringComparison.Ordinal) || line.Contains("\\begin{array}", StringComparison.Ordinal))) { inside = true; continue; }
             if (line.StartsWith("\\end{", StringComparison.Ordinal)) { inside = false; continue; }
             if (inside)
             {
                 if (line.EndsWith(" \\\\", StringComparison.Ordinal)) line = line[..^3];
                 foreach (string entry in line.Split(" & ")) longest = Math.Max(longest, entry.Length);
             }
-            else if (line.Length > 0 && !line.StartsWith('%') && !line.StartsWith('\\'))
+            else if (line.Length > 0 && !line.StartsWith('%') && !line.StartsWith('\\') && !line.Contains(':'))
                 longest = Math.Max(longest, line.Length);   // a scalar
         }
         return longest;

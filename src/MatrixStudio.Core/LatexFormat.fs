@@ -139,19 +139,82 @@ type LatexFormat private () =
     static let isScalar operation (output: ResultMatrix) =
         scalarOperations.Contains operation && output.Name = "result" && output.Display.Length = 1 && output.Display[0].Length = 1
 
-    /// The comment line naming an output, then its LaTeX ("L = \begin{bmatrix} … \end{bmatrix}").
-    static let outputLines operation (output: ResultMatrix) (o: LatexOptions) =
+    /// Rows and columns shown: all of them when full, otherwise the options' limits.
+    static let shownSize (cells: string array array) (o: LatexOptions) full =
+        let rows, columns = size cells
+        if full then rows, columns else min rows o.MaxRows, min columns o.MaxColumns
+
+    /// A matrix as LaTeX. Full writes every cell; otherwise a matrix beyond MaxRows × MaxColumns is shortened (see
+    /// LatexFormat.Matrix). A full matrix with 0 < split < columns is written as an array with a bar after column
+    /// split, inside \left[ \right] (or parentheses for pmatrix): an augmented matrix [A | B].
+    static let matrixLatex (cells: string array array) (o: LatexOptions) full split =
+        let rows, columns = size cells
+        let pick count limit =
+            if full || count <= limit then [| for i in 0 .. count - 1 -> Some i |]
+            else Array.append [| for i in 0 .. limit - 3 -> Some i |] [| None; Some(count - 1) |]
+        let rowPicks, columnPicks = pick rows o.MaxRows, pick columns o.MaxColumns
+        let lines =
+            rowPicks |> Array.map (fun row ->
+                columnPicks
+                |> Array.map (fun column ->
+                    match row, column with
+                    | Some r, Some c -> LatexFormat.Cell(cells[r][c], o.RepeatingDecimals)
+                    | Some _, None -> "\\cdots"
+                    | None, Some _ -> "\\vdots"
+                    | None, None -> "\\ddots")
+                |> String.concat " & ")
+        let body = String.Join(" \\\\\n", lines)
+        let parentheses = o.Environment = LatexEnvironment.PMatrix
+        if full && split > 0 && split < columns then
+            let left, right = if parentheses then "\\left(", "\\right)" else "\\left[", "\\right]"
+            let spec = String('c', split) + "|" + String('c', columns - split)
+            $"{left}\\begin{{array}}{{{spec}}}\n{body}\n\\end{{array}}{right}"
+        else
+            let environment = if parentheses then "pmatrix" else "bmatrix"
+            $"\\begin{{{environment}}}\n{body}\n\\end{{{environment}}}"
+
+    /// The comment line naming an output, then its LaTeX ("L = \begin{bmatrix} … \end{bmatrix}"). Full: no shortening.
+    static let outputLinesWith full operation (output: ResultMatrix) (o: LatexOptions) =
         ArgumentNullException.ThrowIfNull output
         if isScalar operation output then
             [ "% scalar"; LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals) ]
         else
             let label = name output.Name
+            let shape = if full then (let r, c = size output.Display in $"{r} x {c}") else dimensions output.Display o
             let comment =
                 match output.Name with
-                | "null-space" -> "% N: null-space basis, " + dimensions output.Display o
-                | _ -> "% " + defaultArg label "result" + ": " + dimensions output.Display o
-            let body = LatexFormat.Matrix(output.Display, o)
+                | "null-space" -> "% N: null-space basis, " + shape
+                | _ -> "% " + defaultArg label "result" + ": " + shape
+            let body = matrixLatex output.Display o full 0
             [ comment; (match label with Some l -> $"{l} = {body}" | None -> body) ]
+
+    static let outputLines operation output o = outputLinesWith false operation output o
+
+    /// Text Matrix Studio writes itself (step labels, warnings) inside \text{}: letters, digits, space and . , : ; ( ) -
+    static let plainText = Regex(@"^[A-Za-z0-9 .,:;()\-]*$", options)
+    static let checkedText (text: string) limit =
+        if isNull text || text.Length = 0 || text.Length > limit || not (plainText.IsMatch text) then
+            raise (ArgumentException("The text has characters LaTeX output does not allow."))
+        text
+
+    /// "R_1", "R_{12}".
+    static let rowName (row: int) =
+        if row < 1 then raise (ArgumentException("A step row must be at least 1."))
+        if row < 10 then $"R_{row}" else $"R_{{{row}}}"
+
+    /// A number after an operator: in \left( \right) when it is negative or has a space (an exponent, a complex value).
+    static let operand (latex: string) =
+        if latex.StartsWith('-') || latex.Contains(' ') then $"\\left({latex}\\right)" else latex
+
+    /// A report matrix is written in full when it fits a step snapshot; larger inputs and results are shortened.
+    static let fullCells = 256
+    static let fits (cells: string array array) = let r, c = size cells in r * c <= fullCells
+
+    /// A warning from Core in text mode: × becomes $\times$; anything else must be plain text.
+    static let warningLatex (warning: string) =
+        if isNull warning || warning.Length = 0 || warning.Length > 200 then
+            raise (ArgumentException("The text has characters LaTeX output does not allow."))
+        warning.Split('×') |> Array.map (fun part -> if part = "" then part else checkedText part 200) |> String.concat "$\\times$"
 
     static let header operation (mode: ArithmeticMode) (detail: string) =
         "% Matrix Studio " + version + ": " + operation + detail + ", " + modeText mode
@@ -200,23 +263,120 @@ type LatexFormat private () =
     /// \ddots where the two meet.
     static member Matrix(cells: string array array, options: LatexOptions) : string =
         ArgumentNullException.ThrowIfNull options
-        let rows, columns = size cells
-        let pick count limit =
-            if count <= limit then [| for i in 0 .. count - 1 -> Some i |]
-            else Array.append [| for i in 0 .. limit - 3 -> Some i |] [| None; Some(count - 1) |]
-        let rowPicks, columnPicks = pick rows options.MaxRows, pick columns options.MaxColumns
-        let environment = if options.Environment = LatexEnvironment.PMatrix then "pmatrix" else "bmatrix"
-        let lines =
-            rowPicks |> Array.map (fun row ->
-                columnPicks
-                |> Array.map (fun column ->
-                    match row, column with
-                    | Some r, Some c -> LatexFormat.Cell(cells[r][c], options.RepeatingDecimals)
-                    | Some _, None -> "\\cdots"
-                    | None, Some _ -> "\\vdots"
-                    | None, None -> "\\ddots")
-                |> String.concat " & ")
-        $"\\begin{{{environment}}}\n" + String.Join(" \\\\\n", lines) + $"\n\\end{{{environment}}}"
+        matrixLatex cells options false 0
+
+    /// Text inside \text{}: only letters, digits, spaces and . , : ; ( ) - (1 to 80 characters), so nothing LaTeX
+    /// would read as a command can pass. Anything else raises ArgumentException; the text is never echoed.
+    static member StepText(text: string) : string = "\\text{" + checkedText text 80 + "}"
+
+    /// What a step did, in math mode: "R_1 \leftrightarrow R_2", "R_2 \div 3", "R_3 \leftarrow R_3 - 2R_1",
+    /// "c_{1,2} \leftarrow \sum_{k} a_{1,k} b_{k,2}", or a label as \text{Start}. A negative multiple turns the
+    /// minus into a plus ("R_3 \leftarrow R_3 + 5R_2"), as the row operation reads.
+    static member Step(step: CalculationStep, repeating: bool) : string =
+        ArgumentNullException.ThrowIfNull step
+        let factor () =
+            if isNull step.Factor then raise (ArgumentException("The step has no factor."))
+            LatexFormat.Cell(step.Factor, repeating)
+        match step.Kind with
+        | StepKind.Text -> LatexFormat.StepText step.Description
+        | StepKind.SwapRows -> rowName step.Row + " \\leftrightarrow " + rowName step.SourceRow
+        | StepKind.DivideRow -> rowName step.Row + " \\div " + operand (factor ())
+        | StepKind.SubtractRowMultiple ->
+            let value = factor ()
+            let sign, magnitude = if value.StartsWith('-') then "+", value.Substring 1 else "-", value
+            let multiple =
+                if magnitude = "1" then ""
+                elif magnitude.Contains(' ') then $"\\left({magnitude}\\right) "
+                else magnitude
+            let target = rowName step.Row
+            $"{target} \\leftarrow {target} {sign} {multiple}{rowName step.SourceRow}"
+        | StepKind.ProductCell ->
+            if step.Row < 1 || step.Column < 1 then raise (ArgumentException("A step row must be at least 1."))
+            $"c_{{{step.Row},{step.Column}}} \\leftarrow \\sum_{{k}} a_{{{step.Row},k}} b_{{k,{step.Column}}}"
+        | _ -> raise (ArgumentException("Unknown step kind."))
+
+    /// A complete document reporting a calculation, in the order of the TXT report's parts: a heading (operation,
+    /// mode, sizes), the input matrices, each step as its own \paragraph with a display (so pages can break between
+    /// steps), the result and the warnings. Step matrices are always written in full, augmented ones with a bar;
+    /// inputs and outputs are too when they have at most 256 cells (the size of a step), otherwise they are
+    /// shortened as in the other exports. MaxMatrixCols is raised to the widest matrix written. The inputs are
+    /// written as numbers (MatrixFiles.ToNumericCells), so the request must be the one that produced the result.
+    static member Report(request: CalculationRequest, result: CalculationResult, options: LatexOptions,
+                         token: Threading.CancellationToken) : string =
+        ArgumentNullException.ThrowIfNull request
+        ArgumentNullException.ThrowIfNull result
+        ArgumentNullException.ThrowIfNull options
+        let operation = request.Operation
+        checkOperation operation
+        let mode = modeText request.Mode
+        let repeating = options.RepeatingDecimals
+        let present (cells: string array array) = not (isNull cells) && cells.Length > 0
+        let inputs =
+            [ for operand, cells, needed in [ "A", request.A, MatrixEngine.RequiresA operation
+                                              "B", request.B, MatrixEngine.RequiresB operation ] do
+                  if needed && present cells then
+                      yield operand, MatrixFiles.ToNumericCells(cells, request.Mode, operand, token) ]
+        let widest = ref 0
+        let wide (cells: string array array) full = widest.Value <- max widest.Value (snd (shownSize cells options full))
+        let sb = StringBuilder()
+        let line (text: string) = sb.Append(text).Append('\n') |> ignore
+        let display (body: string) = line "\\["; line body; line "\\]"
+        let sizeText (cells: string array array) = let r, c = size cells in $"${r} \\times {c}$"
+        line "\\section*{Matrix Studio report}"
+        line ("\\noindent Operation: " + operation + "\\\\")
+        line ("Mode: " + mode + "\\\\")
+        let sizes =
+            if inputs.IsEmpty then
+                if MatrixEngine.RequiresA operation then "none"
+                else $"generated ${request.Rows} \\times {request.Columns}$"
+            else inputs |> List.map (fun (operand, cells) -> $"${operand}$: " + sizeText cells) |> String.concat ", "
+        line ("Size: " + sizes)
+        if not inputs.IsEmpty then
+            line ""
+            line "\\subsection*{Input}"
+            for operand, cells in inputs do
+                let full = fits cells
+                wide cells full
+                let r, c = size cells
+                line ("% " + operand + ": " + (if full then $"{r} x {c}" else dimensions cells options))
+                display (operand + " = " + matrixLatex cells options full 0)
+        if result.Steps.Length > 0 then
+            line ""
+            line "\\subsection*{Steps}"
+            result.Steps |> Array.iteri (fun index step ->
+                token.ThrowIfCancellationRequested()
+                let cells = step.Snapshot.Display
+                wide cells true
+                line ""
+                line $"\\paragraph{{Step {index + 1}}} \\({LatexFormat.Step(step, repeating)}\\)"
+                display (matrixLatex cells options true step.SplitColumn))
+        line ""
+        line "\\subsection*{Result}"
+        let status = statusText result
+        if status <> "" then line ("Status: " + status.Trim().Trim('(', ')') + ".")
+        if result.RelativeResidual.HasValue then
+            line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")
+        if result.Outputs.Length = 0 then line "No outputs."
+        for output in result.Outputs do
+            let full = fits output.Display
+            if not (isScalar operation output) then wide output.Display full
+            match outputLinesWith full operation output options with
+            | [ comment; body ] -> line comment; display body
+            | _ -> failwith "unreachable"
+        if result.Warnings.Length > 0 then
+            line ""
+            line "\\subsection*{Warnings}"
+            line "\\begin{itemize}"
+            for warning in result.Warnings do line ("\\item " + warningLatex warning)
+            line "\\end{itemize}"
+        let head = StringBuilder()
+        head.Append(header operation request.Mode (statusText result)).Append(", report\n")
+            .Append("\\documentclass{article}\n\\usepackage{amsmath}\n")
+            // More room between rows, so fractions in adjacent rows do not touch (reports only).
+            .Append("\\renewcommand{\\arraystretch}{1.4}\n") |> ignore
+        // amsmath's matrix environments take 10 columns unless MaxMatrixCols is raised (array has no such limit).
+        if widest.Value > 10 then head.Append($"\\setcounter{{MaxMatrixCols}}{{{widest.Value}}}\n") |> ignore
+        head.Append("\\begin{document}\n").Append(sb.ToString()).Append("\\end{document}\n").ToString()
 
     /// A snippet for one result output: a comment line, then the output (named, as "L = …", except a plain result).
     /// A scalar result (determinant, rank, …) is written as the number alone.

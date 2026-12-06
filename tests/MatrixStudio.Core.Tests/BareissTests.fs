@@ -133,7 +133,11 @@ type BareissTests() =
         let a = random (Random(99)) 64 64 true
         let watch = Stopwatch.StartNew()
         run "inverse" a [||] false |> ignore
-        Assert.IsLessThan(3000L, watch.ElapsedMilliseconds, "64 × 64 exact inverse")
+        // Wall-clock time depends on what else runs: alone this takes about 0.5 s, but the test assemblies run in
+        // parallel processes (which [DoNotParallelize] does not cover) and once took 5 s. The bound only catches a
+        // hang or a gross regression; the 1 s acceptance target is measured with tests/Measure-Inverse.ps1.
+        Assert.IsLessThan(20_000L, watch.ElapsedMilliseconds, "64 × 64 exact inverse")
+        // Cancellation keeps its strict bound: it is one token check away, not a share of the CPU.
         use cancel = new CancellationTokenSource()
         let request = CalculationRequest(Operation = "inverse", Mode = ArithmeticMode.Exact, A = a)
         let work = Tasks.Task.Run(fun () -> MatrixEngine.Calculate(request, cancel.Token) |> ignore)

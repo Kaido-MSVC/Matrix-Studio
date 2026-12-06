@@ -39,6 +39,10 @@ let private help () =
     printfn "  values use --precision; --exact-format repeating writes 2.\\overline{3}."
     printfn "  --latex-env bmatrix|pmatrix (default bmatrix)   --latex-document  a complete .tex file."
     printfn "  Both apply to --format latex only and are ignored otherwise."
+    printfn "  --report (or --steps, which adds the calculation steps) writes a report: TXT, JSON or latex."
+    printfn "  A latex report is a complete .tex file: inputs, each step as its own paragraph with the"
+    printfn "  matrix in full (augmented [A | B] with a bar), result and warnings; it raises MaxMatrixCols"
+    printfn "  for wide steps. --latex-env and --exact-format repeating apply; --latex-document is implied."
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
     printfn "  Batch-relative paths resolve from the batch file. Paths without output write to stdout."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
@@ -123,8 +127,7 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                           | "pmatrix" -> LatexEnvironment.PMatrix
                           | _ -> invalidArg "--latex-env" "Expected bmatrix or pmatrix."))
     let report = has "--report" || has "--steps"
-    // LaTeX reports (with steps) are planned; until then a report is TXT or JSON, as for CSV.
-    if report && (format = "csv" || format = "tsv" || format = "latex") then invalidArg "--format" "Reports use TXT or JSON."
+    if report && (format = "csv" || format = "tsv") then invalidArg "--format" "Reports use TXT, JSON or LaTeX."
     let precision = intOption "--precision" "10"
     let tolerance = realOption "--tolerance" "1e-12"
     let scalar = get "--scalar" "1"
@@ -192,7 +195,8 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
             let result = MatrixEngine.Calculate(request, token)
             let content =
                 if format = "latex" then
-                    if has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
+                    if report then LatexFormat.Report(request, result, latex, token)
+                    elif has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
                     else LatexFormat.Result(result, operation, mode, latex)
                 elif report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format, repeating)
                 else
