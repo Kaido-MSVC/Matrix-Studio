@@ -196,7 +196,8 @@ type MatrixFiles private () =
                     "\"'" + clean + "\""
             cells |> Array.map (Array.map safe >> String.concat separator) |> String.concat Environment.NewLine
         | "txt" -> cells |> Array.map (String.concat " ") |> String.concat Environment.NewLine
-        | _ -> Limits.fail "Expected an output format of CSV, TSV, JSON or text."
+        // TEX never gets here: the GUI and the CLI hand it to LatexFormat first, so the message names it too.
+        | _ -> Limits.fail "A matrix can be exported as CSV, TSV, JSON, TXT or TEX."
 
     static member FormatReport(result: CalculationResult, format: string) = MatrixFiles.FormatReport(result, format, false)
 
@@ -218,4 +219,5 @@ type MatrixFiles private () =
                 let step = result.Steps[idx]
                 sb.AppendLine($"{idx+1}. {step.Description}").AppendLine(MatrixFiles.Format(shown step.Snapshot.Display, "txt")) |> ignore
             sb.ToString()
-        else Limits.fail "Reports support JSON or text."
+        // As above, a TEX report is written by LatexFormat.Report.
+        else Limits.fail "A report can be exported as TXT, JSON or TEX."

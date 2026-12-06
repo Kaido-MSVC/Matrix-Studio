@@ -1461,6 +1461,16 @@ public sealed partial class MainWindow : Window
             T(message, "請輸入整數、分數或有限小數。", "整数、分数、または有限小数を入力してください。"),
         "Enter a single value to fill." =>
             T(message, "請只輸入一個填滿值。", "入力値は 1 つだけ指定してください。"),
+        "A matrix can be exported as CSV, TSV, JSON, TXT or TEX." =>
+            T(message, "矩陣只能匯出為 CSV、TSV、JSON、TXT 或 TEX。", "行列は CSV、TSV、JSON、TXT、TEX のいずれかで保存できます。"),
+        "A report can be exported as TXT, JSON or TEX." =>
+            T(message, "報告只能匯出為 TXT、JSON 或 TEX。", "レポートは TXT、JSON、TEX のいずれかで保存できます。"),
+        "A cell is not a number Matrix Studio can write as LaTeX." =>
+            T(message, "有儲存格不是 Matrix Studio 能寫成 LaTeX 的數值。", "LaTeX として書き出せない数値のセルがあります。"),
+        "The output name has no LaTeX form." =>
+            T(message, "這個輸出名稱沒有對應的 LaTeX 寫法。", "この出力名には LaTeX の表記がありません。"),
+        "The text has characters LaTeX output does not allow." =>
+            T(message, "文字含有 LaTeX 輸出不允許的字元。", "LaTeX 出力で使用できない文字が含まれています。"),
         _ => message
     };
 

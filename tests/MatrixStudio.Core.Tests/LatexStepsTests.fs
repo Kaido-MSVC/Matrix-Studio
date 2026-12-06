@@ -169,3 +169,12 @@ type LatexStepsTests() =
         let identity = LatexFormat.Report(generated, MatrixEngine.Calculate generated, LatexOptions(), CancellationToken.None)
         Assert.Contains("Size: generated $2 \\times 2$", identity)
         Assert.DoesNotContain("\\subsection*{Input}", identity)
+
+    [<TestMethod>]
+    member _.FormatErrorsNameTex() =
+        // The GUI translates these exact texts (MainWindow.LocalizeMessage).
+        let report = calculate "rref" ArithmeticMode.Exact rrefCase [||]
+        let reportError = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.FormatReport(report, "csv") |> ignore)
+        Assert.AreEqual("A report can be exported as TXT, JSON or TEX.", reportError.Message)
+        let matrixError = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.Format(rrefCase, "xml") |> ignore)
+        Assert.AreEqual("A matrix can be exported as CSV, TSV, JSON, TXT or TEX.", matrixError.Message)

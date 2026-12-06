@@ -24,7 +24,7 @@ public sealed class CliTests
     public async Task HelpVersionAndExitCodes()
     {
         Assert.Contains("multiply", (await Run("--help")).Output);
-        Assert.Contains("v0.3.0", (await Run("--version")).Output);
+        Assert.Contains("v0.4.0", (await Run("--version")).Output);
         Assert.AreEqual(2, (await Run("imaginary-operation")).Code);
         Assert.AreEqual(2, (await Run("add")).Code);
         Assert.AreEqual(3, (await Run("rank", "--input", Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv"))).Code);
@@ -132,6 +132,11 @@ public sealed class CliTests
             Assert.AreEqual(0, lu.Code, lu.Error);
             foreach (string name in new[] { "P = ", "L = ", "U = " }) Assert.Contains(name + @"\begin{pmatrix}", lu.Output);
             Assert.IsTrue(lu.Output.All(c => c < 128), "ASCII only");
+            // CSV and TSV hold one matrix: several outputs get a message naming the formats that work.
+            var luCsv = await Run("lu", "--input", a, "--format", "csv");
+            Assert.AreEqual(4, luCsv.Code);
+            Assert.AreEqual("This result has 3 output matrices; CSV and TSV hold one. Use --format txt, json or latex.", luCsv.Error.Trim());
+            Assert.AreEqual(2, (await Run("lu", "--input", a, "--format", "tsv", "--report")).Code);
             // A complete document, written through the usual file rules.
             var tex = Path.Combine(folder.FullName, "result.tex");
             var document = await Run("svd", "--input", a, "--format", "latex", "--latex-document", "--output", tex);

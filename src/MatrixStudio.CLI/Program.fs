@@ -29,7 +29,7 @@ let private help () =
     printfn "  Expressions: + - * / ^ ( ), implicit multiplication (2pi), repeating decimals 0.(3),"
     printfn "  pi e deg sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs (radians)."
     printfn "  Exact mode allows only rational arithmetic, integer powers and abs."
-    printfn "  --exact-format fraction|repeating   exact-mode TXT output and TXT reports only:"
+    printfn "  --exact-format fraction|repeating   exact-mode TXT and latex output (and reports) only:"
     printfn "  repeating shows 7/3 as 2.(3) (up to 100 digits after the point, otherwise the fraction)."
     printfn "  CSV, TSV and JSON always keep fractions. Default: fraction."
     printfn "  --min N   --max N   --seed N   --steps   --report"
@@ -198,7 +198,12 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                     if report then LatexFormat.Report(request, result, latex, token)
                     elif has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
                     else LatexFormat.Result(result, operation, mode, latex)
-                elif report || result.Outputs.Length <> 1 then MatrixFiles.FormatReport(result, format, repeating)
+                elif report || result.Outputs.Length <> 1 then
+                    // Without --report a result that is not one matrix is still written as a report (TXT or JSON).
+                    if format = "csv" || format = "tsv" then
+                        raise (InvalidOperationException(
+                            $"This result has {result.Outputs.Length} output matrices; CSV and TSV hold one. Use --format txt, json or latex."))
+                    MatrixFiles.FormatReport(result, format, repeating)
                 else
                     let item = result.Outputs[0]
                     let display =

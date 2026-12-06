@@ -1,10 +1,10 @@
-# Matrix Studio v0.3.0
+# Matrix Studio v0.4.0
 
 [English](README.en.md)
 
 Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 圖形介面和命令列共用同一套 F# 運算核心。
 
-[下載 v0.3.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.3.0)
+[下載 v0.4.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.4.0)
 
 ![新版 WinUI 3 矩陣工作區，結果已送回矩陣 B](docs/images/matrix-studio-zh-TW.png)
 
@@ -12,7 +12,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 
 - GUI 目標為 Windows 11 x64，組建 22000 以上。最終 Portable 實測環境為組建 26200。兩份 ZIP 都隨附 .NET 11 執行階段，組合版另隨附 Windows App SDK 元件。
 - 將組合 Portable ZIP 完整解壓縮到同一資料夾，啟動 `GUI/MatrixStudio.exe`，或從命令列執行 `CLI/matrixstudio-cli.exe`。CLI-only ZIP 在解壓目錄根目錄提供 `matrixstudio-cli.exe`。GUI 語言、主題與視窗偏好設定存放在 `%LOCALAPPDATA%\Matrix Studio`。
-- `MatrixStudio-v0.3.0-win-x64.msi` 提供英文安裝精靈，採全機安裝，預設位置為 `%ProgramFiles%\Matrix Studio`。精靈含授權接受頁、自訂目錄、開始功能表捷徑及可選桌面捷徑。已安裝 v0.2.0 時，直接執行 v0.3.0 MSI 即可覆蓋安裝升級，沿用原安裝路徑，偏好設定與工作區檔不受影響。實測結果見[驗收報告](docs/VALIDATION.md)。
+- `MatrixStudio-v0.4.0-win-x64.msi` 提供英文安裝精靈，採全機安裝，預設位置為 `%ProgramFiles%\Matrix Studio`。精靈含授權接受頁、自訂目錄、開始功能表捷徑及可選桌面捷徑。已安裝 v0.3.0 或更早的版本時，直接執行 v0.4.0 MSI 即可覆蓋安裝升級，沿用原安裝路徑，偏好設定與工作區檔不受影響。實測結果見[驗收報告](docs/VALIDATION.md)。
 - 應用程式支援繁體中文、英文及日文。預設跟隨系統顯示語言，也可在 GUI 設定中手動切換。
 
 ## GUI 與運算
@@ -32,7 +32,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 - **大結果呈現**：輸出超過 100,000 格時，結果區改顯示尺寸、最大值、最小值、Frobenius 範數（浮點數模式）與耗時，並可直接以熱力圖檢視。複製與 CSV／JSON 匯出仍包含完整數值。
 - **取消**：按下取消後畫面立即恢復，結果不會寫入。無法中斷的函式庫呼叫在背景跑完之前，不能開始新的計算。
 
-儲存格、純量欄、填滿值與 2D 變換格都可以輸入[運算式](#運算式)，例如 `2pi`、`sqrt(2)/2`、`0.(3)`。精確分數模式可用於矩陣加減乘、純量乘除、冪次、轉置、反矩陣、行列式、秩、跡、Hadamard 積、列消去及線性求解。不顯示步驟時，行列式、秩、列消去、線性求解、反矩陣與負整數次方改用 Bareiss 消去法，64 × 64 分數反矩陣從約 7.7 秒縮短到 0.84 秒，結果與 v0.2.0 逐格相同。設定中的顯示精度只影響預覽。CSV、TSV、JSON 匯出與送回 A／B 使用可回讀的數值表示。
+儲存格、純量欄、填滿值與 2D 變換格都可以輸入[運算式](#運算式)，例如 `2pi`、`sqrt(2)/2`、`0.(3)`。精確分數模式可用於矩陣加減乘、純量乘除、冪次、轉置、反矩陣、行列式、秩、跡、Hadamard 積、列消去及線性求解。不顯示步驟時，行列式、秩、列消去、線性求解、反矩陣與負整數次方改用 Bareiss 消去法，每一步的各列平行計算，結果與 v0.2.0 逐格相同；64 × 64 整數反矩陣約 0.47 秒（CLI，含啟動）。浮點模式 128 階以上的反矩陣以 LU 分解加分塊三角代換計算，1000 × 1000 約 5.8 秒。設定中的顯示精度只影響預覽。CSV、TSV、JSON 匯出與送回 A／B 使用可回讀的數值表示。
 
 ### 循環小數顯示
 
@@ -119,6 +119,12 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 `--format latex` 輸出 LaTeX 片段，多輸出運算依序輸出全部並加上名稱。`--latex-env bmatrix|pmatrix`（預設 `bmatrix`）選擇矩陣環境，`--latex-document` 改輸出完整文件；兩者依旗標而不是副檔名決定，搭配其他格式時不起作用。`--report` 或 `--steps` 搭配 `--format latex` 輸出完整的報告文件（內容同 GUI 的 TEX 報告），`--steps` 加上運算步驟，行為與 TXT 報告相同；`--latex-env` 與 `--exact-format repeating` 同樣適用。報告不支援 CSV、TSV。
 
 一般 JSON 矩陣格式為巢狀陣列，例如 `[[1,"2/3"],[3,4]]`。純文字可使用空格、定位字元或逗號分隔。批次 JSON 為最多 100 組工作，例如 `[{"a":"A.csv","output":"A-transposed.tsv"}]`，同一批次共用一個運算及其命令列參數。相對路徑以清單所在目錄為準。清單代表檔案操作指令，請在執行前確認來源及路徑。輸出檔預設禁止覆寫，`--force` 啟用覆寫。退出碼為 0（成功）、2（參數）、3（輸入／輸出）、4（運算）、130（取消）。聯立方程式無解是有效的數學結果。
+
+## 與 v0.3.0 不同的行為
+
+- 3D 變換頁插在 2D 變換之後，Ctrl+6 起的頁面快捷鍵依序後移：Ctrl+6 為 3D 變換，Ctrl+7～Ctrl+9 為熱力圖、計算歷程、設定。
+- 「關於及授權」改為 Ctrl+0。2D 變換圖與熱力圖上的 Ctrl+0 也改為切到「關於」頁，不再重設視角；單按 0 或 Home 仍可重設。
+- 匯出時上次使用的檔案類型排在存檔類型清單第一個（矩陣與報告共用）。
 
 ## 與 v0.2.0 不同的行為
 
