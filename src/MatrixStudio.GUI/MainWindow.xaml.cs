@@ -664,7 +664,8 @@ public sealed partial class MainWindow : Window
                 "unique" => T("Unique solution", "唯一解", "一意解"),
                 "infinite" => T("Infinitely many solutions", "無限多解", "無数の解"),
                 "inconsistent" => T("No solution", "無解", "解なし"),
-                _ => T("Least-squares solution", "最小平方解", "最小二乗解")
+                "least-squares" => T("Least-squares solution", "最小平方解", "最小二乗解"),
+                _ => result.Status   // a status without a translation is shown as Core writes it
             }));
         }
         if (statistics is null && result.RelativeResidual is double residual)
@@ -697,8 +698,7 @@ public sealed partial class MainWindow : Window
                 frame.GotFocus += (_, _) => SelectOutput(index);
             }
             StudioVisuals.Place(outputs, (FrameworkElement?)frame ?? block, outputIndex, 0);
-            bool scalarResult = resultOperation is "trace" or "determinant" or "rank" or "condition" or
-                "norm" or "norm-frobenius" or "norm-1" or "norm-2" or "norm-inf" or "dot" or "length" or "angle";
+            bool scalarResult = MatrixEngine.IsScalarOutput(resultOperation, item);
             var caption = StudioVisuals.Caption(scalarResult ? T("Scalar", "純量", "スカラー")
                 : OutputName(item.Name) + $"   {item.Cells.Length} × {item.Cells[0].Length}");
             caption.VerticalAlignment = VerticalAlignment.Center;

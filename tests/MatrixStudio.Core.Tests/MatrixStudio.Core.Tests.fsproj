@@ -9,6 +9,7 @@
     <Compile Include="BareissTests.fs" />
     <Compile Include="ExactFormatTests.fs" />
     <Compile Include="InverseTests.fs" />
+    <Compile Include="LuTests.fs" />
     <Compile Include="LatexFormatTests.fs" />
     <Compile Include="LatexStepsTests.fs" />
     <PackageReference Include="MSTest" Version="4.5.3" />

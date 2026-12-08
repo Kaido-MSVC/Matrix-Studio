@@ -50,9 +50,18 @@ type LatexFormat private () =
     static let periodic = Regex(@"^([+-]?)([0-9]+)\.([0-9]*)\(([0-9]+)\)$", options)
     static let complex = Regex($"^({number})([+-])({unsigned})i$", options)
     static let operations = Collections.Generic.HashSet<string>(MatrixEngine.Operations, StringComparer.Ordinal)
-    static let scalarOperations =
-        set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
-              "dot"; "length"; "angle" ]
+
+    /// The LaTeX of each output name Core writes (besides "result", which has none), and the start of its comment
+    /// line (before the size) when that is not "<LaTeX>: ". Only these names can be written: the table is the
+    /// whitelist.
+    static let outputNames =
+        dict [ "solution", ("x", None)
+               "null-space", ("N", Some "N: null-space basis, ")
+               "Σ", ("\\Sigma", None)
+               "Vᵀ", ("V^{\\mathsf{T}}", None)
+               "λ", ("\\lambda", None)
+               "P", ("P", None); "L", ("L", None); "U", ("U", None); "Q", ("Q", None); "R", ("R", None)
+               "V", ("V", None); "A", ("A", None); "B", ("B", None) ]
 
     static let version =
         let v = typeof<LatexFormat>.Assembly.GetName().Version
@@ -102,16 +111,14 @@ type LatexFormat private () =
             $"{sign}{imaginary}{unit}"
         else $"{real} {m.Groups[2].Value} {imaginary}{unit}"
 
+    /// The LaTeX name of an output and the start of its comment line ("result": no name, "result: ").
     static let name (output: string) =
-        match output with
-        | "result" -> None
-        | "solution" -> Some "x"
-        | "null-space" -> Some "N"
-        | "Σ" -> Some "\\Sigma"
-        | "Vᵀ" -> Some "V^{\\mathsf{T}}"
-        | "λ" -> Some "\\lambda"
-        | "P" | "L" | "U" | "Q" | "R" | "V" | "A" | "B" -> Some output
-        | _ -> raise (ArgumentException("The output name has no LaTeX form."))
+        if output = "result" then None, "result: "
+        else
+            let found, entry = if isNull output then false, (null, None) else outputNames.TryGetValue output
+            if not found then raise (ArgumentException("The output name has no LaTeX form."))
+            let latex, comment = entry
+            Some latex, defaultArg comment (latex + ": ")
 
     static let modeText (mode: ArithmeticMode) =
         match mode with
@@ -136,8 +143,7 @@ type LatexFormat private () =
         if shownRows = rows && shownColumns = columns then $"{rows} x {columns}"
         else $"{rows} x {columns} (shown {shownRows} x {shownColumns})"
 
-    static let isScalar operation (output: ResultMatrix) =
-        scalarOperations.Contains operation && output.Name = "result" && output.Display.Length = 1 && output.Display[0].Length = 1
+    static let isScalar operation (output: ResultMatrix) = MatrixEngine.IsScalarOutput(operation, output)
 
     /// Rows and columns shown: all of them when full, otherwise the options' limits.
     static let shownSize (cells: string array array) (o: LatexOptions) full =
@@ -179,12 +185,9 @@ type LatexFormat private () =
         if isScalar operation output then
             [ "% scalar"; LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals) ]
         else
-            let label = name output.Name
+            let label, commentLabel = name output.Name
             let shape = if full then (let r, c = size output.Display in $"{r} x {c}") else dimensions output.Display o
-            let comment =
-                match output.Name with
-                | "null-space" -> "% N: null-space basis, " + shape
-                | _ -> "% " + defaultArg label "result" + ": " + shape
+            let comment = "% " + commentLabel + shape
             let body = matrixLatex output.Display o full 0
             [ comment; (match label with Some l -> $"{l} = {body}" | None -> body) ]
 

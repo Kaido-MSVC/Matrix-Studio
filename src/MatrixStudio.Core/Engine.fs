@@ -11,7 +11,14 @@ type MatrixEngine private () =
     static let decompositions = [| "lu"; "qr"; "cholesky"; "svd"; "eigen" |]
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project" |]
-    static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve" |]
+    static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu" |]
+    static let scalarOperations =
+        set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
+              "dot"; "length"; "angle" ]
+    // Outputs that are scalars by name, for results that mix scalars and matrices (v0.5.0: subspaces, minors,
+    // cofactor expansion, Cramer's rule). Reserved here; the operations that write them come later.
+    static let scalarNames = set [ "rank"; "nullity"; "det(A)" ]
+    static let entryName = Text.RegularExpressions.Regex(@"^[MC]\[[0-9]{1,2},[0-9]{1,2}\]$", Text.RegularExpressions.RegexOptions.CultureInvariant)
     static member BasicOperations = Array.copy basic
     static member GeneratorOperations = Array.copy generators
     static member VectorOperations = Array.copy vectors
@@ -21,6 +28,18 @@ type MatrixEngine private () =
     static member RequiresB(operation) = Array.contains operation binary
     static member RequiresA(operation) = operation = "diagonal" || not (Array.contains operation generators)
     static member SupportsExact(operation) = Array.contains operation exact
+
+    /// Whether an output of a result is a scalar, shown and written as a number alone: a 1 × 1 output that is the
+    /// "result" of a scalar operation (trace, determinant, rank, norms, condition, dot, length, angle) or carries a
+    /// scalar name (rank, nullity, det(A), M[i,j], C[i,j]).
+    static member IsScalarOutput(operation: string, output: ResultMatrix) =
+        ArgumentNullException.ThrowIfNull output
+        let display = output.Display
+        let single = not (isNull display) && display.Length = 1 && not (isNull display[0]) && display[0].Length = 1
+        single
+        && ((output.Name = "result" && not (isNull operation) && scalarOperations.Contains operation)
+            || scalarNames.Contains output.Name
+            || (not (isNull output.Name) && entryName.IsMatch output.Name))
 
     static member Calculate(request: CalculationRequest, cancellationToken: CancellationToken) =
         ArgumentNullException.ThrowIfNull request

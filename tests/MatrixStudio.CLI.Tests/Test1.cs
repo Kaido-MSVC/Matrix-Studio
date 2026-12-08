@@ -31,6 +31,32 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task ExactLu()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "0,2,1\n1,1,1\n2,1,3\n");
+            string newline = Environment.NewLine;
+            var report = await Run("lu", "--input", a, "--mode", "exact");
+            Assert.AreEqual(0, report.Code, report.Error);
+            Assert.AreEqual(string.Join(newline, "P", "0 1 0", "1 0 0", "0 0 1", "L", "1 0 0", "0 1 0", "2 -1/2 1",
+                "U", "1 1 1", "0 2 1", "0 0 3/2", "", ""), report.Output);   // the report ends with a line break, then WriteLine's
+            // Several outputs: CSV and TSV refuse them with the v0.4.0 message; a non-square matrix factors too.
+            var csv = await Run("lu", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual(4, csv.Code);
+            Assert.AreEqual("This result has 3 output matrices; CSV and TSV hold one. Use --format txt, json or latex.", csv.Error.Trim());
+            File.WriteAllText(a, "1,2,0,1\n2,4,1,4\n3,6,1,5\n");
+            var wide = await Run("lu", "--input", a, "--mode", "exact", "--format", "latex");
+            Assert.AreEqual(0, wide.Code, wide.Error);
+            foreach (string name in new[] { "P = ", "L = ", "U = " }) Assert.Contains(name + @"\begin{bmatrix}", wide.Output);
+            Assert.AreEqual(4, (await Run("lu", "--input", a)).Code, "floating point stays square only");
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ScalarExpressionAndCaret()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

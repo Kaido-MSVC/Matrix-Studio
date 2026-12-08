@@ -14,7 +14,24 @@ module internal Elimination =
     let slice rowCount columnStart columnCount (a: 'T[,]) =
         Array2D.init rowCount columnCount (fun r c -> a[r,c+columnStart])
 
-    let reduce (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (input: 'T[,]) =
+    /// What an elimination records for an LU factorization: Lower[r,k] is the multiple of pivot row k subtracted
+    /// from row r (strictly below the diagonal), Rows[r] the original row now at r. Both follow the row swaps.
+    type LuRecord<'T> = { Lower: 'T[,]; Rows: int array }
+
+    let private luRecord (zero: 'T) rows = { Lower = Array2D.create rows rows zero; Rows = Array.init rows id }
+
+    /// Swaps rows i and j of a record, the multiples found so far (columns before `found`) included.
+    let private swapRecord (record: LuRecord<'T>) i j found =
+        for k in 0 .. found - 1 do
+            let held = record.Lower[i,k]
+            record.Lower[i,k] <- record.Lower[j,k]
+            record.Lower[j,k] <- held
+        let held = record.Rows[i]
+        record.Rows[i] <- record.Rows[j]
+        record.Rows[j] <- held
+
+    /// Textbook elimination; with lu (forward elimination only) it also records the multiples and row swaps.
+    let private reduceRecording (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (lu: LuRecord<'T> option) (input: 'T[,]) =
         let a = Array2D.copy input
         let rows, columns = a.GetLength 0, a.GetLength 1
         let pivots = ResizeArray<int>()
@@ -36,6 +53,7 @@ module internal Elimination =
                             a[pivotRow,j] <- a[candidate,j]
                             a[candidate,j] <- previous
                         swaps <- swaps + 1
+                        lu |> Option.iter (fun record -> swapRecord record pivotRow candidate pivotRow)
                         trace.Record($"R{pivotRow+1} ↔ R{candidate+1}", a, StepKind.SwapRows, pivotRow + 1, candidate + 1, 0, null, split)
                     let pivot = a[pivotRow,c]
                     if reduced then
@@ -51,6 +69,7 @@ module internal Elimination =
                             for j in 0 .. columns - 1 do
                                 a[r,j] <- field.Subtract a[r,j] (field.Multiply factor a[pivotRow,j])
                             a[r,c] <- field.Zero
+                            lu |> Option.iter (fun record -> record.Lower[r,pivotRow] <- factor)
                             if trace.CanRecord then
                                 let multiple = field.Format factor
                                 trace.Record($"R{r+1} ← R{r+1} − ({multiple}) × R{pivotRow+1}", a,
@@ -59,11 +78,16 @@ module internal Elimination =
                     pivotRow <- pivotRow + 1
         a, pivots.ToArray(), swaps
 
+    let reduce (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (input: 'T[,]) =
+        reduceRecording field trace reduced cutoff coefficientColumns None input
+
     /// State after fraction-free elimination: integer rows, pivot columns, the pivot value of each step, the factor
-    /// each row was scaled by (after swaps) and the swap count.
+    /// each row was scaled by (after swaps) and the swap count. Lu (only when asked for): Lower[r,k] holds the
+    /// integer entry of row r in the pivot column of step k just before that step, the numerator of the LU
+    /// multiple; it and Rows follow the row swaps.
     type Fractionless =
         { Values: BigInteger[,]; Pivots: int array; PivotValues: BigInteger array; Scale: BigInteger array
-          Swaps: int; Reduced: bool }
+          Swaps: int; Reduced: bool; Lu: LuRecord<BigInteger> option }
 
     /// Raised inside fractionFree when the integers grow past the limit (or, defensively, a division is not exact).
     exception private Abandon
@@ -90,8 +114,10 @@ module internal Elimination =
     /// (pivot · a[i,j] − a[i,c] · a[k,j]) / previous pivot, an exact integer division, for the rows below the pivot
     /// (and, when reduced, the rows above: fraction-free Gauss–Jordan). None when an integer would exceed
     /// 16,384 bits: the caller then repeats the work with `reduce`, which decides success or the usual error.
-    let fractionFree reduced coefficientColumns (token: CancellationToken) (input: Rational[,]) =
+    /// With recordLu (forward elimination only) the state also carries the LU multiples (Fractionless.Lu).
+    let private fractionFreeRecording reduced coefficientColumns recordLu (token: CancellationToken) (input: Rational[,]) =
         let rows, columns = input.GetLength 0, input.GetLength 1
+        let lu = if recordLu then Some (luRecord BigInteger.Zero rows) else None
         try
             let m = Array2D.zeroCreate<BigInteger> rows columns
             let scale = Array.zeroCreate<BigInteger> rows
@@ -124,6 +150,9 @@ module internal Elimination =
                             scale[pivotRow] <- scale[candidate]
                             scale[candidate] <- held
                             swaps <- swaps + 1
+                            lu |> Option.iter (fun record -> swapRecord record pivotRow candidate pivotRow)
+                        lu |> Option.iter (fun record ->
+                            for r in pivotRow + 1 .. rows - 1 do record.Lower[r,pivotRow] <- m[r,c])
                         let pivot = m[pivotRow,c]
                         let divisor = previous
                         let currentRow = pivotRow
@@ -164,8 +193,12 @@ module internal Elimination =
                         pivotValues.Add(pivot)
                         pivotRow <- pivotRow + 1
             Some { Values = m; Pivots = pivots.ToArray(); PivotValues = pivotValues.ToArray(); Scale = scale
-                   Swaps = swaps; Reduced = reduced }
+                   Swaps = swaps; Reduced = reduced; Lu = lu }
         with Abandon -> None
+
+    /// Bareiss elimination as described at fractionFreeRecording, without the LU record (Fractionless.Lu = None).
+    let fractionFree reduced coefficientColumns (token: CancellationToken) (input: Rational[,]) =
+        fractionFreeRecording reduced coefficientColumns false token input
 
     /// The rational matrix `reduce` would have produced. Bareiss row i equals the textbook row times its scale and
     /// times the pivot of the last step that updated it (the step before its own pivot, or the last step for the
@@ -236,17 +269,97 @@ module internal Elimination =
                 basis[pivots[r],j] <- field.Subtract field.Zero reduced[r,free[j]]
         particular, basis
 
-    let exact (request: CalculationRequest) (token: CancellationToken) =
-        // One function object for Format and Pretty, so Limits.output formats each value once.
+    /// The exact field. One function object for Format and Pretty, so Limits.output formats each value once.
+    let rationalField: Field<Rational> =
         let text: Rational -> string = fun value -> value.ToString()
-        let field: Field<Rational> =
-            { Zero = Rational.Zero; One = Rational.One
-              Add = fun a b -> Rational.Add(a,b)
-              Subtract = fun a b -> Rational.Subtract(a,b)
-              Multiply = fun a b -> Rational.Multiply(a,b)
-              Divide = fun a b -> Rational.Divide(a,b)
-              Score = fun a -> if a.IsZero then 0.0 else 1.0
-              Format = text; Pretty = text }
+        { Zero = Rational.Zero; One = Rational.One
+          Add = fun a b -> Rational.Add(a,b)
+          Subtract = fun a b -> Rational.Subtract(a,b)
+          Multiply = fun a b -> Rational.Multiply(a,b)
+          Divide = fun a b -> Rational.Divide(a,b)
+          Score = fun a -> if a.IsZero then 0.0 else 1.0
+          Format = text; Pretty = text }
+
+    // Exact elimination as every exact operation uses it. Shown steps (up to 256 cells, the most a snapshot holds)
+    // use the textbook elimination, so they match v0.2.0. Otherwise the fraction-free path computes the same result
+    // faster; it gives way to the textbook path when its integers exceed 16,384 bits, so whatever v0.2.0 could
+    // calculate still calculates. The token is the one the trace was made with.
+
+    /// Whether the textbook elimination (with its steps) is used for x.
+    let textbook showSteps (x: Rational[,]) = showSteps && x.Length <= 256
+
+    /// The fraction-free elimination of x, or None when the textbook path must be taken (steps shown, or integers
+    /// over 16,384 bits). With steps on and x over 256 cells the "Start" record only adds the v0.2.0
+    /// "Step limit reached" warning.
+    let fast (trace: Trace<Rational>) showSteps (token: CancellationToken) reduced coefficientColumns (x: Rational[,]) =
+        if textbook showSteps x then None
+        else
+            trace.Record("Start", x)
+            fractionFree reduced coefficientColumns token x
+
+    /// REF or RREF of x (columns 0 .. coefficientColumns − 1): the rational matrix, its pivot columns and swap count.
+    let eliminate (field: Field<Rational>) (trace: Trace<Rational>) showSteps (token: CancellationToken) reduced coefficientColumns (x: Rational[,]) =
+        match fast trace showSteps token reduced coefficientColumns x with
+        | Some state -> fractionFreeMatrix state, state.Pivots, state.Swaps
+        | None -> reduce field trace reduced 0.0 coefficientColumns x
+
+    /// The inverse of a square x; "The matrix is singular." otherwise.
+    let invert (field: Field<Rational>) (trace: Trace<Rational>) showSteps (token: CancellationToken) (x: Rational[,]) =
+        let n = x.GetLength 0
+        Limits.square n (x.GetLength 1)
+        let augmented = augment x (identity field n)
+        let textbookInverse () =
+            let reduced, pivot, _ = reduce field trace true 0.0 n augmented
+            if pivot.Length <> n then Limits.fail "The matrix is singular."
+            slice n n n reduced
+        if textbook showSteps augmented then textbookInverse ()
+        else
+            trace.Record("Start", augmented)
+            match fractionFreeInverse token augmented with
+            | Some (Some inverse) -> inverse
+            | Some None -> Limits.fail "The matrix is singular."
+            | None -> textbookInverse ()
+
+    /// PA = LU of an m × n exact matrix: P the m × m permutation of the row swaps, L unit lower triangular m × m
+    /// (the multiples of the elimination), U the row echelon form. The pivot is the first non-zero entry of each
+    /// column, as in REF; a column without one is skipped, so singular and non-square matrices factor too. The
+    /// fraction-free path gives U as fractionFreeMatrix does and each multiple as
+    /// Lower[i,k]·Scale[k] / (PivotValues[k]·Scale[i]); with useFractionFree false (tests) or when its integers
+    /// exceed 16,384 bits the textbook elimination is used, which gives the same factors. With steps on, the
+    /// elimination steps are followed by snapshots of L and P (the last working matrix is U).
+    let luFactors (field: Field<Rational>) (trace: Trace<Rational>) showSteps (token: CancellationToken) useFractionFree (x: Rational[,]) =
+        let m, n = x.GetLength 0, x.GetLength 1
+        let fromFractionFree =
+            if not useFractionFree || textbook showSteps x then None
+            else
+                trace.Record("Start", x)
+                fractionFreeRecording false n true token x
+        let rows, lower, upper =
+            match fromFractionFree with
+            | Some ({ Lu = Some record } as state) ->
+                let lower = identity field m
+                let steps = state.Pivots.Length
+                for i in 1 .. m - 1 do
+                    for k in 0 .. min (i - 1) (steps - 1) do
+                        let numerator = record.Lower[i,k]
+                        if not numerator.IsZero then
+                            lower[i,k] <- Rational.Create(numerator * state.Scale[k], state.PivotValues[k] * state.Scale[i])
+                record.Rows, lower, fractionFreeMatrix state
+            | _ ->
+                let record = luRecord field.Zero m
+                let upper, _, _ = reduceRecording field trace false 0.0 n (Some record) x
+                let lower = record.Lower
+                for i in 0 .. m - 1 do lower[i,i] <- field.One
+                record.Rows, lower, upper
+        let permutation = Array2D.init m m (fun r c -> if rows[r] = c then field.One else field.Zero)
+        token.ThrowIfCancellationRequested()
+        if trace.CanRecord then
+            trace.Record("L", lower)
+            trace.Record("P", permutation)
+        permutation, lower, upper
+
+    let exact (request: CalculationRequest) (token: CancellationToken) =
+        let field = rationalField
         let trace = Trace(field, request.ShowSteps, token)
         let output name = Limits.output name field.Format field.Pretty
         let result status outputs = CalculationResult(outputs, trace.Steps, status, Nullable(), trace.Warnings)
@@ -274,34 +387,9 @@ module internal Elimination =
                         trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data, StepKind.ProductCell, r + 1, 0, c + 1, null, 0)
             if request.ShowSteps && data.Length > 256 then trace.Record("Result", data)
             data
-        // Shown steps (up to 256 cells, the most a snapshot holds) use the textbook elimination, so they match
-        // v0.2.0. Otherwise the fraction-free path computes the same result faster; it gives way to the textbook
-        // path when its integers exceed 16,384 bits, so whatever v0.2.0 could calculate still calculates.
-        let textbook (x: Rational[,]) = request.ShowSteps && x.Length <= 256
-        let fast reduced coefficientColumns (x: Rational[,]) =
-            if textbook x then None
-            else
-                trace.Record("Start", x)   // with steps on this only adds the v0.2.0 "Step limit reached" warning
-                fractionFree reduced coefficientColumns token x
-        let eliminate reduced coefficientColumns (x: Rational[,]) =
-            match fast reduced coefficientColumns x with
-            | Some state -> fractionFreeMatrix state, state.Pivots, state.Swaps
-            | None -> reduce field trace reduced 0.0 coefficientColumns x
-        let invert (x: Rational[,]) =
-            let n = x.GetLength 0
-            Limits.square n (x.GetLength 1)
-            let augmented = augment x (identity field n)
-            let textbookInverse () =
-                let reduced, pivot, _ = reduce field trace true 0.0 n augmented
-                if pivot.Length <> n then Limits.fail "The matrix is singular."
-                slice n n n reduced
-            if textbook augmented then textbookInverse ()
-            else
-                trace.Record("Start", augmented)
-                match fractionFreeInverse token augmented with
-                | Some (Some inverse) -> inverse
-                | Some None -> Limits.fail "The matrix is singular."
-                | None -> textbookInverse ()
+        let fast = fast trace request.ShowSteps token
+        let eliminate = eliminate field trace request.ShowSteps token
+        let invert = invert field trace request.ShowSteps token
         let scalar value = result "" [| output "result" (array2D [[value]]) |]
         let matrix value = result "" [| output "result" value |]
         match request.Operation with
@@ -364,4 +452,7 @@ module internal Elimination =
                 let particular, basis = solutions field m pivots columns (y.GetLength 1)
                 if basis.GetLength 1 = 0 then result "unique" [| output "solution" particular |]
                 else result "infinite" [| output "solution" particular; output "null-space" basis |]
+        | "lu" ->
+            let p, l, u = luFactors field trace request.ShowSteps token true a.Value
+            result "" [| output "P" p; output "L" l; output "U" u |]
         | _ -> Limits.fail "This operation is unavailable in exact mode."
