@@ -73,7 +73,16 @@ type LatexFormat private () =
                "basis", ("\\mathcal{B}", None)
                "pivot-columns", ("p", Some "p: pivot columns (1-based), ")
                "[v]_B", ("[\\mathbf{v}]_{\\mathcal{B}}", None)
-               "P(B→C)", ("P_{\\mathcal{B} \\to \\mathcal{C}}", None) ]
+               "P(B→C)", ("P_{\\mathcal{B} \\to \\mathcal{C}}", None)
+               // v0.5.0 minors, cofactors and Cramer's rule; M[i,j] and C[i,j] are matched by entryName below.
+               "cofactors", ("C", Some "C: cofactor matrix, ")
+               "adj(A)", ("\\operatorname{adj}(A)", None)
+               "det(A)", ("\\det(A)", None)
+               "det(A_i)", ("D", Some "D: det(A_1), ..., det(A_n), ")
+               "terms", ("t", Some "t: terms a_{ij} C_{ij} of the expansion, ") ]
+
+    /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
+    static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
 
     static let version =
         let v = typeof<LatexFormat>.Assembly.GetName().Version
@@ -128,9 +137,14 @@ type LatexFormat private () =
         if output = "result" then None, "result: "
         else
             let found, entry = if isNull output then false, (null, None) else outputNames.TryGetValue output
-            if not found then raise (ArgumentException("The output name has no LaTeX form."))
-            let latex, comment = entry
-            Some latex, defaultArg comment (latex + ": ")
+            let entryMatch = if found || isNull output then null else entryName.Match output
+            if found then
+                let latex, comment = entry
+                Some latex, defaultArg comment (latex + ": ")
+            elif not (isNull entryMatch) && entryMatch.Success then
+                let latex = $"{entryMatch.Groups[1].Value}_{{{entryMatch.Groups[2].Value},{entryMatch.Groups[3].Value}}}"
+                Some latex, latex + ": "
+            else raise (ArgumentException("The output name has no LaTeX form."))
 
     static let modeText (mode: ArithmeticMode) =
         match mode with

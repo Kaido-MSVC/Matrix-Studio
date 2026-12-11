@@ -19,10 +19,18 @@
   - 浮點模式以 RREF ＋容許誤差判斷秩，並用奇異值交叉檢查，兩者不一致或向量接近相依時發出警告；`subspaces`、`extend-basis` 每軸上限 1,000。
   - 顯示步驟沿用 RREF 的步驟；`subspaces` 另外附上 Aᵀ 與 RREF(Aᵀ) 兩個快照。LaTeX 輸出支援新的輸出名稱，秩與零度寫成 `\operatorname{rank}(A) = 2`。
 
+- **子行列式、餘因子、伴隨矩陣與 Cramer 法則**（CLI 已可使用，GUI 於後續階段加入），精確與浮點模式都支援：
+  - `minor`：子行列式 M[i,j] 與餘因子 C[i,j]（CLI `--entry I,J`，從 1 開始）。
+  - `cofactor-matrix`、`adjugate`：餘因子矩陣與伴隨矩陣，奇異矩陣也適用。精確模式下，可逆矩陣沿用反矩陣的分數消去結果，秩 n − 1 用 α·x·yᵀ 公式，秩 ≤ n − 2 為零矩陣。
+  - `cofactor-expansion`：沿第 i 列或第 j 行展開（CLI `--expand row:I` 或 `column:J`），輸出 det(A) 與每一項 aᵢⱼCᵢⱼ。精確模式的各項由伴隨矩陣求得（奇異矩陣也適用），總和會與消去得到的行列式交叉檢查；浮點模式逐一計算子行列式。
+  - `cramer`：Cramer 法則，輸出 det(A)、各 det(Aᵢ) 與解。b 只接受單一行；det(A) = 0 時回報錯誤並建議改用解方程。
+  - 浮點模式上限 64 × 64，行列式以 LU 計算；矩陣病態時發出警告，Cramer 另外回報相對殘差。
+  - LaTeX 輸出支援新的名稱，例如 `M_{1,2} = -2`、`\det(A) = -1`、`\operatorname{adj}(A)`。
+
 ### 改進
 
 - 新增 `tests/Compare-Baseline.ps1`：以 CLI 產生既有運算的輸出（v0.4.0 的 60 項精確輸出、步驟報告、LaTeX 片段與報告、浮點 LU），並與基準比對 SHA-256。
-- 新增 `tests/Measure-Spaces.ps1`：量測 v0.5.0 新增的精確運算（LU、子空間）。
+- 新增 `tests/Measure-Spaces.ps1`：量測 v0.5.0 新增的精確運算（LU、子空間、伴隨矩陣、餘因子展開、Cramer 法則）。
 - 結果中的 `Status` 若沒有對應的翻譯，GUI 直接顯示原始狀態，不再一律顯示「最小平方解」。
 - 更新依賴套件：FSharp.Core 11.0.101 → 11.0.102；Windows App SDK（WinUI、DWrite 及傳遞相依的 Base、Foundation、InteractiveExperiences）2.7.0 → 2.7.2；Microsoft.Windows.SDK.BuildTools 10.0.28000.2957 → 10.0.28000.3231。Math.NET Numerics 5.0.0、MSTest 4.5.3、WiX 7.0.1 已是最新穩定版，維持不變。
 

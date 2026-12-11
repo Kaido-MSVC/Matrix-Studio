@@ -10,6 +10,7 @@
     <Compile Include="Elimination.fs" />
     <Compile Include="Numeric.fs" />
     <Compile Include="Spaces.fs" />
+    <Compile Include="Cofactors.fs" />
     <Compile Include="Engine.fs" />
     <Compile Include="MatrixFiles.fs" />
     <Compile Include="LatexFormat.fs" />

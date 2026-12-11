@@ -222,7 +222,9 @@ module internal Elimination =
     /// last pivot (the determinant of the row-scaled, row-swapped A), Y = d·A⁻¹ is an integer matrix, and each
     /// d·r − Σ U[i,k]·Y[k] is exactly U[i,i]·Y[i]; one reduction per entry at the end. Some None for a singular
     /// matrix, None when an integer would exceed 16,384 bits (the caller then uses the textbook path).
-    let fractionFreeInverse (token: CancellationToken) (augmented: Rational[,]) =
+    /// The work of fractionFreeInverse: the elimination state and Y = d·A⁻¹; with buildInverse also A⁻¹ itself
+    /// (built column by column inside the parallel loop, as v0.4.0 did), otherwise null in its place.
+    let private fractionFreeInverseParts buildInverse (token: CancellationToken) (augmented: Rational[,]) =
         let n = augmented.GetLength 0
         match fractionFree false n token augmented with
         | None -> None
@@ -231,7 +233,7 @@ module internal Elimination =
             let m = state.Values
             let d = state.PivotValues[n - 1]
             let y = Array2D.zeroCreate<BigInteger> n n
-            let inverse = Array2D.zeroCreate<Rational> n n
+            let inverse = if buildInverse then Array2D.zeroCreate<Rational> n n else null
             let abandoned = ref false
             // The columns are independent: exact arithmetic gives the same result in any order. Nothing is thrown
             // inside the loop (it would arrive wrapped in AggregateException); cancellation is checked after it.
@@ -245,13 +247,31 @@ module internal Elimination =
                             if not u.IsZero then sum <- sum - u * y[k,j]
                         y[i,j] <- divideExactly sum m[i,i]
                         i <- i - 1
-                    if i < 0 then
+                    if i < 0 && buildInverse then
                         for r in 0 .. n - 1 do inverse[r,j] <- Rational.Create(y[r,j], d)
                 with Abandon ->
                     abandoned.Value <- true
                     loop.Stop()) |> ignore
             token.ThrowIfCancellationRequested()
-            if abandoned.Value then None else Some (Some inverse)
+            if abandoned.Value then None else Some (Some (state, y, inverse))
+
+    let fractionFreeInverse (token: CancellationToken) (augmented: Rational[,]) =
+        match fractionFreeInverseParts true token augmented with
+        | None -> None
+        | Some None -> Some None
+        | Some (Some (_, _, inverse)) -> Some (Some inverse)
+
+    /// adj(A) = det(A)·A⁻¹ of an invertible A from the same work as fractionFreeInverse ([A | I] augmented). With d
+    /// the last pivot, d = ±det(A)·Π Scale (row swaps, row scales), so adj(A) = ±Y ÷ Π Scale: no second
+    /// elimination. Some None for a singular matrix, None when an integer would exceed 16,384 bits.
+    let fractionFreeAdjugate (token: CancellationToken) (augmented: Rational[,]) =
+        match fractionFreeInverseParts false token augmented with
+        | None -> None
+        | Some None -> Some None
+        | Some (Some (state, y, _)) ->
+            let sign = if state.Swaps % 2 = 0 then BigInteger.One else BigInteger.MinusOne
+            let scale = Array.fold (fun p s -> p * s) BigInteger.One state.Scale
+            Some (Some (Array2D.init (y.GetLength 0) (y.GetLength 1) (fun r c -> Rational.Create(sign * y[r,c], scale))))
 
     let identity field order =
         Array2D.init order order (fun r c -> if r = c then field.One else field.Zero)

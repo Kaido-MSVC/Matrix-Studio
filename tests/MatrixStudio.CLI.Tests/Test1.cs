@@ -53,6 +53,31 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task MinorAndExpansionOptions()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "2,1,1\n1,3,2\n1,0,0\n");
+            string newline = Environment.NewLine;
+            var minor = await Run("minor", "--input", a, "--mode", "exact", "--entry", "1,2");
+            Assert.AreEqual(0, minor.Code, minor.Error);
+            Assert.AreEqual(string.Join(newline, "M[1,2]", "-2", "C[1,2]", "2", "", ""), minor.Output);
+            var column = await Run("cofactor-expansion", "--input", a, "--mode", "exact", "--expand", "column:3");
+            Assert.AreEqual(0, column.Code, column.Error);
+            Assert.AreEqual(string.Join(newline, "det(A)", "-1", "terms", "-3", "2", "0", "", ""), column.Output);
+            // A malformed value is a usage error (2); a value outside the matrix is Core's error (4).
+            foreach (var bad in new[] { "1x2", "1,", ",2", "-1,2", "1,2,3" })
+                Assert.AreEqual(2, (await Run("minor", "--input", a, "--entry", bad)).Code, bad);
+            foreach (var bad in new[] { "row", "diagonal:1", "row:x", "column:-1" })
+                Assert.AreEqual(2, (await Run("cofactor-expansion", "--input", a, "--expand", bad)).Code, bad);
+            Assert.AreEqual(4, (await Run("minor", "--input", a, "--entry", "4,1")).Code);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactLu()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

@@ -27,6 +27,12 @@ type CalculationRequest() =
     /// Exact mode: write the bases of N(A), N(Aᵀ) and R(A) and the dependence coefficients as coprime integer
     /// vectors (each scaled by the LCM of its denominators, then divided by the GCD). Ignored in floating point.
     member val IntegerBasis = false with get, set
+    /// minor: the 1-based row i and column j of M[i,j] and C[i,j].
+    member val MinorRow = 1 with get, set
+    member val MinorColumn = 1 with get, set
+    /// cofactor-expansion: along column ExpansionIndex when true, else along row ExpansionIndex (1-based).
+    member val ExpandAlongColumn = false with get, set
+    member val ExpansionIndex = 1 with get, set
 
 type ResultMatrix internal (name: string, cells: string array array, display: string array array, canReuse: bool) =
     member _.Name = name

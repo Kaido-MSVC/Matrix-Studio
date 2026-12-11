@@ -56,6 +56,13 @@ let private help () =
     printfn "  --integer-basis   exact mode: N(A), N(A^T), R(A) and dependence coefficients as integer vectors."
     printfn "  Floating point checks the elimination rank against the singular values (--tolerance);"
     printfn "  subspaces and extend-basis accept up to 1,000 rows and columns."
+    printfn "Cofactors and Cramer's rule"
+    printfn "  minor --entry I,J writes M[I,J] and C[I,J] (row and column from 1; default 1,1)."
+    printfn "  cofactor-matrix and adjugate take any square A (rank n - 1 and lower included)."
+    printfn "  cofactor-expansion --expand row:I | column:J (default row:1) writes det(A) and the terms"
+    printfn "  a_ij C_ij. cramer: B is the right-hand side b (one column); det(A) must be non-zero;"
+    printfn "  writes det(A), det(A_i) and the solution. Floating point: up to 64 x 64, determinants by"
+    printfn "  LU, unstable for ill-conditioned matrices (use exact mode for exact values)."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
 
 /// Columns a character takes in a console: 2 for East Asian wide and full-width forms.
@@ -81,7 +88,7 @@ let private printError (error: exn) =
 
 let private parseArguments (args: string array) =
     let flags = set ["--steps"; "--report"; "--force"; "--latex-document"; "--integer-basis"]
-    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"; "--latex-env"]
+    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"; "--latex-env"; "--entry"; "--expand"]
     let options = Dictionary<string,string>(StringComparer.Ordinal)
     let mutable index = 0
     while index < args.Length do
@@ -148,6 +155,24 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
     let minValue = realOption "--min" "0"
     let maxValue = realOption "--max" "1"
     let seed = if has "--seed" then Nullable(intOption "--seed" "0") else Nullable()
+    // --entry I,J (minor) and --expand row:I | column:J (cofactor-expansion), 1-based; the range is Core's to check.
+    let positive key (text: string) =
+        match Int32.TryParse(text, NumberStyles.None, culture) with
+        | true, value -> value
+        | _ -> invalidArg key "Expected a positive integer."
+    let minorRow, minorColumn =
+        if not (has "--entry") then 1, 1
+        else
+            match (get "--entry" "").Split(',') with
+            | [| i; j |] -> positive "--entry" i, positive "--entry" j
+            | _ -> invalidArg "--entry" "Expected I,J (row and column, from 1)."
+    let alongColumn, expansionIndex =
+        if not (has "--expand") then false, 1
+        else
+            match (get "--expand" "").Split(':') with
+            | [| "row"; i |] -> false, positive "--expand" i
+            | [| "column"; j |] -> true, positive "--expand" j
+            | _ -> invalidArg "--expand" "Expected row:I or column:J (from 1)."
     let requiresA, requiresB = MatrixEngine.RequiresA(operation), MatrixEngine.RequiresB(operation)
     let comparePath path1 path2 =
         String.Equals(Path.GetFullPath(path1), Path.GetFullPath(path2), StringComparison.OrdinalIgnoreCase)
@@ -203,7 +228,8 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                 CalculationRequest(Operation = operation, Mode = mode, A = load ap, B = load bp, Precision = precision,
                     Tolerance = tolerance, Scalar = scalar, Exponent = exponent, Rows = rows, Columns = columns,
                     Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps",
-                    IntegerBasis = has "--integer-basis")
+                    IntegerBasis = has "--integer-basis", MinorRow = minorRow, MinorColumn = minorColumn,
+                    ExpandAlongColumn = alongColumn, ExpansionIndex = expansionIndex)
             let result = MatrixEngine.Calculate(request, token)
             let content =
                 if format = "latex" then
