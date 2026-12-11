@@ -63,6 +63,9 @@ let private help () =
     printfn "  a_ij C_ij. cramer: B is the right-hand side b (one column); det(A) must be non-zero;"
     printfn "  writes det(A), det(A_i) and the solution. Floating point: up to 64 x 64, determinants by"
     printfn "  LU, unstable for ill-conditioned matrices (use exact mode for exact values)."
+    printfn "LU decomposition"
+    printfn "  lu writes P, L and U with PA = LU. Floating point: square A, partial pivoting. Exact mode:"
+    printfn "  any m x n A, the first non-zero entry as pivot, so P can differ from floating point."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
 
 /// Columns a character takes in a console: 2 for East Asian wide and full-width forms.

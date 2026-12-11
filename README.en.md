@@ -1,10 +1,10 @@
-# Matrix Studio v0.4.0
+# Matrix Studio v0.5.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.4.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.4.0)
+[Download v0.5.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.5.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.4.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.3.0 or earlier, run the v0.4.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v0.5.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.4.0 or earlier, run the v0.5.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -20,8 +20,13 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 Use the dimension button on a matrix to resize it. Navigate cells with the arrow keys, Tab, or Enter. Hold Shift and use the arrow keys to select a rectangular range. Paste starts at the upper-left cell of the selection and can grow the matrix. A workspace file saves A and B, the arithmetic mode, the operation, and its parameters. You can inspect steps, send results back to A or B, export reports, and revisit results from the current session.
 
 - Matrix operations include arithmetic, scalar multiplication and division, powers, transpose, inverse, pseudoinverse, determinant, rank, trace, norms, condition number, and Hadamard and Kronecker products. Generate zero, ones, identity, diagonal, random, symmetric, triangular, and Hilbert matrices.
-- Vector operations include addition, subtraction, scaling, dot products, outer products, cross products, length, normalization, angles, projection, and orthogonalization.
-- Equation operations include general solving, Gaussian elimination, Gauss–Jordan elimination, REF, RREF, and least squares. Decompositions include LU, QR, Cholesky, SVD, and eigendecomposition.
+- The matrix workspace also has minors and cofactors (row i, column j), the cofactor matrix, the adjugate, and cofactor expansion along any row or column (with every term aᵢⱼCᵢⱼ).
+- The "Vectors and vector spaces" page covers vector addition, subtraction, scaling, dot products, outer products, cross products, length, normalization, angles, projection, and orthogonalization, and the study of a set of vectors (each column of A is one vector):
+  - The four fundamental subspaces: rank, nullity, and bases of the column space C(A), row space R(A), null space N(A), and left null space N(Aᵀ) in one result; or the null space alone.
+  - Linear independence (with the coefficients when dependent), whether v is in the span (with the coefficients when it is), a basis of the vectors' span, and extending the vectors to a basis of ℝⁿ.
+  - The coordinate vector [v]_B and the change-of-basis matrix P(B→C), with [x]_C = P[x]_B.
+- Equation operations include general solving, Gaussian elimination, Gauss–Jordan elimination, REF, RREF, least squares, and Cramer's rule (for teaching; square A with det(A) ≠ 0 only). Decompositions include LU, QR, Cholesky, SVD, and eigendecomposition; exact-mode LU takes m × n matrices.
+- The new operations work in both modes and show their steps, explained in all three languages; LaTeX step reports cover them too.
 
 ### Visualization and results
 
@@ -33,6 +38,28 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - **Cancel**: the app responds as soon as you select Cancel, and the result is discarded. Until a library call that cannot be interrupted finishes in the background, a new calculation cannot start.
 
 Matrix cells, the scalar field, the fill value, and the 2D transform cells accept [expressions](#expressions) such as `2pi`, `sqrt(2)/2`, or `0.(3)`. Exact mode supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, and linear solving. Without steps, the determinant, rank, elimination, linear solving, inverse, and negative integer powers use Bareiss elimination with the rows of each step computed in parallel, with results identical to v0.2.0 cell for cell; a 64 × 64 integer inverse takes about 0.47 s (CLI, including startup). In floating point, inverses from order 128 use an LU factorization with blocked triangular solves: about 5.8 s for 1000 × 1000. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
+
+### Conventions and caveats
+
+- **Textbook bases**: C(A) takes the pivot columns of A itself; R(A) takes the nonzero rows of the RREF and is written as rows (one vector per row, while every other basis has one vector per column); N(A) sets each free variable to 1 in turn and the others to 0, and N(Aᵀ) is read from RREF(Aᵀ) the same way. An empty basis is left out of the result; the GUI notes "N(A) = {0} (the basis is empty)".
+- **Integer vectors**: in exact mode, "Integer basis vectors" (CLI `--integer-basis`) scales N(A), N(Aᵀ), R(A), and dependence coefficients to integer vectors with no common factor, for example (−1/2, 1) to (−1, 2); direction and sign are kept.
+- **Floating-point rank**: subspaces, bases, and independence find the rank by RREF with a relative tolerance, while the Rank operation uses the SVD. For a nearly rank-deficient matrix the two can differ, and a warning is shown; use exact mode or adjust the tolerance for a definite answer.
+- **Two forms of the null space**: the new Null space operation always gives the textbook form above. Floating-point Solve AX = B without steps takes its null-space basis from the SVD: orthonormal vectors that span the same space in a different form.
+- **Row swaps in LU**: floating-point LU uses partial pivoting (the largest entry in each column); exact LU takes the first nonzero entry, as by hand and in the row echelon form. P can differ for the same matrix; both satisfy PA = LU.
+- **Ill-conditioned matrices**: floating-point determinants, adjugates, cofactor expansion, and Cramer's rule are unstable for ill-conditioned matrices such as Hilbert matrices; use exact mode for exact values. Cramer's rule is for teaching; use Solve AX = B for general systems.
+- **Size and step limits**:
+
+| Operation | Exact | Floating point | Steps |
+|---|---|---|---|
+| Four fundamental subspaces, extend basis | 64 × 64 | 1,000 per axis | RREF steps, then reading the bases |
+| Null space, independence, span, basis, coordinates, change of basis | 64 × 64 | 2,000 per axis | RREF steps, then reading the result |
+| Minor and cofactor | 64 × 64 | 64 × 64 | The submatrix and its determinant |
+| Cofactor matrix, adjugate | 64 × 64 | 64 × 64 | Cell by cell up to 6 × 6 |
+| Cofactor expansion | 64 × 64 | 64 × 64 | Full recursion up to 4 × 4, one level for orders 5 to 10 |
+| Cramer's rule | 64 × 64 | 64 × 64 | Up to 16 × 16 |
+| LU decomposition | 64 × 64 (m × n) | Square, 2,000 per axis | Exact mode: REF steps, then L and P |
+
+Past a step limit only the result is shown, with a warning. All steps are also subject to the limit of 150 snapshots with up to 256 cells each.
 
 ### Repeating decimals
 
@@ -80,7 +107,7 @@ An expression combines numbers, `+ - * / ^`, parentheses, constants, and functio
 | Ctrl+O / Ctrl+S | Load / save workspace |
 | Ctrl+E | Export the selected result output (framed; click or Tab into another output to select it) |
 | Alt+L | Copy the selected result output as LaTeX |
-| Ctrl+1 … Ctrl+9, Ctrl+0 | Go to the pages in navigation order: Matrices, Vectors, Linear equations, Decompositions, 2D transform, 3D transform, Heatmap, History, Settings; Ctrl+0 opens About & licenses |
+| Ctrl+1 … Ctrl+9, Ctrl+0 | Go to the pages in navigation order: Matrices, Vectors and vector spaces, Linear equations, Decompositions, 2D transform, 3D transform, Heatmap, History, Settings; Ctrl+0 opens About & licenses |
 | Alt+1 / Alt+2 / Alt+3 | Focus matrix A / matrix B / the scalar field |
 
 Ctrl+A/C/X/Z and the matrix paste of Ctrl+V keep working inside a cell. Shortcuts that do not apply to the current page do nothing. Button ToolTips and the About page list the shortcuts.
@@ -112,13 +139,24 @@ Ctrl+0 on a plot opens About & licenses and leaves the view as it is. The 3D pag
 .\matrixstudio-cli.exe svd --input A.csv --format latex --latex-env pmatrix
 .\matrixstudio-cli.exe inverse --input A.csv --mode exact --format latex --latex-document --output inverse.tex
 .\matrixstudio-cli.exe rref --input A.csv --mode exact --steps --format latex --output rref-steps.tex
+.\matrixstudio-cli.exe subspaces --input A.csv --mode exact --integer-basis
+.\matrixstudio-cli.exe minor --input A.csv --mode exact --entry 1,2
+.\matrixstudio-cli.exe cofactor-expansion --input A.csv --mode exact --expand column:2 --steps
 ```
 
 `--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files take plain numbers only, as in v0.2.0.
 
 `--format latex` writes a LaTeX snippet; for several outputs it writes them all in order, each named. `--latex-env bmatrix|pmatrix` (default `bmatrix`) chooses the matrix environment and `--latex-document` writes a complete document instead. Both are flags, not inferred from the file extension, and have no effect with other formats. `--report` or `--steps` with `--format latex` writes a complete report document (the same as the GUI's TEX report); `--steps` adds the calculation steps, as for TXT reports. `--latex-env` and `--exact-format repeating` apply. Reports cannot be CSV or TSV.
 
+Subspace and basis operations take each column of A as one vector; for `span` and `coordinates`, B is the vector v (one column), and for `change-of-basis`, A and B are the bases B and C. `--integer-basis` applies in exact mode only. `minor` takes the position with `--entry I,J` (from 1, default `1,1`), `cofactor-expansion` the direction with `--expand row:I` or `--expand column:J` (default `row:1`), and for `cramer`, B is the right-hand side b (one column). Results with several outputs, such as `subspaces`, need TXT, JSON, or LaTeX.
+
 Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage, 3 for I/O, 4 for calculation errors, and 130 for cancellation. An inconsistent system is a valid mathematical result.
+
+## Changes from v0.4.0
+
+- The vector page is now "Vectors and vector spaces"; the page order and Ctrl+1 to Ctrl+9, Ctrl+0 are unchanged.
+- Exact-mode LU no longer requires a square matrix; see [Conventions and caveats](#conventions-and-caveats) for its row swaps. Floating-point LU is unchanged.
+- A workspace that uses a new operation is saved as version 3, which v0.4.0 cannot open; workspaces of the other operations are still saved as version 1 or 2. Workspaces from v0.2.0 to v0.4.0 all open in v0.5.0.
 
 ## Changes from v0.3.0
 
@@ -138,7 +176,7 @@ Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4
 
 - Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells. Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 and 16,384 bits per numerator or denominator.
 - A cell holds at most 10,000 characters. An expression has at most 1,000 characters and 64 levels of nesting, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
-- LU and eigendecomposition require square matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
+- Floating-point LU and eigendecomposition require square matrices; exact LU takes m × n matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
 - Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns a minimum-norm solution.
 - Trace capture stops at 150 snapshots with up to 256 cells each. Cancel discards the result at once, but a library call already in progress finishes in the background, and a new calculation cannot start until it does.
 - Matrix and workspace file I/O is limited to 32 MiB. The GUI paginates previews, summarizes results above 100,000 cells, and supports copying or exporting the full result.

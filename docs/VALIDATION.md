@@ -1,4 +1,35 @@
-# Matrix Studio v0.4.0 驗收
+# Matrix Studio 驗收
+
+## v0.5.0
+
+Windows 11 x64 組建 26200 上的 Release 建置為 0 警告、0 錯誤。137 項測試（Core 84、CLI 8、GUI 45）全部通過。
+
+- 相容性：`tests/Compare-Baseline.ps1` 以 v0.5.0 CLI 重新產生既有運算的 342 個輸出（v0.4.0 的 60 項精確輸出、TXT／JSON 步驟報告、LaTeX 片段、文件與報告、浮點 LU），與 v0.4.0 的基準比對：297 個逐位元組相同；其餘 45 個是 LaTeX 檔，只有第一行的版本註解不同（`% Matrix Studio 0.4.0` → `0.5.0`）。比對時加上 `-NormalizeVersion`，把兩邊的 `Matrix Studio x.y.z` 換成同一個字串，再要求其餘內容逐字相同；不加此參數時這 45 個檔案會列為不同。
+- 新運算：每個新運算在精確模式（含步驟）與浮點模式都有 Core 測試；精確模式顯示步驟時，逐格餘因子、展開各項與 det(Aᵢ) 都與快速演算法交叉檢查。GUI 以 `tests/MatrixStudio.GUI.Tests/Invoke-V050Smoke.ps1` 實機執行每個新運算（精確含步驟、浮點抽三個）、Alt+L、輸入檢查、第 3 版與舊版工作區及三語畫面；導覽列加寬後 `Invoke-ShortcutSmoke.ps1` 重跑通過。
+- GUI 審查：以 winui-code-review 檢視 v0.4.0 以來的 GUI 變更，沒有需要在發布前修正的項目。專案未安裝 WinUI 分析器，WUI 規則未執行。
+- 組合 Portable 的 714 檔與 MSI 的檔案（以 `msiexec /a` 解開）逐檔 SHA-256 相符。CLI-only ZIP 的聲明檔首行為 v0.5.0，附 .NET、FSharp.Core 與 Math.NET 的授權。FSharp.Core 授權檔改用 dotnet/dotnet 上游的 `src/fsharp/License.txt` 原文（條文不變）。
+- 英文 MSI：在 D 槽自訂目錄安裝 v0.4.0 MSI，以 v0.4.0 設定非預設的偏好（深色、英文、8 位有效數字、循環小數、`pmatrix`、TEX）並存一個第 2 版工作區，再以 v0.5.0 MSI 升級：保留原路徑，「應用程式」只剩一筆 Matrix Studio 0.5.0，開始功能表捷徑啟動的是 0.5.0，「關於」顯示 v0.5.0。偏好設定全部保留，v0.4.0 存的工作區照常開啟。已安裝 0.5.0 時執行 0.4.0 MSI 會被擋下（1603，「A newer version of Matrix Studio is already installed.」）。解除安裝移除檔案、資料夾、捷徑與註冊，偏好設定保留。安裝、升級、降版與解除安裝的日誌都沒有 `Config.Msi` 的 1321／2911。MSI 未簽署。
+
+### 新運算的效能（v0.5.0）
+
+以 `tests/Measure-Spaces.ps1` 量測 Portable 版（自封式 publish）的 CLI，精確模式 64 × 64，每項執行一輪，時間包含處理程序啟動，記憶體為取樣到的最高工作集。整數為 −99～99 的隨機整數，分數的分母為 1～12，Hilbert 為 1/(i+j+1)。環境為 Intel Core i5-8600K（6 核心），量測前確認 CPU 負載低於 15%。
+
+| 運算 | 整數 | 分數 | Hilbert |
+|---|---:|---:|---:|
+| LU（PLU） | 0.42 秒／49 MiB（≤ 0.5） | — | 0.63 秒／51 MiB（≤ 0.8） |
+| 四個基本子空間 | 0.51 秒／46 MiB（≤ 0.8） | — | 1.01 秒／52 MiB（≤ 2.0） |
+| 伴隨矩陣 | 0.44 秒／43 MiB（≤ 0.6） | 0.74 秒／62 MiB（≤ 0.9） | 1.08 秒／126 MiB（≤ 1.2） |
+| 餘因子展開（沿第 1 列） | 0.51 秒／49 MiB（≤ 2.0） | — | 0.99 秒／60 MiB（≤ 4.5） |
+| Cramer 法則 | 0.43 秒／45 MiB（≤ 0.8） | — | — |
+
+括號內為目標秒數，全部達成。兩項 Hilbert 目標在開發中調整過：
+
+- **LU ≤ 0.8 秒**（原訂與整數相同）：同一個 Hilbert 矩陣只做 REF 就要 0.58～0.68 秒，PLU 在 REF 之外只多記錄 L 與 P，無法低於 REF 本身；0.8 秒與 v0.4.0 Hilbert 反矩陣的目標一致。
+- **伴隨矩陣 ≤ 1.2 秒**（原訂與分數相同）：64 階 Hilbert 的伴隨矩陣每格約為 2,400 位數的整數，輸出的 JSON 約 9.4 MB，時間主要花在把大整數轉成文字，而不是計算本身。
+
+原始結果在 `artifacts/v0.5.0-dev/performance/`（不進版控）。
+
+## v0.4.0
 
 Windows 11 x64 組建 26200 上的 Release 建置為 0 警告、0 錯誤。93 項 Core、CLI 與 GUI 測試連續兩輪全部通過。
 

@@ -5,7 +5,11 @@ param(
     # A new, empty directory for the inputs, the outputs and SHA256SUMS.txt.
     [Parameter(Mandatory)][string]$OutputDirectory,
     # Optional: a directory written earlier by this script (the baseline). Every output must have the same SHA-256.
-    [string]$Baseline
+    [string]$Baseline,
+    # With -Baseline: a file whose SHA-256 differs still counts as the same when the only difference is the product
+    # version in "Matrix Studio X.Y.Z" (the LaTeX comment line). Both files are read byte for byte (Latin-1), the
+    # versions replaced by one marker, and the rest compared exactly.
+    [switch]$NormalizeVersion
 )
 
 # Regression baseline for v0.5.0: existing operations must keep their outputs, steps and reports byte for byte.
@@ -147,7 +151,21 @@ if ($Baseline) {
     foreach ($line in $sums) { $hash, $name = $line -split '  ', 2; $actual[$name] = $hash }
     $different = @($expected.Keys | Where-Object { $actual[$_] -ne $expected[$_] } | Sort-Object)
     $extra = @($actual.Keys | Where-Object { -not $expected.ContainsKey($_) } | Sort-Object)
-    "Compared $($expected.Count) files: $($expected.Count - $different.Count) identical, $($different.Count) different or missing, $($extra.Count) not in the baseline."
+    $versionOnly = @()
+    if ($NormalizeVersion) {
+        $latin1 = [Text.Encoding]::Latin1
+        $pattern = 'Matrix Studio \d+\.\d+\.\d+'
+        function Read-Normalized([string]$Path) { $latin1.GetString([IO.File]::ReadAllBytes($Path)) -replace $pattern, 'Matrix Studio <version>' }
+        $versionOnly = @($different | Where-Object {
+            $old = Join-Path $Baseline "outputs/$_"; $new = Join-Path $outputs $_
+            (Test-Path -LiteralPath $old) -and (Test-Path -LiteralPath $new) -and
+                (Read-Normalized $old) -ceq (Read-Normalized $new) })
+        $different = @($different | Where-Object { $_ -notin $versionOnly })
+    }
+    $same = $expected.Count - $different.Count - $versionOnly.Count
+    $normalized = if ($NormalizeVersion) { " ($($versionOnly.Count) of them identical after normalizing the version)" } else { '' }
+    "Compared $($expected.Count) files: $($expected.Count - $different.Count) identical$normalized, $($different.Count) different or missing, $($extra.Count) not in the baseline."
+    if ($NormalizeVersion) { "  byte-identical: $same; version-only differences: $($versionOnly.Count)" }
     foreach ($name in $different) { "  DIFFERENT: $name" }
     foreach ($name in $extra) { "  EXTRA: $name" }
     if ($different.Count -gt 0) { exit 1 }
