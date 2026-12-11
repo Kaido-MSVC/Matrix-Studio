@@ -23,7 +23,7 @@
         <Border x:Name="WindowShortcuts" Width="0" Height="0" KeyboardAcceleratorPlacementMode="Hidden"
                 AutomationProperties.AccessibilityView="Raw" />
         <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left"
-                        OpenPaneLength="208" CompactPaneLength="50" IsPaneOpen="True" IsSettingsVisible="False"
+                        OpenPaneLength="240" CompactPaneLength="50" IsPaneOpen="True" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsTitleBarAutoPaddingEnabled="False"
                         Background="{ThemeResource StudioPaneBrush}"
                         SelectionChanged="ChangePage">

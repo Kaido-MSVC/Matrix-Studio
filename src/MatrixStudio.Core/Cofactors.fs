@@ -323,7 +323,8 @@ module internal Cofactors =
             { Zero = 0.0; One = 1.0; Add = (+); Subtract = (-); Multiply = (*); Divide = (/)
               Score = abs; Format = format; Pretty = pretty }
         let trace = Trace(field, request.ShowSteps, token)
-        let output name = Limits.output name format pretty
+        // + 0.0 turns a negative zero into 0 in every output (C, adj(A), terms, det(A_i), the solution), not only the cofactors.
+        let output name (x: double[,]) = Limits.output name format pretty (Array2D.map (fun v -> v + 0.0) x)
         let scalar name (value: double) = output name (array2D [[value]])
         let x = Expression.readFloat "A" token request.A |> DenseMatrix.OfArray :> Matrix<double>
         let n = x.RowCount

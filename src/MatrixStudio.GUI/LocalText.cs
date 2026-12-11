@@ -67,6 +67,20 @@ internal sealed class LocalText(string language)
             "svd" => ("Singular value decomposition", "奇異值分解", "特異値分解"),
             "cholesky" => ("Cholesky decomposition", "Cholesky 分解", "コレスキー分解"),
             "eigen" => ("Eigenvalues and eigenvectors", "特徵值與特徵向量", "固有値と固有ベクトル"),
+            // v0.5.0: subspaces and bases (vector page), minors and cofactors (matrix page), Cramer's rule (equations).
+            "subspaces" => ("Four fundamental subspaces", "四個基本子空間", "四つの基本部分空間"),
+            "null-space" => ("Null space", "零空間", "零空間"),
+            "independence" => ("Linear independence", "線性獨立判定", "一次独立の判定"),
+            "span" => ("Is v in the span?", "v 是否在 span 內", "v は張る空間に含まれるか"),
+            "basis" => ("Basis of the vectors' span", "向量組的基底", "ベクトルの組が張る空間の基底"),
+            "extend-basis" => ("Extend to a basis of ℝⁿ", "擴充為 ℝⁿ 的基底", "ℝⁿ の基底に拡張"),
+            "coordinates" => ("Coordinates [v]_B", "座標向量 [v]_B", "座標ベクトル [v]_B"),
+            "change-of-basis" => ("Change of basis P(B→C)", "基底變換矩陣 P(B→C)", "基底変換行列 P(B→C)"),
+            "minor" => ("Minor and cofactor", "子行列式與餘因子", "小行列式と余因子"),
+            "cofactor-matrix" => ("Cofactor matrix", "餘因子矩陣", "余因子を並べた行列"),
+            "adjugate" => ("Adjugate", "伴隨矩陣", "余因子行列（随伴行列）"),
+            "cofactor-expansion" => ("Cofactor expansion", "餘因子展開", "余因子展開"),
+            "cramer" => ("Cramer's rule", "Cramer 法則", "クラメルの公式"),
             _ => (code, code, code)
         };
         return Get(english, chinese, japanese);

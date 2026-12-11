@@ -32,7 +32,8 @@ internal sealed class MatrixEditor : StackPanel
     private readonly ControlRow paging = new();
     private readonly Action<Exception> reportError;
     private readonly Action changed;
-    private readonly string name;
+    private string name;
+    private readonly TextBlock heading;
     private readonly string mark;
     private readonly Dictionary<(int Row, int Column), TextBox> visible = [];
     private readonly HashSet<(int Row, int Column)> invalid = [];   // visible cells the current mode cannot evaluate
@@ -50,6 +51,20 @@ internal sealed class MatrixEditor : StackPanel
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer debounce;
     private int firstRow, firstColumn, currentRow, currentColumn, anchorRow, anchorColumn;
     private bool extending;
+
+    /// <summary>The heading: "Matrix A" is shown as "Matrix" after the A mark.</summary>
+    private string Shown(string title) => title.EndsWith($" {mark}", StringComparison.Ordinal) ? title[..^2] : title;
+
+    /// <summary>The editor's title (by operation since v0.5.0); also names its cells for screen readers.</summary>
+    public string Title
+    {
+        get => name;
+        set
+        {
+            name = value;
+            heading.Text = Shown(value);
+        }
+    }
 
     /// <param name="mode">Arithmetic mode the cells are interpreted in.</param>
     /// <param name="precision">Significant digits for interpreted values.</param>
@@ -76,7 +91,7 @@ internal sealed class MatrixEditor : StackPanel
         Identify(this, "editor");
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
         title.Children.Add(StudioVisuals.Mark(mark));
-        var heading = StudioVisuals.Section(name.EndsWith($" {mark}", StringComparison.Ordinal) ? name[..^2] : name);
+        heading = StudioVisuals.Section(Shown(name));
         heading.VerticalAlignment = VerticalAlignment.Center;
         title.Children.Add(heading);
         Children.Add(title);

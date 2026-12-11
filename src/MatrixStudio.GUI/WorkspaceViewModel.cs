@@ -38,8 +38,15 @@ public sealed class MatrixEditorModel(string[][] initial)
     }
 }
 
+/// <param name="MinorRow">minor: row i (v0.5.0; missing in older files, read as "1").</param>
+/// <param name="MinorColumn">minor: column j (v0.5.0).</param>
+/// <param name="ExpandAlongColumn">cofactor-expansion: along a column rather than a row (v0.5.0).</param>
+/// <param name="ExpansionIndex">cofactor-expansion: the row or column number (v0.5.0).</param>
+/// <param name="IntegerBasis">Exact subspaces, null space and independence: integer basis vectors (v0.5.0).</param>
 public sealed record WorkspaceOptions(string Scalar, string Exponent, string Rows, string Columns,
-    string Minimum, string Maximum, string Seed, string Tolerance, bool ShowSteps);
+    string Minimum, string Maximum, string Seed, string Tolerance, bool ShowSteps,
+    string MinorRow = "1", string MinorColumn = "1", bool ExpandAlongColumn = false, string ExpansionIndex = "1",
+    bool IntegerBasis = false);
 public sealed record WorkspaceFile(int Version, string[][] A, string[][] B, string Mode, string Operation,
     WorkspaceOptions? Options = null);
 /// <param name="Request">The request that produced Result: a LaTeX report writes its input matrices.</param>
@@ -184,7 +191,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public static WorkspaceFile ReadWorkspace(string path)
     {
         var data = JsonSerializer.Deserialize<WorkspaceFile>(MatrixFiles.ReadText(path), settings);
-        if (data is null || data.Version is not (1 or 2) || data.Mode is not ("float" or "exact") ||
+        if (data is null || data.Version is not (1 or 2 or 3) || data.Mode is not ("float" or "exact") ||
             !MatrixEngine.Operations.Contains(data.Operation))
             throw new InvalidDataException("Unsupported workspace data.");
         static void Check(string[][] cells)
@@ -198,7 +205,8 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
         Check(data.B);
         if (data.Options is { } option &&
             new[] { option.Scalar, option.Exponent, option.Rows, option.Columns, option.Minimum, option.Maximum,
-                option.Seed, option.Tolerance }.Any(value => value is null || value.Length > 260))
+                option.Seed, option.Tolerance, option.MinorRow, option.MinorColumn, option.ExpansionIndex }
+                .Any(value => value is null || value.Length > 260))
             throw new InvalidDataException("Invalid workspace settings.");
         return data;
     }
@@ -209,8 +217,15 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     /// point but not in exact mode); otherwise 2. v0.2.0 then refuses such a workspace when opening it, instead of
     /// failing later at Calculate. Blank cells stay version 1, as v0.2.0 saved them too. The text is saved as typed.
     /// </summary>
-    public static int VersionFor(string[][] a, string[][] b, string? scalar, ArithmeticMode mode)
+    public static int VersionFor(string[][] a, string[][] b, string? scalar, ArithmeticMode mode) => VersionFor("", a, b, scalar, mode);
+
+    /// <summary>
+    /// Workspace format version with the operation: 3 for a v0.5.0 operation (v0.4.0 refuses it by name either way;
+    /// the number says what the file needs), otherwise the version-1/2 rule above, so v0.4.0 still opens it.
+    /// </summary>
+    public static int VersionFor(string operation, string[][] a, string[][] b, string? scalar, ArithmeticMode mode)
     {
+        if (OperationText.IsNew(operation)) return 3;
         bool Plain(string? cell) => string.IsNullOrWhiteSpace(cell) ||
             MatrixExpression.Interpret(cell, mode) is { IsValid: true, IsPlainNumber: true };
         bool expressions = !Plain(scalar) || a.Concat(b).Any(row => !row.All(Plain));

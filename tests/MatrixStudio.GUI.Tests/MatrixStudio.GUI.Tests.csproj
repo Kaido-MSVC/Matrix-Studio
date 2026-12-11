@@ -5,6 +5,7 @@
     <ProjectReference Include="../../src/MatrixStudio.Core/MatrixStudio.Core.fsproj" />
     <Compile Include="../../src/MatrixStudio.GUI/WorkspaceViewModel.cs" Link="WorkspaceViewModel.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/LocalText.cs" Link="LocalText.cs" />
+    <Compile Include="../../src/MatrixStudio.GUI/OperationText.cs" Link="OperationText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ExpressionText.cs" Link="ExpressionText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ExactText.cs" Link="ExactText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/CalculationStatistics.cs" Link="CalculationStatistics.cs" />

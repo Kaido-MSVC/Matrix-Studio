@@ -51,6 +51,9 @@ public sealed partial class MainWindow : Window
     private HeatmapPage? heatmapPage;
     private string scalar = "1", exponent = "2", rows = "3", columns = "3", minimum = "0", maximum = "1", seed = "";
     private string tolerance = "1e-12";
+    // v0.5.0 parameters: minor i, j; cofactor expansion direction and number; integer basis vectors (exact mode).
+    private string entryRow = "1", entryColumn = "1", expansionIndex = "1";
+    private bool expandAlongColumn, integerBasis;
     private ArithmeticMode mode;
     private bool steps, closed, fileDialogActive;
 
@@ -163,7 +166,7 @@ public sealed partial class MainWindow : Window
     private string PageName(string id) => id switch
     {
         "matrix" => T("Matrices", "矩陣工作區", "行列ワークスペース"),
-        "vector" => T("Vectors", "向量工作區", "ベクトル"),
+        "vector" => T("Vectors and vector spaces", "向量與向量空間", "ベクトルとベクトル空間"),
         "equation" => T("Linear equations", "線性方程式", "連立一次方程式"),
         "decomposition" => T("Decompositions", "矩陣分解", "行列分解"),
         "transform" => T("2D transform", "2D 變換", "2D 変換"),
@@ -264,7 +267,9 @@ public sealed partial class MainWindow : Window
     private string PageDescription() => page switch
     {
         "matrix" => T("Edit operands and evaluate matrix operations.", "編輯矩陣、選擇運算並檢視結果。", "行列を編集し、演算を選んで結果を確認します。"),
-        "vector" => T("Compare vectors, compute products, or build an orthogonal basis.", "比較向量、計算內外積，或建立正交基底。", "ベクトルの比較や積の計算、直交基底の作成ができます。"),
+        "vector" => T("Compute with vectors, or study a set of vectors: subspaces, independence, bases and coordinates.",
+            "計算向量，或分析一組向量的子空間、線性獨立、基底與座標。",
+            "ベクトルの計算や、ベクトルの組の部分空間・一次独立・基底・座標を調べます。"),
         "equation" => T("Solve AX = B and inspect the solution and residual.", "求解 AX = B，檢視解與殘差。", "AX = B を解き、解と残差を確認します。"),
         "decomposition" => T("Factor a matrix and inspect its individual factors.", "分解矩陣，逐一檢視各個因子。", "行列を分解し、各因子を確認します。"),
         "transform" => T("See how a 2 × 2 or 3 × 3 matrix moves the plane, its basis vectors, and a shape.", "觀察 2 × 2 或 3 × 3 矩陣如何變換平面、基底向量與圖形。", "2 × 2 または 3 × 3 の行列が平面、基底ベクトル、図形をどう変換するかを確認します。"),
@@ -348,6 +353,7 @@ public sealed partial class MainWindow : Window
             index =>
             {
                 mode = (ArithmeticMode)index;
+                RenderParameters();   // the integer-basis check box is for exact mode only
                 UpdateControls();
                 editorA?.Reinterpret();   // pi is fine in floating point but not exact: re-mark the cells
                 editorB?.Reinterpret();
@@ -394,6 +400,7 @@ public sealed partial class MainWindow : Window
         parameters = Row();
         optionsCard.Children.Add(parameters);
         hint = StudioVisuals.Caption("");
+        AutomationProperties.SetAutomationId(hint, "operation-hint");
         optionsCard.Children.Add(hint);
         ContentPanel.Children.Add(StudioVisuals.Surface(optionsCard));
 
@@ -402,13 +409,8 @@ public sealed partial class MainWindow : Window
         inputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
         inputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         inputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var (inputA, inputB) = page switch
-        {
-            "vector" => (T("Vector input", "向量輸入", "ベクトル入力"), T("Vector input", "向量輸入", "ベクトル入力")),
-            "equation" => (T("Coefficients", "係數矩陣", "係数行列"), T("Right-hand side", "方程式右側", "右辺")),
-            "decomposition" => (T("Source matrix", "待分解矩陣", "分解対象"), T("Second workspace matrix", "工作區第二矩陣", "作業用の第 2 行列")),
-            _ => (T("Matrix A", "矩陣 A", "行列 A"), T("Matrix B", "矩陣 B", "行列 B"))
-        };
+        // The titles follow the operation (RenderParameters updates them); the page decides the rest.
+        var (inputA, inputB) = OperationText.EditorTitles(page, operation, text);
         editorA = new MatrixEditor(inputA, "A", model.A, text, Fail, UpdateControls,
             item => _ = Import(item), item => _ = ExportInput(item), item => _ = CopyInputLatex(item),
             () => mode, () => preferences.Precision, LocalizeMessage);
@@ -476,6 +478,12 @@ public sealed partial class MainWindow : Window
         return box;
     }
 
+    private static TextBox Identified(TextBox box, string id)
+    {
+        AutomationProperties.SetAutomationId(box, id);
+        return box;
+    }
+
     private void RenderParameters()
     {
         if (parameters is null) return;
@@ -501,8 +509,40 @@ public sealed partial class MainWindow : Window
             parameters.Children.Add(Field(T("Maximum", "最大值", "最大値"), maximum, v => maximum = v));
             parameters.Children.Add(Field(T("Seed", "亂數種子", "シード"), seed, v => seed = v));
         }
-        if (operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan" or "condition")
-            parameters.Children.Add(Field(T("Tolerance", "相對容差", "許容誤差"), tolerance, v => tolerance = v));
+        if (OperationText.UsesEntry(operation))
+        {
+            // Japanese reads row as 行 and column as 列, the reverse of Traditional Chinese.
+            parameters.Children.Add(Identified(Field(T("Row i", "第 i 列", "第 i 行"), entryRow, v => { entryRow = v; UpdateControls(); }), "minor-row"));
+            parameters.Children.Add(Identified(Field(T("Column j", "第 j 行", "第 j 列"), entryColumn, v => { entryColumn = v; UpdateControls(); }), "minor-column"));
+        }
+        if (OperationText.UsesExpansion(operation))
+        {
+            parameters.Children.Add(Choice(T("Expand along", "展開方向", "展開する向き"),
+                [T("Row", "列", "行"), T("Column", "行", "列")], expandAlongColumn ? 1 : 0,
+                index => expandAlongColumn = index == 1, "expansion-direction"));
+            parameters.Children.Add(Identified(Field(T("Number", "編號", "番号"), expansionIndex, v => { expansionIndex = v; UpdateControls(); }), "expansion-index"));
+        }
+        if (OperationText.ShowsIntegerBasis(operation, mode))
+        {
+            var integer = new CheckBox
+            {
+                Content = T("Integer basis vectors", "基底化為整數向量", "基底を整数ベクトルにする"), IsChecked = integerBasis,
+                VerticalAlignment = VerticalAlignment.Bottom
+            };
+            ToolTipService.SetToolTip(integer, T("Scale each basis vector to integers with no common factor.",
+                "將每個基底向量縮放成沒有公因數的整數向量。", "各基底ベクトルを公約数のない整数ベクトルに拡大・縮小します。"));
+            AutomationProperties.SetAutomationId(integer, "integer-basis");
+            integer.Click += (_, _) => integerBasis = integer.IsChecked == true;
+            parameters.Children.Add(integer);
+        }
+        if (OperationText.UsesTolerance(operation))
+            parameters.Children.Add(Identified(Field(T("Tolerance", "相對容差", "許容誤差"), tolerance, v => tolerance = v), "tolerance"));
+        if (editorA is not null && editorB is not null)
+        {
+            var (titleA, titleB) = OperationText.EditorTitles(page, operation, text);
+            editorA.Title = titleA;
+            editorB.Title = titleB;
+        }
         parameters.Visibility = parameters.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -520,9 +560,13 @@ public sealed partial class MainWindow : Window
             invalid = T("A columns must equal B rows.", "A 的行數必須等於 B 的列數。", "A の列数と B の行数をそろえてください。");
         else if (operation is "solve" or "least-squares" && a.Rows != b.Rows)
             invalid = T("A and B must have the same row count.", "A 和 B 的列數必須相同。", "A と B の行数をそろえてください。");
-        else if (operation is "inverse" or "power" or "lu" or "eigen" or "cholesky" or "trace" or "determinant" && a.Rows != a.Columns)
+        // Exact LU (v0.5.0) takes any m × n matrix; floating-point LU stays square.
+        else if ((operation is "inverse" or "power" or "eigen" or "cholesky" or "trace" or "determinant" ||
+                  operation == "lu" && mode == ArithmeticMode.Float) && a.Rows != a.Columns)
             invalid = T("A must be square.", "A 必須為方陣。", "A は正方行列である必要があります。");
-        else if (page == "vector" && operation != "orthogonalize")
+        else if (OperationText.Problem(operation, a.Rows, a.Columns, b.Rows, b.Columns, entryRow, entryColumn, expansionIndex, text) is { } problem)
+            invalid = problem;
+        else if (page == "vector" && operation != "orthogonalize" && !OperationText.IsNew(operation))
         {
             bool useB = MatrixEngine.RequiresB(operation);
             if (a.Rows > 1 && a.Columns > 1 || useB && b.Rows > 1 && b.Columns > 1)
@@ -540,6 +584,9 @@ public sealed partial class MainWindow : Window
             "svd" => "A = UΣVᵀ",
             "eigen" => "AV = VΛ",
             "least-squares" => T("Returns the minimum-norm least-squares solution.", "傳回最小範數的最小平方解。", "最小ノルムの最小二乗解を返します。"),
+            "cramer" => T("Only for a square A with det(A) ≠ 0; for teaching. Solve AX = B handles every case.",
+                "僅適用於 det(A) ≠ 0 的方陣，教學用途；一般情況請用「求解 AX = B」。",
+                "det(A) ≠ 0 の正方行列のみ。学習用です。一般には「AX = B を解く」を使ってください。"),
             _ => ""
         };
         hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…")
@@ -555,7 +602,7 @@ public sealed partial class MainWindow : Window
 
     private async Task Calculate()
     {
-        bool usesTolerance = operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan" or "condition";
+        bool usesTolerance = OperationText.UsesTolerance(operation);
         var request = new CalculationRequest
         {
             Operation = operation, Mode = mode,
@@ -567,6 +614,17 @@ public sealed partial class MainWindow : Window
         };
         if (operation is "scale" or "divide" or "vector-scale") request.Scalar = scalar;
         if (operation == "power") request.Exponent = ParseInt(exponent);
+        if (OperationText.UsesEntry(operation))
+        {
+            request.MinorRow = ParseInt(entryRow);
+            request.MinorColumn = ParseInt(entryColumn);
+        }
+        if (OperationText.UsesExpansion(operation))
+        {
+            request.ExpandAlongColumn = expandAlongColumn;
+            request.ExpansionIndex = ParseInt(expansionIndex);
+        }
+        request.IntegerBasis = OperationText.ShowsIntegerBasis(operation, mode) && integerBasis;
         if (MatrixEngine.GeneratorOperations.Contains(operation))
         {
             request.Rows = ParseInt(rows);
@@ -659,15 +717,11 @@ public sealed partial class MainWindow : Window
         if (statistics is not null) panel.Children.Add(StatisticsGrid(statistics));
         if (result.Status != "")
         {
-            panel.Children.Add(Label(result.Status switch
-            {
-                "unique" => T("Unique solution", "唯一解", "一意解"),
-                "infinite" => T("Infinitely many solutions", "無限多解", "無数の解"),
-                "inconsistent" => T("No solution", "無解", "解なし"),
-                "least-squares" => T("Least-squares solution", "最小平方解", "最小二乗解"),
-                _ => result.Status   // a status without a translation is shown as Core writes it
-            }));
+            var status = Label(OperationText.Status(result.Status, text));
+            AutomationProperties.SetAutomationId(status, workspace ? "result-status" : "history-status");
+            panel.Children.Add(status);
         }
+        foreach (string note in OperationText.EmptyBases(resultOperation, result, text)) panel.Children.Add(Label(note));
         if (statistics is null && result.RelativeResidual is double residual)
             panel.Children.Add(Label($"{T("Relative residual", "相對殘差", "相対残差")} = {residual:G4}"));
         foreach (string warning in result.Warnings) panel.Children.Add(new InfoBar { IsOpen = true, Severity = InfoBarSeverity.Warning, Message = LocalizeMessage(warning) });
@@ -699,8 +753,10 @@ public sealed partial class MainWindow : Window
             }
             StudioVisuals.Place(outputs, (FrameworkElement?)frame ?? block, outputIndex, 0);
             bool scalarResult = MatrixEngine.IsScalarOutput(resultOperation, item);
-            var caption = StudioVisuals.Caption(scalarResult ? T("Scalar", "純量", "スカラー")
-                : OutputName(item.Name) + $"   {item.Cells.Length} × {item.Cells[0].Length}");
+            // A named scalar (rank, det(A), M[i,j], …) shows its name; a plain scalar result says "Scalar".
+            var caption = StudioVisuals.Caption(scalarResult
+                ? item.Name == "result" ? T("Scalar", "純量", "スカラー") : OperationText.OutputName(item.Name, resultOperation, text)
+                : OperationText.OutputName(item.Name, resultOperation, text) + $"   {item.Cells.Length} × {item.Cells[0].Length}");
             caption.VerticalAlignment = VerticalAlignment.Center;
             var toolbar = StudioVisuals.Toolbar();
             AutomationProperties.SetAutomationId(toolbar, $"result-tools-{outputIndex + 1}");
@@ -800,10 +856,16 @@ public sealed partial class MainWindow : Window
             AutomationProperties.SetName(stepList, T("Step number", "步驟編號", "ステップ番号"));
             AutomationProperties.SetAutomationId(stepList, "step-number");
             var snapshot = Column();
-            var stepHeading = Row();
+            // Number badge on the left, the explanation wrapping beside it (v0.5.0 explanations can be a sentence long).
+            var stepHeading = new Grid { ColumnSpacing = 8 };
+            stepHeading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            stepHeading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var stepNumber = StudioVisuals.Mark("1");
             var explanation = StudioVisuals.Section("");
             explanation.VerticalAlignment = VerticalAlignment.Center;
+            explanation.TextWrapping = TextWrapping.Wrap;
+            Grid.SetColumn(explanation, 1);
+            AutomationProperties.SetAutomationId(explanation, "step-explanation");
             stepHeading.Children.Add(stepNumber);
             stepHeading.Children.Add(explanation);
             void ShowStep(int index)
@@ -811,7 +873,7 @@ public sealed partial class MainWindow : Window
                 var item = result.Steps[index];
                 snapshot.Children.Clear();
                 ((TextBlock)stepNumber.Child).Text = $"{index + 1} / {result.Steps.Length}";
-                explanation.Text = StepName(item.Description);
+                explanation.Text = OperationText.Step(item, resultOperation, text);
                 AddPreview(snapshot, item.Snapshot.Display, "step-values");
             }
             stepList.ValueChanged += (_, a) => ShowStep((int)a.NewValue - 1);
@@ -826,20 +888,7 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result, request)));
     }
 
-    private string OutputName(string name) => name switch
-    {
-        "result" => T("Result matrix", "結果矩陣", "結果行列"),
-        "solution" => T("Particular solution", "特解", "特解"),
-        "null-space" => T("Null-space basis", "零空間基底", "零空間の基底"),
-        _ => name
-    };
-
-    private string StepName(string name) => name switch
-    {
-        "Start" => T("Start", "初始矩陣", "初期行列"),
-        "Result" => T("Result", "結果", "結果"),
-        _ => name
-    };
+    private string OutputName(string name) => OperationText.OutputName(name, null, text);
 
     private void AddPreview(StackPanel parent, string[][] values, string id)
     {
@@ -1391,11 +1440,13 @@ public sealed partial class MainWindow : Window
         if (path is null || closed) return;
         var snapshot = new WorkspaceFile(1, Snapshot(model.A), Snapshot(model.B),
             mode == ArithmeticMode.Exact ? "exact" : "float", operation,
-            new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps));
-        // Version 1 only when v0.2.0 could calculate the content in this mode, so such workspaces still open there.
+            new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps,
+                entryRow, entryColumn, expandAlongColumn, expansionIndex, integerBasis));
+        // Version 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0 could calculate the content in this mode, so
+        // such workspaces still open there, and 2 when v0.3.0 is needed.
         var savedMode = mode;
         await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path,
-            snapshot with { Version = WorkspaceViewModel.VersionFor(snapshot.A, snapshot.B, snapshot.Options!.Scalar, savedMode) }));
+            snapshot with { Version = WorkspaceViewModel.VersionFor(snapshot.Operation, snapshot.A, snapshot.B, snapshot.Options!.Scalar, savedMode) }));
         Message(T("Workspace saved.", "已儲存工作區。", "ワークスペースを保存しました。"), InfoBarSeverity.Success);
     });
 
@@ -1417,6 +1468,8 @@ public sealed partial class MainWindow : Window
         {
             (scalar, exponent, rows, columns) = (settings.Scalar, settings.Exponent, settings.Rows, settings.Columns);
             (minimum, maximum, seed, tolerance, steps) = (settings.Minimum, settings.Maximum, settings.Seed, settings.Tolerance, settings.ShowSteps);
+            (entryRow, entryColumn, expandAlongColumn, expansionIndex, integerBasis) =
+                (settings.MinorRow, settings.MinorColumn, settings.ExpandAlongColumn, settings.ExpansionIndex, settings.IntegerBasis);
         }
         SelectCurrentPage();
         Render();
@@ -1471,7 +1524,7 @@ public sealed partial class MainWindow : Window
             T(message, "這個輸出名稱沒有對應的 LaTeX 寫法。", "この出力名には LaTeX の表記がありません。"),
         "The text has characters LaTeX output does not allow." =>
             T(message, "文字含有 LaTeX 輸出不允許的字元。", "LaTeX 出力で使用できない文字が含まれています。"),
-        _ => message
+        _ => OperationText.Message(message, text) ?? message
     };
 
     /// <summary>The localized text of an error; expression errors are translated by their code, with the cell.</summary>

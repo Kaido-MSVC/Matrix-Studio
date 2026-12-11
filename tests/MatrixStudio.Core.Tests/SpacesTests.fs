@@ -229,3 +229,21 @@ type SpacesTests() =
         StringAssert.Contains(report, "\\text{Transpose RREF}")
         let change = exact "change-of-basis" (parse "1,1\n0,1") (parse "1,1\n1,-1")
         StringAssert.Contains(LatexFormat.Result(change, "change-of-basis", ArithmeticMode.Exact, LatexOptions()), "P_{\\mathcal{B} \\to \\mathcal{C}} = ")
+
+    [<TestMethod>]
+    member _.FloatOutputsHaveNoNegativeZero() =
+        // RREF(Aᵀ) of this A leaves -0 above the last pivot: R(A) showed "-0 -0 1" before outputs were cleaned.
+        let e2 = parse "2,1,1\n1,3,2\n1,0,0"
+        let float operation a b = MatrixEngine.Calculate(request operation ArithmeticMode.Float a b)
+        let negativeZero (result: CalculationResult) =
+            result.Outputs |> Array.exists (fun output ->
+                Seq.append (Seq.concat output.Cells) (Seq.concat output.Display) |> Seq.exists (fun v -> v.StartsWith("-0") && Double.Parse(v, CultureInfo.InvariantCulture) = 0.0))
+        let subspaces = float "subspaces" e2 [||]
+        assertSame (parse "1,0,0\n0,1,0\n0,0,1") (cells subspaces "R(A)") "R(A) without -0"
+        Assert.IsFalse(negativeZero subspaces, "subspaces")
+        for operation, a, b in
+            [ "null-space", parse "1,2\n2,4", [||]; "independence", parse "1,2\n2,4", [||]
+              "span", parse "1,0\n0,1\n0,0", parse "0\n2\n0"; "basis", e2, [||]; "extend-basis", parse "1\n1\n0", [||]
+              "coordinates", parse "1,1\n0,1", parse "0\n1"; "change-of-basis", parse "1,0\n0,1", parse "1,1\n0,1"
+              "cofactor-matrix", e2, [||]; "adjugate", e2, [||]; "cofactor-expansion", e2, [||]; "cramer", e2, parse "0\n0\n1" ] do
+            Assert.IsFalse(negativeZero (float operation a b), operation)

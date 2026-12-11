@@ -34,7 +34,9 @@ module internal Spaces =
           Integer: bool
           /// Floating point: the SVD cross-check of a matrix of vectors (columns) whose elimination rank is given;
           /// with nearly also the near-dependence warning. Nothing in exact mode.
-          Check: 'T[,] -> int -> bool -> unit }
+          Check: 'T[,] -> int -> bool -> unit
+          /// What an output holds: floating point turns -0 into 0 (x + 0.0), so no output shows "-0"; exact unchanged.
+          Clean: 'T[,] -> 'T[,] }
 
     let private columnsAt (x: 'T[,]) (indices: int array) =
         Array2D.init (x.GetLength 0) indices.Length (fun r j -> x[r,indices[j]])
@@ -70,7 +72,7 @@ module internal Spaces =
     let private calculate (kit: Kit<'T>) (operation: string) (a: Lazy<'T[,]>) (b: Lazy<'T[,]>) =
         let field = kit.Field
         let trace = kit.Trace
-        let output name = Limits.output name field.Format field.Pretty
+        let output name (x: 'T[,]) = Limits.output name field.Format field.Pretty (kit.Clean x)
         let count name value = output name (array2D [[kit.OfInt value]])
         let result status outputs = CalculationResult(outputs, trace.Steps, status, Nullable(), trace.Warnings)
         let rref (x: 'T[,]) coefficientColumns = kit.Rref trace kit.ShowSteps (kit.Cutoff x) coefficientColumns x
@@ -311,7 +313,8 @@ module internal Spaces =
                   OfInt = fun value -> Rational.Create(bigint value, BigInteger.One)
                   IntegerColumns = if request.IntegerBasis then integerColumns else id
                   Integer = request.IntegerBasis
-                  Check = fun _ _ _ -> () }
+                  Check = fun _ _ _ -> ()
+                  Clean = id }
             calculate kit request.Operation (lazy (Expression.readExact "A" token request.A)) (lazy (Expression.readExact "B" token request.B))
         | ArithmeticMode.Float ->
             let format v =
@@ -334,6 +337,7 @@ module internal Spaces =
                   OfInt = double
                   IntegerColumns = id
                   Integer = false
-                  Check = svdCheck trace request.Tolerance token }
+                  Check = svdCheck trace request.Tolerance token
+                  Clean = Array2D.map (fun v -> v + 0.0) }
             calculate kit request.Operation (lazy (Expression.readFloat "A" token request.A)) (lazy (Expression.readFloat "B" token request.B))
         | _ -> Limits.fail "Unknown arithmetic mode."

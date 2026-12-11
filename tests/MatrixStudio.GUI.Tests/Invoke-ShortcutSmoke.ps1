@@ -137,7 +137,7 @@ Invoke-Ui @('wait-for', 'There is no result output to copy.', '--timeout', '5000
 
 Step 'ctrl-1-to-9-and-0'
 # Ctrl+1 to Ctrl+9, then Ctrl+0, in navigation order (v0.4.0: the 3D page follows the 2D page, About is Ctrl+0).
-$headings = 'Matrices', 'Vectors', 'Linear equations', 'Decompositions', '2D transform', '3D transform', 'Heatmap', 'History', 'Settings', 'About & licenses'
+$headings = 'Matrices', 'Vectors and vector spaces', 'Linear equations', 'Decompositions', '2D transform', '3D transform', 'Heatmap', 'History', 'Settings', 'About & licenses'
 for ($i = 10; $i -ge 1; $i--) {
     Send "ctrl+$($i % 10)"
     Expect-Exact Heading $headings[$i - 1]
@@ -206,7 +206,7 @@ Expect-Exact B-1-1 '8'
 Step 'ctrl-digit-from-cell'
 # Ctrl+digit page switching also works from inside a cell.
 Send ctrl+2 A-1-1
-Expect-Exact Heading 'Vectors'
+Expect-Exact Heading 'Vectors and vector spaces'
 Send ctrl+1
 Expect-Exact Heading 'Matrices'
 
