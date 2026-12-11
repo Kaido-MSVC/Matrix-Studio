@@ -31,6 +31,101 @@ module internal Cofactors =
 
     let private sign row column = if (row + column) % 2 = 0 then 1 else -1
 
+    /// The (row, column) of term t of an expansion along row `index` or, alongColumn, column `index` (0-based).
+    let private expansionEntry alongColumn index t = if alongColumn then t, index else index, t
+
+    // ---- Steps (stage 4), shared by both modes -------------------------------------------------------------------
+
+    /// The step size limits (decision 3, D11, decision 4).
+    let private cellStepLimit = 6
+    let private expansionStepLimit = 10
+    let private fullExpansionLimit = 4
+    let private cramerStepLimit = 16
+
+    /// A value as the step text writes it: negative values in parentheses after an operator.
+    let private paren (text: string) = if text.StartsWith('-') then $"({text})" else text
+
+    /// v + 0, which turns a floating-point −0 into 0 (an exact value is unchanged).
+    let private normal (field: Field<'T>) v = field.Add v field.Zero
+
+    let private negateIn (field: Field<'T>) s v = if s > 0 then v else field.Subtract field.Zero v
+
+    /// The cofactor matrix filled one entry at a time from its definition, a CofactorCell step per entry (n ≤ 6).
+    /// minorValue i j is det(M[i,j]) (0-based); the result is the cofactor matrix.
+    let private cellSteps (trace: Trace<'T>) (field: Field<'T>) n (minorValue: int -> int -> 'T) =
+        let data = Array2D.create n n field.Zero
+        for i in 0 .. n - 1 do
+            for j in 0 .. n - 1 do
+                let minor = minorValue i j
+                let value = normal field (negateIn field (sign i j) minor)
+                data[i,j] <- value
+                let m, c = field.Format minor, field.Format value
+                let at = $"[{i + 1},{j + 1}]"
+                trace.RecordDetail($"C{at} = (−1)^({i + 1}+{j + 1}) · M{at}, M{at} = {m}: C{at} = {c}", data, StepKind.CofactorCell,
+                                   i + 1, j + 1, null, 0, { StepDetail.Empty with Minor = m; Value = c })
+        data
+
+    /// det by expansion along the first row, down to 2 × 2 (the full-recursion steps, n ≤ 4).
+    let rec private expandedDeterminant (field: Field<'T>) (m: 'T[,]) =
+        match m.GetLength 0 with
+        | 0 -> field.One
+        | 1 -> m[0,0]
+        | 2 -> field.Subtract (field.Multiply m[0,0] m[1,1]) (field.Multiply m[0,1] m[1,0])
+        | n ->
+            Seq.fold (fun sum j -> field.Add sum (negateIn field (sign 0 j) (field.Multiply m[0,j] (expandedDeterminant field (submatrix m 0 j)))))
+                field.Zero (seq { 0 .. n - 1 })
+
+    /// The CofactorTerm steps of an expansion of m along row or column `index` (0-based) at `depth`: one step per
+    /// term, its snapshot the minor. With full, each minor larger than 2 × 2 is expanded in turn along its first
+    /// row (depth + 1), right after its own step; a 2 × 2 minor's determinant is written in its step. minorDet gives
+    /// the minors' determinants at this depth (deeper levels use expandedDeterminant). Returns the terms.
+    let rec private termSteps (trace: Trace<'T>) (field: Field<'T>) depth full (minorDet: 'T[,] -> 'T)
+                              (m: 'T[,]) alongColumn index =
+        Array.init (m.GetLength 0) (fun t ->
+            let r, c = expansionEntry alongColumn index t
+            let sub = submatrix m r c
+            let minor = minorDet sub
+            let value = normal field (field.Multiply m[r,c] (negateIn field (sign r c) minor))
+            let element, shownValue = field.Format m[r,c], field.Format value
+            let terminal = if sub.GetLength 0 = 2 then Array.map field.Format [| sub[0,0]; sub[0,1]; sub[1,0]; sub[1,1] |] else null
+            let minorText =
+                if isNull terminal then paren (field.Format minor)
+                else $"({paren terminal[0]}·{paren terminal[3]} − {paren terminal[1]}·{paren terminal[2]})"
+            let at = $"[{r + 1},{c + 1}]"
+            let head = if depth = 1 then $"a{at}·C{at}" else $"Level {depth}: m{at}·C{at}"
+            trace.RecordDetail($"{head} = {paren element} · (−1)^({r + 1}+{c + 1}) · {minorText} = {shownValue}", sub,
+                               StepKind.CofactorTerm, r + 1, c + 1, null, 0,
+                               { StepDetail.Empty with Element = element; Minor = field.Format minor; Value = shownValue
+                                                       Depth = depth; Terminal = terminal })
+            if full && sub.GetLength 0 > 2 then
+                termSteps trace field (depth + 1) full (expandedDeterminant field) sub false 0 |> ignore
+            value)
+
+    /// The steps of an expansion of x (n ≥ 2): full recursion up to 4 × 4, one level up to 10 × 10, none beyond
+    /// (a warning). minorDet gives the depth-1 minors. Returns the depth-1 terms the steps show, or None.
+    let private expansionSteps (trace: Trace<'T>) (field: Field<'T>) (minorDet: 'T[,] -> 'T) (x: 'T[,]) alongColumn index =
+        let n = x.GetLength 0
+        if n > expansionStepLimit then
+            trace.Warn("Cofactor expansion steps are available for matrices up to 10 × 10.")
+            None
+        else
+            trace.Record("A", x)
+            // Depth 1 uses the operation's own minors (the output's values); deeper levels the recursion.
+            Some (termSteps trace field 1 (n <= fullExpansionLimit) minorDet x alongColumn index)
+
+    /// Cramer's rule step by step (n ≤ 16): A with det(A), each A_i with det(A_i), then x_i = det(A_i)/det(A).
+    let private cramerSteps (trace: Trace<'T>) (field: Field<'T>) (x: 'T[,]) (b: 'T[,]) det (dets: 'T array) (solution: 'T[,]) =
+        let n = x.GetLength 0
+        let detail reading value = { StepDetail.Empty with Reading = reading; Value = value }
+        let d = field.Format det
+        trace.RecordDetail($"det(A) = {d}", x, StepKind.ReplaceColumn, 0, 0, null, 0, detail "determinant" d)
+        for i in 0 .. n - 1 do
+            let replaced = Array2D.init n n (fun r c -> if c = i then b[r,0] else x[r,c])
+            let v = field.Format dets[i]
+            trace.RecordDetail($"A{i + 1}: column {i + 1} replaced by b, det(A{i + 1}) = {v}", replaced, StepKind.ReplaceColumn,
+                               0, i + 1, null, 0, detail "column" v)
+        trace.RecordDetail("x_i = det(A_i) / det(A)", solution, StepKind.ReplaceColumn, 0, 0, null, 0, detail "solution" d)
+
     // ---- Exact ------------------------------------------------------------------------------------------------
 
     let private field = Elimination.rationalField
@@ -109,9 +204,6 @@ module internal Cofactors =
                     let d = determinant silent false token x
                     Elimination.slice n n n reduced |> Array2D.map (fun v -> Rational.Multiply(d, v))
 
-    /// The (row, column) of term t of an expansion along row `index` or, alongColumn, column `index` (0-based).
-    let private expansionEntry alongColumn index t = if alongColumn then t, index else index, t
-
     /// The terms a[i,j]·C[i,j] of a cofactor expansion, each minor by its own Bareiss determinant, checking
     /// cancellation between terms. Kept for the steps (stage 4) and for tests; the operation uses the adjugate.
     let expansionTermsByMinors (token: CancellationToken) (x: Rational[,]) alongColumn index =
@@ -152,8 +244,21 @@ module internal Cofactors =
             // The steps of det(M[i,j]) start from the submatrix ("Start").
             let minor = determinant trace request.ShowSteps token (submatrix x (i - 1) (j - 1))
             result [| scalar $"M[{i},{j}]" minor; scalar $"C[{i},{j}]" (signed (sign i j) minor) |]
-        | "cofactor-matrix" -> result [| output "cofactors" (transpose (adjugate token (squareA ()))) |]
-        | "adjugate" -> result [| output "adj(A)" (adjugate token (squareA ())) |]
+        | "cofactor-matrix" | "adjugate" ->
+            let x = squareA ()
+            let adj = adjugate token x
+            let n = x.GetLength 0
+            if request.ShowSteps then
+                if n > cellStepLimit then trace.Warn("Cofactor steps are available for matrices up to 6 × 6.")
+                else
+                    trace.Record("A", x)
+                    // The definition, n² minors (decision 3); it must agree with the fast path.
+                    let cofactors = cellSteps trace field n (fun i j -> determinant silent false token (submatrix x i j))
+                    if not (Seq.forall2 same (Seq.cast<Rational> cofactors) (Seq.cast<Rational> (transpose adj))) then
+                        raise (InvalidOperationException("Internal check failed: the cofactors by definition equal the adjugate's."))
+                    if request.Operation = "adjugate" then trace.Record("Transpose", adj)
+            if request.Operation = "adjugate" then result [| output "adj(A)" adj |]
+            else result [| output "cofactors" (transpose adj) |]
         | "cofactor-expansion" ->
             let x = squareA ()
             let n = x.GetLength 0
@@ -161,6 +266,12 @@ module internal Cofactors =
             let k = request.ExpansionIndex
             within n k k
             let terms = expansionTermsByAdjugate token x request.ExpandAlongColumn (k - 1)
+            if request.ShowSteps then
+                // Each term the steps show must equal the fast path's.
+                match expansionSteps trace field (determinant silent false token) x request.ExpandAlongColumn (k - 1) with
+                | Some shown when not (Array.forall2 same shown terms) ->
+                    raise (InvalidOperationException("Internal check failed: the expansion steps equal the terms."))
+                | _ -> ()
             let total = Array.fold (fun sum term -> Rational.Add(sum, term)) Rational.Zero terms
             if not (same total (determinant silent false token x)) then
                 raise (InvalidOperationException("Internal check failed: the cofactor expansion equals det(A)."))
@@ -184,8 +295,20 @@ module internal Cofactors =
                     let reduced, _, _ = Elimination.reduce field silent true 0.0 n augmented
                     det, reduced
             let xs = Array2D.init n 1 (fun r _ -> solution[r,n])
+            let dets = Array2D.map (fun v -> Rational.Multiply(det, v)) xs
+            if request.ShowSteps then
+                if n > cramerStepLimit then trace.Warn("Cramer steps are available for matrices up to 16 × 16.")
+                else
+                    // Each det(A_i) by its own elimination, checked against det(A)·x_i (D13).
+                    let each =
+                        Array.init n (fun i ->
+                            token.ThrowIfCancellationRequested()
+                            determinant silent false token (Array2D.init n n (fun r c -> if c = i then b[r,0] else x[r,c])))
+                    if not (Array.forall2 same each (Array.init n (fun i -> dets[i,0]))) then
+                        raise (InvalidOperationException("Internal check failed: det(A_i) = det(A)·x_i."))
+                    cramerSteps trace field x b det each xs
             result [| scalar "det(A)" det
-                      output "det(A_i)" (Array2D.map (fun v -> Rational.Multiply(det, v)) xs)
+                      output "det(A_i)" dets
                       output "solution" xs |]
         | _ -> Limits.fail "Unknown operation."
 
@@ -243,8 +366,18 @@ module internal Cofactors =
             trace.Record("Submatrix", sub.ToArray())
             let value = det sub
             result None [| scalar $"M[{i},{j}]" (value + 0.0); scalar $"C[{i},{j}]" (float (sign i j) * value + 0.0) |]
-        | "cofactor-matrix" -> result None [| output "cofactors" (cofactors ()) |]
-        | "adjugate" -> result None [| output "adj(A)" (transpose (cofactors ())) |]
+        | "cofactor-matrix" | "adjugate" ->
+            let c =
+                if request.ShowSteps && n <= cellStepLimit then
+                    trace.Record("A", x.ToArray())
+                    let c = cellSteps trace field n (fun i j -> if n = 1 then 1.0 else det (minor i j))
+                    if request.Operation = "adjugate" then trace.Record("Transpose", transpose c)
+                    c
+                else
+                    if request.ShowSteps then trace.Warn("Cofactor steps are available for matrices up to 6 × 6.")
+                    cofactors ()
+            if request.Operation = "adjugate" then result None [| output "adj(A)" (transpose c) |]
+            else result None [| output "cofactors" c |]
         | "cofactor-expansion" ->
             atLeastTwo n
             let k = request.ExpansionIndex
@@ -254,6 +387,9 @@ module internal Cofactors =
                     token.ThrowIfCancellationRequested()
                     let r, c = if request.ExpandAlongColumn then t, k - 1 else k - 1, t
                     if x[r,c] = 0.0 then 0.0 else x[r,c] * cofactor r c + 0.0)
+            // The steps show the same LU minors at depth 1, so their terms are the output's.
+            if request.ShowSteps then
+                expansionSteps trace field (fun m -> det (DenseMatrix.OfArray m)) (x.ToArray()) request.ExpandAlongColumn (k - 1) |> ignore
             result None [| scalar "det(A)" (Array.sum terms); output "terms" (Array2D.init n 1 (fun r _ -> terms[r])) |]
         | "cramer" ->
             let b = Expression.readFloat "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>
@@ -269,6 +405,9 @@ module internal Cofactors =
                     replaced.SetColumn(i, b.Column(0))
                     det replaced)
             let solution = DenseMatrix.Create(n, 1, Func<int,int,double>(fun r _ -> dets[r] / detA)) :> Matrix<double>
+            if request.ShowSteps then
+                if n > cramerStepLimit then trace.Warn("Cramer steps are available for matrices up to 16 × 16.")
+                else cramerSteps trace field (x.ToArray()) (b.ToArray()) detA dets (solution.ToArray())
             let residual =
                 let error = x * solution - b
                 let bScale = b.Enumerate() |> Seq.fold (fun m v -> max m (abs v)) 0.0

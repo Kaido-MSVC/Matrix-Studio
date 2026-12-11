@@ -30,6 +30,8 @@ module internal Spaces =
           OfInt: int -> 'T
           /// Exact mode with IntegerBasis: each column scaled to coprime integers. Otherwise unchanged.
           IntegerColumns: 'T[,] -> 'T[,]
+          /// Whether IntegerColumns scales (exact mode with IntegerBasis): the steps then show each factor.
+          Integer: bool
           /// Floating point: the SVD cross-check of a matrix of vectors (columns) whose elimination rank is given;
           /// with nearly also the near-dependence warning. Nothing in exact mode.
           Check: 'T[,] -> int -> bool -> unit }
@@ -82,6 +84,42 @@ module internal Spaces =
             |> Seq.exists id
         /// Asserts what the reading of RREF guarantees; a failure is a bug, never a result.
         let assertion holds what = if not holds then raise (InvalidOperationException($"Internal check failed: {what}."))
+        // ---- The ReadBasis steps: how each output is read off the RREF (recorded only with steps shown). ----
+        let read (message: string) (data: 'T[,]) split (detail: StepDetail) =
+            if kit.ShowSteps then trace.RecordDetail(message, data, StepKind.ReadBasis, 0, 0, null, split, detail)
+        let reading name space = { StepDetail.Empty with Reading = name; Space = space }
+        let oneBased (indices: int array) = Array.map ((+) 1) indices
+        let list (indices: int array) = indices |> Array.map string |> String.concat ", "
+        let column (x: 'T[,]) j = Array.init (x.GetLength 0) (fun r -> x[r,j])
+        /// With IntegerBasis, a step after a vector's reading with the factor that made it an integer vector (also
+        /// when the factor is 1). asRow: the vector is a row (R(A)).
+        let integerStep space number (original: 'T array) (scaled: 'T array) asRow =
+            if kit.ShowSteps && kit.Integer then
+                match Array.tryFindIndex (fun v -> field.Score v > 0.0) original with
+                | Some r ->
+                    let factor = field.Format (field.Divide scaled[r] original[r])
+                    let data =
+                        if asRow then Array2D.init 1 scaled.Length (fun _ c -> scaled[c])
+                        else Array2D.init scaled.Length 1 (fun r _ -> scaled[r])
+                    trace.RecordDetail($"{space} vector {number} scaled by {factor} to integer entries", data, StepKind.ReadBasis, 0, 0,
+                                       factor, 0, { reading "integer" space with FreeIndex = number })
+                | None -> ()
+        /// N(A) or N(Aᵀ) (variables x or y): one step per free variable set to 1, the others 0, then its scaling.
+        let readNull space variable (reduced: 'T[,]) (pivots: int array) columns (basis: 'T[,]) (scaled: 'T[,]) =
+            if kit.ShowSteps then
+                let free = [| 0 .. columns - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots))
+                if free.Length = 0 then
+                    read $"No free variables: {space} = {{0}}" reduced 0 { reading "zero-space" space with Pivots = oneBased pivots }
+                else
+                    free |> Array.iteri (fun k f ->
+                        let settings = free |> Array.map (fun g -> $"{variable}{g + 1} = {(if g = f then 1 else 0)}") |> String.concat ", "
+                        let names = free |> Array.map (fun g -> $"{variable}{g + 1}") |> String.concat ", "
+                        let plural = if free.Length = 1 then "Free variable" else "Free variables"
+                        let vector = column basis k
+                        read $"{plural} {names}: {settings} gives {space} basis vector {k + 1}"
+                             (Array2D.init columns 1 (fun r _ -> vector[r])) 0
+                             { reading "free-variable" space with Pivots = oneBased pivots; Free = oneBased free; FreeIndex = f + 1 }
+                        integerStep space (k + 1) vector (column scaled k) false)
         match operation with
         | "subspaces" ->
             let x = a.Value
@@ -90,6 +128,20 @@ module internal Spaces =
             let reduced, pivots = rref x n
             let rank = pivots.Length
             let nullSpace = nullBasis reduced pivots n
+            let rowSpace = Array2D.init rank n (fun r c -> reduced[r,c])
+            let scaledRows = rowSpace |> transpose |> kit.IntegerColumns |> transpose
+            if rank = 0 then
+                read "No pivot columns: C(A) = {0}" reduced 0 (reading "zero-space" "C(A)")
+                read "No nonzero rows: R(A) = {0}" reduced 0 (reading "zero-space" "R(A)")
+            else
+                let p = oneBased pivots
+                read $"Pivot columns {list p}: C(A) is columns {list p} of A" (columnsAt x pivots) 0
+                     { reading "pivot-columns" "C(A)" with Pivots = p }
+                let rows = [| 1 .. rank |]
+                read $"Nonzero rows {list rows} of the RREF: R(A)" rowSpace 0 { reading "nonzero-rows" "R(A)" with Pivots = rows }
+                for k in 0 .. rank - 1 do
+                    integerStep "R(A)" (k + 1) (Array.init n (fun c -> rowSpace[k,c])) (Array.init n (fun c -> scaledRows[k,c])) true
+            readNull "N(A)" "x" reduced pivots n nullSpace (kit.IntegerColumns nullSpace)
             // Aᵀ: two snapshots only (decision D6), so its RREF is shown however large A is.
             let t = transpose x
             trace.Record("Transpose", t)
@@ -101,16 +153,16 @@ module internal Spaces =
                     Limits.fail ("A and its transpose have different ranks at this tolerance; the matrix is nearly rank deficient. "
                                  + "Adjust the tolerance or use exact mode.")
             let leftNullSpace = nullBasis reducedT pivotsT m
+            readNull "N(Aᵀ)" "y" reducedT pivotsT m leftNullSpace (kit.IntegerColumns leftNullSpace)
             assertion (rank + nullSpace.GetLength 1 = n) "rank + nullity = n"
             assertion (rank + leftNullSpace.GetLength 1 = m) "rank + left nullity = m"
             kit.Check x rank false
-            let rowSpace = Array2D.init rank n (fun r c -> reduced[r,c])
             result "" [|
                 count "rank" rank
                 count "nullity" (n - rank)
                 if rank > 0 then
                     output "C(A)" (columnsAt x pivots)
-                    output "R(A)" (rowSpace |> transpose |> kit.IntegerColumns |> transpose)
+                    output "R(A)" scaledRows
                 if rank < n then output "N(A)" (kit.IntegerColumns nullSpace)
                 if rank < m then output "N(Aᵀ)" (kit.IntegerColumns leftNullSpace) |]
         | "null-space" ->
@@ -118,6 +170,7 @@ module internal Spaces =
             let n = x.GetLength 1
             let reduced, pivots = rref x n
             let basis = nullBasis reduced pivots n
+            readNull "N(A)" "x" reduced pivots n basis (kit.IntegerColumns basis)
             assertion (pivots.Length + basis.GetLength 1 = n) "rank + nullity = n"
             kit.Check x pivots.Length false
             // N(A) = {0} has no basis to write: the nullity 0 says so.
@@ -130,12 +183,22 @@ module internal Spaces =
             kit.Check x pivots.Length true
             // The rank in both cases, so an independent result still has one output (CSV and TSV write it).
             let rank = count "rank" pivots.Length
-            if pivots.Length = k then result "independent" [| rank |]
+            if pivots.Length = k then
+                read "Every column is a pivot column: the vectors are linearly independent" reduced 0
+                     { reading "independent" "coefficients" with Pivots = oneBased pivots }
+                result "independent" [| rank |]
             else
                 // The first null-space vector: the first non-pivot column as a combination of the pivot columns before it.
                 let basis = nullBasis reduced pivots k
                 let first = Array2D.init k 1 (fun r _ -> basis[r,0])
-                result "dependent" [| rank; output "coefficients" (kit.IntegerColumns first) |]
+                let scaled = kit.IntegerColumns first
+                if kit.ShowSteps then
+                    let free = [| 0 .. k - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots))
+                    let settings = free |> Array.map (fun g -> $"x{g + 1} = {(if g = free[0] then 1 else 0)}") |> String.concat ", "
+                    read $"Column {free[0] + 1} is not a pivot column: {settings} gives the coefficients" first 0
+                         { reading "dependent" "coefficients" with Pivots = oneBased pivots; Free = oneBased free; FreeIndex = free[0] + 1 }
+                    integerStep "coefficients" 1 (column first 0) (column scaled 0) false
+                result "dependent" [| rank; output "coefficients" scaled |]
         | "basis" ->
             let x = a.Value
             let _, pivots = rref x (x.GetLength 1)
@@ -143,6 +206,9 @@ module internal Spaces =
             if pivots.Length = 0 then result "" [| count "rank" 0 |]
             else
                 let numbers = Array2D.init 1 pivots.Length (fun _ j -> kit.OfInt (pivots[j] + 1))
+                let p = oneBased pivots
+                read $"Pivot columns {list p}: the basis is columns {list p} of A" (columnsAt x pivots) 0
+                     { reading "pivot-columns" "basis" with Pivots = p }
                 result "" [| output "basis" (columnsAt x pivots); output "pivot-columns" numbers |]
         | "span" ->
             let x, v = a.Value, b.Value
@@ -152,10 +218,15 @@ module internal Spaces =
             let cutoff = kit.Cutoff augmented
             let reduced, pivots = kit.Rref trace kit.ShowSteps cutoff k augmented
             kit.Check x pivots.Length false
-            if inconsistent reduced pivots k cutoff then result "not-in-span" [||]
+            if inconsistent reduced pivots k cutoff then
+                read "The last column is a pivot column: v is not in the span" reduced k
+                     { reading "not-in-span" "coefficients" with Pivots = oneBased pivots }
+                result "not-in-span" [||]
             else
                 if pivots.Length < k then trace.Warn("The coefficients are not unique (the vectors are dependent).")
                 let particular, _ = Elimination.solutions field reduced pivots k 1
+                read "The last column is not a pivot column: v is in the span; free variables 0 give the coefficients" particular 0
+                     { reading "in-span" "coefficients" with Pivots = oneBased pivots }
                 result "in-span" [| output "coefficients" particular |]
         | "extend-basis" ->
             let x = a.Value
@@ -167,7 +238,15 @@ module internal Spaces =
             if (pivots |> Array.filter (fun p -> p < k)).Length <> k then Limits.fail "The vectors must be linearly independent."
             assertion (pivots.Length = n) "[A | I] has rank n"
             kit.Check x k true
-            result "" [| output "basis" (columnsAt augmented pivots) |]
+            let basis = columnsAt augmented pivots
+            if kit.ShowSteps then
+                let p = oneBased pivots
+                let units = p |> Array.filter (fun c -> c > k) |> Array.map (fun c -> $"e{c - k}")
+                let added = if units.Length = 0 then "no unit vectors" else String.concat ", " units
+                let given = if k = 1 then "Column 1 is the vector" else $"Columns 1 to {k} are the vectors"
+                read $"{given} and columns {k + 1} to {k + n} are e1 to e{n}; pivot columns {list p} add {added}"
+                     basis 0 { reading "extend-basis" "basis" with Pivots = p; Count = k }
+            result "" [| output "basis" basis |]
         | "coordinates" ->
             let x, v = a.Value, b.Value
             singleColumn v
@@ -179,6 +258,8 @@ module internal Spaces =
             if inconsistent reduced pivots k cutoff then Limits.fail "The vector is not in the span of the basis."
             kit.Check x k true
             let coordinates, _ = Elimination.solutions field reduced pivots k 1
+            read "Every column of B is a pivot column and the last column is not: [v]_B is the last column of the RREF" coordinates 0
+                 { reading "coordinates" "[v]_B" with Pivots = oneBased pivots }
             result "" [| output "[v]_B" coordinates |]
         | "change-of-basis" ->
             // A holds the basis B and B the basis C (one vector per column): P = C⁻¹B from RREF([C | B]) = [I | P].
@@ -192,7 +273,9 @@ module internal Spaces =
             if pivots.Length <> n then invalid ()
             kit.Check toBasis n true
             kit.Check fromBasis n true
-            result "" [| output "P(B→C)" (Elimination.slice n n n reduced) |]
+            let p = Elimination.slice n n n reduced
+            read "RREF([C | B]) = [I | P]: P(B→C) is the right block" p 0 (reading "change-of-basis" "P(B→C)")
+            result "" [| output "P(B→C)" p |]
         | _ -> Limits.fail "Unknown operation."
 
     /// The rank the singular values give at the tolerance (σᵢ > σ₁ × tolerance, as Numeric's rank) compared with
@@ -227,6 +310,7 @@ module internal Spaces =
                       reduced, pivots
                   OfInt = fun value -> Rational.Create(bigint value, BigInteger.One)
                   IntegerColumns = if request.IntegerBasis then integerColumns else id
+                  Integer = request.IntegerBasis
                   Check = fun _ _ _ -> () }
             calculate kit request.Operation (lazy (Expression.readExact "A" token request.A)) (lazy (Expression.readExact "B" token request.B))
         | ArithmeticMode.Float ->
@@ -249,6 +333,7 @@ module internal Spaces =
                       reduced, pivots
                   OfInt = double
                   IntegerColumns = id
+                  Integer = false
                   Check = svdCheck trace request.Tolerance token }
             calculate kit request.Operation (lazy (Expression.readFloat "A" token request.A)) (lazy (Expression.readFloat "B" token request.B))
         | _ -> Limits.fail "Unknown arithmetic mode."

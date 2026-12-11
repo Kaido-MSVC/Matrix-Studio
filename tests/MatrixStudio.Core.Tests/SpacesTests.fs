@@ -207,14 +207,19 @@ type SpacesTests() =
 
     [<TestMethod>]
     member _.StepsAndLatex() =
-        // RREF(A) with its full steps (as rref), then Aᵀ and RREF(Aᵀ) as two snapshots.
+        // RREF(A) with its full steps (as rref), the readings of C(A), R(A) and N(A) (stage 4), Aᵀ and RREF(Aᵀ) as two
+        // snapshots, then the reading of N(Aᵀ).
         let withSteps operation = MatrixEngine.Calculate(CalculationRequest(Operation = operation, Mode = ArithmeticMode.Exact, A = e1, ShowSteps = true))
         let rref = withSteps "rref"
         let subspaces = withSteps "subspaces"
         let described (result: CalculationResult) = result.Steps |> Array.map (fun step -> step.Description)
-        CollectionAssert.AreEqual(Array.append (described rref) [| "Transpose"; "Transpose RREF" |], described subspaces)
-        assertSame (parse "1,2,3\n2,4,6\n0,1,1\n1,4,5") subspaces.Steps[subspaces.Steps.Length - 2].Snapshot.Cells "Aᵀ"
-        assertSame (parse "1,0,1\n0,1,1\n0,0,0\n0,0,0") subspaces.Steps[subspaces.Steps.Length - 1].Snapshot.Cells "RREF(Aᵀ)"
+        let shown = described subspaces
+        let r = (described rref).Length
+        CollectionAssert.AreEqual(described rref, shown[.. r - 1])
+        CollectionAssert.AreEqual([| "Transpose"; "Transpose RREF" |], shown[r + 4 .. r + 5])
+        Assert.AreEqual(r + 7, shown.Length)
+        assertSame (parse "1,2,3\n2,4,6\n0,1,1\n1,4,5") subspaces.Steps[r + 4].Snapshot.Cells "Aᵀ"
+        assertSame (parse "1,0,1\n0,1,1\n0,0,0\n0,0,0") subspaces.Steps[r + 5].Snapshot.Cells "RREF(Aᵀ)"
         let snippet = LatexFormat.Result(subspaces, "subspaces", ArithmeticMode.Exact, LatexOptions())
         StringAssert.Contains(snippet, "\\operatorname{rank}(A) = 2")
         StringAssert.Contains(snippet, "N(A^{\\mathsf{T}}) = \\begin{bmatrix}")

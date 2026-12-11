@@ -52,12 +52,35 @@ type StepKind =
     | SubtractRowMultiple = 3
     /// C[Row,Column] ← A row Row · B column Column.
     | ProductCell = 4
+    /// Reading a basis, a coefficient vector or a verdict off an RREF (v0.5.0): see CalculationStep.Reading.
+    | ReadBasis = 5
+    /// C[Row,Column] = (−1)^(Row+Column)·M[Row,Column]: Minor is M, Value is C; the snapshot is the cofactor
+    /// matrix filled so far (v0.5.0).
+    | CofactorCell = 6
+    /// a[Row,Column]·C[Row,Column] = Element·(−1)^(Row+Column)·Minor = Value at Depth 1 (the expansion of A);
+    /// at Depth 2 and more the term of the previous minor's expansion along its first row. The snapshot is the
+    /// minor; a 2 × 2 minor's determinant is written in the step (Terminal) (v0.5.0).
+    | CofactorTerm = 7
+    /// Cramer's rule: Reading "determinant" (A and Value = det(A)), "column" (A_Column, A with column Column
+    /// replaced by b, and Value = det(A_Column)) or "solution" (x_i = det(A_i)/det(A)) (v0.5.0).
+    | ReplaceColumn = 8
+
+/// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
+/// numbers are cells as Core writes them.
+type internal StepDetail =
+    { Reading: string; Space: string; Pivots: int array; Free: int array; FreeIndex: int; Count: int
+      Element: string; Minor: string; Value: string; Depth: int; Terminal: string array }
+    static member Empty =
+        { Reading = null; Space = null; Pivots = [||]; Free = [||]; FreeIndex = 0; Count = 0
+          Element = null; Minor = null; Value = null; Depth = 0; Terminal = null }
 
 /// One shown step. The structured members (Kind and after) are not written to JSON reports: they describe
 /// Description, which stays as it was.
 type CalculationStep internal (description: string, snapshot: ResultMatrix, kind: StepKind, row: int, sourceRow: int,
-                               column: int, factor: string, split: int) =
-    internal new(description, snapshot) = CalculationStep(description, snapshot, StepKind.Text, 0, 0, 0, null, 0)
+                               column: int, factor: string, split: int, detail: StepDetail) =
+    internal new(description, snapshot) = CalculationStep(description, snapshot, StepKind.Text, 0, 0, 0, null, 0, StepDetail.Empty)
+    internal new(description, snapshot, kind, row, sourceRow, column, factor, split) =
+        CalculationStep(description, snapshot, kind, row, sourceRow, column, factor, split, StepDetail.Empty)
     member _.Description = description
     member _.Snapshot = snapshot
     [<JsonIgnore>]
@@ -78,6 +101,42 @@ type CalculationStep internal (description: string, snapshot: ResultMatrix, kind
     /// For a snapshot of an augmented matrix [A | B]: the columns of A, left of the bar. 0 for a plain matrix.
     [<JsonIgnore>]
     member _.SplitColumn = split
+    /// ReadBasis: what is read — "pivot-columns", "nonzero-rows", "free-variable", "zero-space", "integer",
+    /// "independent", "dependent", "in-span", "not-in-span", "extend-basis", "coordinates", "change-of-basis".
+    /// ReplaceColumn: "determinant", "column" or "solution". Null otherwise.
+    [<JsonIgnore>]
+    member _.Reading = detail.Reading
+    /// ReadBasis: the output read ("C(A)", "R(A)", "N(A)", "N(Aᵀ)", "basis", "coefficients", "[v]_B", "P(B→C)").
+    [<JsonIgnore>]
+    member _.Space = detail.Space
+    /// ReadBasis: the 1-based pivot columns (the nonzero rows, for "nonzero-rows").
+    [<JsonIgnore>]
+    member _.Pivots = Array.copy detail.Pivots
+    /// ReadBasis ("free-variable", "dependent"): the 1-based free columns.
+    [<JsonIgnore>]
+    member _.FreeColumns = Array.copy detail.Free
+    /// ReadBasis: the free column set to 1 ("free-variable", "dependent"), or the number of the vector scaled to
+    /// integers by Factor ("integer"), 1-based. 0 otherwise.
+    [<JsonIgnore>]
+    member _.FreeIndex = detail.FreeIndex
+    /// ReadBasis ("extend-basis"): the number of given vectors k, before the unit vectors e₁…eₙ. 0 otherwise.
+    [<JsonIgnore>]
+    member _.Count = detail.Count
+    /// CofactorTerm with a 2 × 2 minor [[p, q], [r, s]]: p, q, r, s, so the step reads p·s − q·r. Null otherwise.
+    [<JsonIgnore>]
+    member _.Terminal = if isNull detail.Terminal then null else Array.copy detail.Terminal
+    /// CofactorTerm: the entry a[Row,Column]. Null otherwise.
+    [<JsonIgnore>]
+    member _.Element = detail.Element
+    /// CofactorCell, CofactorTerm: det(M[Row,Column]). Null otherwise.
+    [<JsonIgnore>]
+    member _.Minor = detail.Minor
+    /// CofactorCell: C[Row,Column]; CofactorTerm: the term; ReplaceColumn: det(A_Column). Null otherwise.
+    [<JsonIgnore>]
+    member _.Value = detail.Value
+    /// CofactorTerm: 1 for a term of A's expansion, 2 and more for the terms of a minor's expansion. 0 otherwise.
+    [<JsonIgnore>]
+    member _.Depth = detail.Depth
 
 type CalculationResult internal (outputs: ResultMatrix array, steps: CalculationStep array, status: string, residual: Nullable<double>, warnings: string array) =
     member _.Outputs = outputs
@@ -203,7 +262,18 @@ type internal Trace<'T>(field: Field<'T>, enabled: bool, token: CancellationToke
         if enabled then
             if data.Length <= 256 && steps.Count < 150 then
                 let snapshot = Limits.output "step" field.Format field.Pretty data
-                steps.Add(CalculationStep(message, snapshot, kind, row, sourceRow, column, factor, split))
+                steps.Add(CalculationStep(message, snapshot, kind, row, sourceRow, column, factor, split, StepDetail.Empty))
+            elif not truncated then
+                truncated <- true
+                warnings.Add("Step limit reached (256 cells per snapshot, 150 snapshots).")
+    /// A v0.5.0 step with its structured detail (ReadBasis, CofactorCell, CofactorTerm, ReplaceColumn).
+    member internal _.RecordDetail(message: string, data: 'T[,], kind: StepKind, row: int, column: int, factor: string,
+                                   split: int, detail: StepDetail) =
+        token.ThrowIfCancellationRequested()
+        if enabled then
+            if data.Length <= 256 && steps.Count < 150 then
+                let snapshot = Limits.output "step" field.Format field.Pretty data
+                steps.Add(CalculationStep(message, snapshot, kind, row, 0, column, factor, split, detail))
             elif not truncated then
                 truncated <- true
                 warnings.Add("Step limit reached (256 cells per snapshot, 150 snapshots).")

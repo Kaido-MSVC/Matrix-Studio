@@ -38,6 +38,11 @@ type LatexOptions() =
 /// accepted (integers, fractions, repeating decimals, floating-point display values with an exponent, ∞, complex
 /// eigenvalues, NaN); anything else raises ArgumentException, so no input text ever reaches the output. The output
 /// is ASCII only, with English comments, and needs nothing but amsmath.
+/// A piece of a v0.5.0 step title: Core's fixed English words, or a formula (math mode).
+type internal StepPart =
+    | Words of string
+    | Formula of string
+
 [<AbstractClass; Sealed>]
 type LatexFormat private () =
     static let options = RegexOptions.NonBacktracking ||| RegexOptions.CultureInvariant
@@ -327,7 +332,155 @@ type LatexFormat private () =
         | StepKind.ProductCell ->
             if step.Row < 1 || step.Column < 1 then raise (ArgumentException("A step row must be at least 1."))
             $"c_{{{step.Row},{step.Column}}} \\leftarrow \\sum_{{k}} a_{{{step.Row},k}} b_{{k,{step.Column}}}"
+        | StepKind.ReadBasis
+        | StepKind.CofactorCell
+        | StepKind.CofactorTerm
+        | StepKind.ReplaceColumn -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
+
+    /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
+    /// v0.4.0); the v0.5.0 steps as words with their formulas in separate \( \), so long titles can break.
+    static member StepHeading(step: CalculationStep, repeating: bool) : string =
+        ArgumentNullException.ThrowIfNull step
+        match step.Kind with
+        | StepKind.ReadBasis
+        | StepKind.CofactorCell
+        | StepKind.CofactorTerm
+        | StepKind.ReplaceColumn -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
+
+    /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
+    /// through Cell, every name through the output-name table, every reading is one of a fixed list, and the words
+    /// are Core's own fixed English. Anything else raises ArgumentException. A long chain of equalities is split
+    /// before each "=", so the report can break the line there.
+    static member private ReadingParts(step: CalculationStep, repeating: bool) : StepPart list =
+        let cell (text: string) =
+            if isNull text then raise (ArgumentException("The step has no value."))
+            LatexFormat.Cell(text, repeating)
+        let index (i: int) = if i < 1 then raise (ArgumentException("A step row must be at least 1.")) else string i
+        let at row column = $"{{{index row},{index column}}}"
+        let numbers (values: int array) =
+            if values.Length = 0 then raise (ArgumentException("The step has no columns."))
+            values |> Array.map index |> String.concat ", "
+        let space () =
+            let found, entry = if isNull step.Space then false, (null, None) else outputNames.TryGetValue step.Space
+            if not found then raise (ArgumentException("Unknown step space."))
+            fst entry
+        /// x_{2} = 1, x_{4} = 0: the free variables, the one numbered FreeIndex set to 1, one formula each.
+        let settings variable =
+            let free = step.FreeColumns
+            if not (Array.contains step.FreeIndex free) then raise (ArgumentException("The step has no free variable."))
+            [ for i, g in Array.indexed free do
+                  if i > 0 then Words ","
+                  Formula $"{variable}_{{{index g}}} = {(if g = step.FreeIndex then 1 else 0)}" ]
+        let unknown () = raise (ArgumentException("Unknown step reading."))
+        match step.Kind with
+        | StepKind.ReadBasis ->
+            match step.Reading with
+            | "pivot-columns" ->
+                let p = numbers step.Pivots
+                [ Words "Pivot columns"; Formula p; Formula "\\Rightarrow"; Formula (space () + " ="); Words "columns"; Formula p
+                  Words "of"; Formula "A" ]
+            | "nonzero-rows" ->
+                [ Words "Nonzero rows"; Formula (numbers step.Pivots); Words "of the RREF"; Formula "\\Rightarrow"; Formula (space ()) ]
+            | "free-variable" ->
+                let name = space ()
+                let variable = if step.Space = "N(Aᵀ)" then "y" else "x"
+                let free = step.FreeColumns |> Array.map (fun g -> $"{variable}_{{{index g}}}") |> String.concat ", "
+                let plural = if step.FreeColumns.Length = 1 then "Free variable" else "Free variables"
+                [ Words plural; Formula free; Words ":" ] @ settings variable @ [ Formula ("\\Rightarrow \\mathbf{v} \\in " + name) ]
+            | "zero-space" ->
+                let name = space ()
+                let what =
+                    match step.Space with
+                    | "N(A)" | "N(Aᵀ)" -> "No free variables"
+                    | "R(A)" -> "No nonzero rows"
+                    | _ -> "No pivot columns"
+                [ Words what; Words ":"; Formula (name + " = \\{\\mathbf{0}\\}") ]
+            | "integer" ->
+                if isNull step.Factor then raise (ArgumentException("The step has no factor."))
+                [ Formula (space ()); Words ", vector"; Formula (index step.FreeIndex); Words "scaled by"; Formula (cell step.Factor)
+                  Words "to integer entries" ]
+            | "independent" -> [ Words "Every column is a pivot column: linearly independent" ]
+            | "dependent" ->
+                [ Words "Column"; Formula (index step.FreeIndex); Words "is not a pivot column:" ] @ settings "x" @ [ Formula "\\Rightarrow c" ]
+            | "in-span" ->
+                [ Words "The last column is not a pivot column:"; Formula "\\mathbf{v} \\in \\operatorname{span}"; Formula "\\Rightarrow c" ]
+            | "not-in-span" -> [ Words "The last column is a pivot column:"; Formula "\\mathbf{v} \\notin \\operatorname{span}" ]
+            | "extend-basis" ->
+                let k = step.Count
+                let n = step.Snapshot.Display.Length
+                let given =
+                    if k = 1 then [ Words "Column 1 is the vector and columns" ]
+                    else [ Words "Columns 1 to"; Formula (index k); Words "are the vectors and columns" ]
+                let units =
+                    step.Pivots |> Array.filter (fun c -> c > k) |> Array.map (fun c -> $"\\mathbf{{e}}_{{{c - k}}}")
+                let added = if units.Length = 0 then Words "no unit vectors" else Formula (String.concat ", " units)
+                given @ [ Formula (string (k + 1)); Words "to"; Formula (string (k + n)); Words "are"
+                          Formula $"\\mathbf{{e}}_{{1}}, \\ldots, \\mathbf{{e}}_{{{n}}}"; Words "; pivot columns"
+                          Formula (numbers step.Pivots); Formula "\\Rightarrow"; added ]
+            | "coordinates" -> [ Words "Last column of the RREF"; Formula ("\\Rightarrow " + space ()) ]
+            | "change-of-basis" ->
+                [ Formula "\\operatorname{RREF}([C \\mid B])"; Formula "= [I \\mid P]"; Formula ("\\Rightarrow " + space ()) ]
+            | _ -> unknown ()
+        | StepKind.CofactorCell ->
+            let ij = at step.Row step.Column
+            let power = $"(-1)^{{{step.Row}+{step.Column}}}"
+            [ Formula $"C_{ij}"; Formula $"= {power} M_{ij}"; Formula $"= {power} \\cdot {operand (cell step.Minor)}"
+              Formula $"= {cell step.Value}" ]
+        | StepKind.CofactorTerm ->
+            let ij = at step.Row step.Column
+            let head =
+                if step.Depth = 1 then [ Formula $"a_{ij} C_{ij}" ]
+                elif step.Depth > 1 then [ Words "Level"; Formula (string step.Depth); Words ":"; Formula $"m_{ij} C_{ij}" ]
+                else raise (ArgumentException("The step has no depth."))
+            let minor =
+                match step.Terminal with
+                | null -> operand (cell step.Minor)
+                | [| p; q; r; s |] ->
+                    let v text = operand (cell text)
+                    $"\\left({v p} \\cdot {v s} - {v q} \\cdot {v r}\\right)"
+                | _ -> raise (ArgumentException("The step has no 2 x 2 minor."))
+            head @ [ Formula $"= {operand (cell step.Element)} \\cdot (-1)^{{{step.Row}+{step.Column}}} \\cdot {minor}"
+                     Formula $"= {cell step.Value}" ]
+        | StepKind.ReplaceColumn ->
+            match step.Reading with
+            | "determinant" -> [ Formula "\\det(A)"; Formula $"= {cell step.Value}" ]
+            | "column" ->
+                let i = index step.Column
+                [ Formula $"A_{{{i}}}"; Words ": column"; Formula i; Words "replaced by"; Formula "\\mathbf{b}"; Words ","
+                  Formula $"\\det(A_{{{i}}})"; Formula $"= {cell step.Value}" ]
+            | "solution" ->
+                [ Formula "x_i = \\frac{\\det(A_i)}{\\det(A)}"; Words ","; Formula "\\det(A)"; Formula $"= {cell step.Value}" ]
+            | _ -> unknown ()
+        | _ -> raise (ArgumentException("Unknown step kind."))
+
+    /// Whether words attach to what precedes them without a space (punctuation).
+    static member private Glued(words: string) = words.Length > 0 && ":;,.".Contains(words[0])
+
+    /// Parts joined in math mode (LatexFormat.Step): words as \text{}, with the spaces they need inside.
+    static member private MathParts(parts: StepPart list) : string =
+        let last = List.length parts - 1
+        parts
+        |> List.mapi (fun i part ->
+            match part with
+            | Words w ->
+                let before = if i = 0 || LatexFormat.Glued w then "" else " "
+                let lead = if i = 0 || LatexFormat.Glued w then "" else " "
+                let trail = if i = last then "" else " "
+                $"{before}\\text{{{lead}{checkedText w 80}{trail}}}"
+            | Formula f -> (if i = 0 then "" else " ") + f)
+        |> String.concat ""
+
+    /// Parts as running text (the report's step titles): words as plain text, each formula in its own \( \), so
+    /// TeX can break the line between words and before each "=" of a chain.
+    static member private TextParts(parts: StepPart list) : string =
+        parts
+        |> List.mapi (fun i part ->
+            match part with
+            | Words w -> (if i = 0 || LatexFormat.Glued w then "" else " ") + checkedText w 80
+            | Formula f -> (if i = 0 then "" else " ") + "\\(" + f + "\\)")
+        |> String.concat ""
 
     /// A complete document reporting a calculation, in the order of the TXT report's parts: a heading (operation,
     /// mode, sizes), the input matrices, each step as its own \paragraph with a display (so pages can break between
@@ -382,7 +535,13 @@ type LatexFormat private () =
                 let cells = step.Snapshot.Display
                 wide cells true
                 line ""
-                line $"\\paragraph{{Step {index + 1}}} \\({LatexFormat.Step(step, repeating)}\\)"
+                let heading = LatexFormat.StepHeading(step, repeating)
+                // The v0.5.0 titles are running text with few break points: ragged right, so a long one breaks
+                // instead of running into the margin. The v0.4.0 titles stay exactly as they were.
+                match step.Kind with
+                | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn ->
+                    line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
+                | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 display (matrixLatex cells options true step.SplitColumn))
         line ""
         line "\\subsection*{Result}"

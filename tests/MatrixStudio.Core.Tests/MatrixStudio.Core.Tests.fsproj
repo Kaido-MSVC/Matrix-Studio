@@ -14,6 +14,7 @@
     <Compile Include="CofactorsTests.fs" />
     <Compile Include="LatexFormatTests.fs" />
     <Compile Include="LatexStepsTests.fs" />
+    <Compile Include="StepsV050Tests.fs" />
     <PackageReference Include="MSTest" Version="4.5.3" />
     <PackageReference Update="FSharp.Core" Version="11.0.102" />
     <ProjectReference Include="../../src/MatrixStudio.Core/MatrixStudio.Core.fsproj" />
