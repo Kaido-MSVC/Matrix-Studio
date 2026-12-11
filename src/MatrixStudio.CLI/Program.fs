@@ -45,6 +45,17 @@ let private help () =
     printfn "  for wide steps. --latex-env and --exact-format repeating apply; --latex-document is implied."
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
     printfn "  Batch-relative paths resolve from the batch file. Paths without output write to stdout."
+    printfn "Subspaces"
+    printfn "  subspaces, null-space, independence, span, basis, extend-basis, coordinates and"
+    printfn "  change-of-basis take vectors as the columns of A (one vector per column)."
+    printfn "  span: B is the vector v (one column); coordinates: A is the basis, B the vector v;"
+    printfn "  change-of-basis: A is the basis B and B the basis C (both n x n), giving P with"
+    printfn "  [x]_C = P [x]_B. subspaces writes rank, nullity, C(A), R(A) (one vector per row), N(A)"
+    printfn "  and N(A^T); an empty basis is left out. independence writes the rank and, when the vectors"
+    printfn "  are dependent, the coefficients. Results with several outputs use txt, json or latex."
+    printfn "  --integer-basis   exact mode: N(A), N(A^T), R(A) and dependence coefficients as integer vectors."
+    printfn "  Floating point checks the elimination rank against the singular values (--tolerance);"
+    printfn "  subspaces and extend-basis accept up to 1,000 rows and columns."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
 
 /// Columns a character takes in a console: 2 for East Asian wide and full-width forms.
@@ -69,7 +80,7 @@ let private printError (error: exn) =
     | _ -> ()
 
 let private parseArguments (args: string array) =
-    let flags = set ["--steps"; "--report"; "--force"; "--latex-document"]
+    let flags = set ["--steps"; "--report"; "--force"; "--latex-document"; "--integer-basis"]
     let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"; "--latex-env"]
     let options = Dictionary<string,string>(StringComparer.Ordinal)
     let mutable index = 0
@@ -191,7 +202,8 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
             let request =
                 CalculationRequest(Operation = operation, Mode = mode, A = load ap, B = load bp, Precision = precision,
                     Tolerance = tolerance, Scalar = scalar, Exponent = exponent, Rows = rows, Columns = columns,
-                    Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps")
+                    Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps",
+                    IntegerBasis = has "--integer-basis")
             let result = MatrixEngine.Calculate(request, token)
             let content =
                 if format = "latex" then

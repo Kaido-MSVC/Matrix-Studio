@@ -31,6 +31,28 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task IndependenceWritesTheRank()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            // Independent vectors (the columns): one output, the rank, so CSV works.
+            File.WriteAllText(a, "1,0\n1,1\n0,1\n");
+            var csv = await Run("independence", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual(0, csv.Code, csv.Error);
+            Assert.AreEqual("2", csv.Output.Trim());
+            Assert.AreEqual("independent", csv.Error.Trim());
+            // Dependent: rank and coefficients, two outputs, so CSV gives the v0.4.0 message.
+            File.WriteAllText(a, "1,2,3\n4,5,6\n7,8,9\n");
+            var dependent = await Run("independence", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual(4, dependent.Code);
+            Assert.AreEqual("This result has 2 output matrices; CSV and TSV hold one. Use --format txt, json or latex.", dependent.Error.Trim());
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactLu()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

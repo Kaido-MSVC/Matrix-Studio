@@ -7,16 +7,19 @@ open System.Threading
 type MatrixEngine private () =
     static let generators = [| "zeros"; "identity"; "ones"; "diagonal"; "random"; "symmetric"; "upper"; "lower"; "hilbert" |]
     static let basic = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "pinv"; "determinant"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
-    static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize" |]
+    static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
+                       "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
     static let decompositions = [| "lu"; "qr"; "cholesky"; "svd"; "eigen" |]
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares" |]
-    static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project" |]
-    static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu" |]
+    static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
+                      "span"; "coordinates"; "change-of-basis" |]
+    static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
+                     "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]
     // Outputs that are scalars by name, for results that mix scalars and matrices (v0.5.0: subspaces, minors,
-    // cofactor expansion, Cramer's rule). Reserved here; the operations that write them come later.
+    // cofactor expansion, Cramer's rule). Subspaces write rank and nullity; the others come later.
     static let scalarNames = set [ "rank"; "nullity"; "det(A)" ]
     static let entryName = Text.RegularExpressions.Regex(@"^[MC]\[[0-9]{1,2},[0-9]{1,2}\]$", Text.RegularExpressions.RegexOptions.CultureInvariant)
     static member BasicOperations = Array.copy basic
@@ -49,10 +52,12 @@ type MatrixEngine private () =
         if not (Double.IsFinite request.Tolerance) || request.Tolerance < 1e-16 || request.Tolerance > 0.1 then
             Limits.fail "Relative tolerance must be from 1e-16 to 0.1."
         let result =
-            match request.Mode with
-            | ArithmeticMode.Exact -> Elimination.exact request cancellationToken
-            | ArithmeticMode.Float -> Numeric.run request cancellationToken
-            | _ -> Limits.fail "Unknown arithmetic mode."
+            if Array.contains request.Operation Spaces.operations then Spaces.run request cancellationToken
+            else
+                match request.Mode with
+                | ArithmeticMode.Exact -> Elimination.exact request cancellationToken
+                | ArithmeticMode.Float -> Numeric.run request cancellationToken
+                | _ -> Limits.fail "Unknown arithmetic mode."
         cancellationToken.ThrowIfCancellationRequested()
         result
 

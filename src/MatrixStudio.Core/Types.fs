@@ -24,6 +24,9 @@ type CalculationRequest() =
     member val ShowSteps = false with get, set
     member val Precision = 10 with get, set
     member val Tolerance = 1e-12 with get, set
+    /// Exact mode: write the bases of N(A), N(Aᵀ) and R(A) and the dependence coefficients as coprime integer
+    /// vectors (each scaled by the LCM of its denominators, then divided by the GCD). Ignored in floating point.
+    member val IntegerBasis = false with get, set
 
 type ResultMatrix internal (name: string, cells: string array array, display: string array array, canReuse: bool) =
     member _.Name = name

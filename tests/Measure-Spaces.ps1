@@ -7,7 +7,7 @@ param(
     [int]$TimeoutSeconds = 120
 )
 
-# Timings of the v0.5.0 exact operations (stage 1: LU). Each case runs once; the time includes process start-up,
+# Timings of the v0.5.0 exact operations (stage 1: LU; stage 2: subspaces). Each case runs once; the time includes process start-up,
 # as a user sees it, and the memory is the highest working set sampled. Later stages add their operations here.
 $ErrorActionPreference = 'Stop'
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
@@ -66,7 +66,10 @@ Write-Matrix (Join-Path $inputs 'hilbert-64.csv') 64 { param($r, $c) "1/$($r + $
 # Operation, input, target in seconds.
 $cases = @(
     @{ Name = 'lu-exact-int-64'; Operation = 'lu'; Input = 'int-64.csv'; Target = 0.5 }
-    @{ Name = 'lu-exact-hilbert-64'; Operation = 'lu'; Input = 'hilbert-64.csv'; Target = 0.6 }
+    # 0.8 s since 2026-12-11 (report section 5): the REF of the same Hilbert matrix alone takes 0.58–0.68 s.
+    @{ Name = 'lu-exact-hilbert-64'; Operation = 'lu'; Input = 'hilbert-64.csv'; Target = 0.8 }
+    @{ Name = 'subspaces-exact-int-64'; Operation = 'subspaces'; Input = 'int-64.csv'; Target = 0.8 }
+    @{ Name = 'subspaces-exact-hilbert-64'; Operation = 'subspaces'; Input = 'hilbert-64.csv'; Target = 2.0 }
 )
 $exe = (Resolve-Path -LiteralPath $Cli).Path
 # One untimed start first, so the first case does not pay for a cold disk cache.

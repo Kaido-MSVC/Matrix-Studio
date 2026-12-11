@@ -6,10 +6,23 @@
 
 - **精確模式的 LU 分解（PLU）**：精確分數模式可以使用「LU 分解」，輸出 P、L、U，滿足 PA = LU（精確相等）。主元取每一行第一個非零元素（與列梯形、行列式相同），所以列交換和手算一致；支援非方陣與奇異矩陣（U 為列梯形，找不到主元的行略過）。顯示步驟時沿用高斯消去法的步驟，最後附上 L 與 P。浮點模式的 LU 不變（只支援方陣，沿用部分主元）。（CLI 已可使用，GUI 於後續階段開放非方陣）
 
+- **子空間與線性獨立**（CLI 已可使用，GUI 於後續階段加入向量頁）：向量一律以 A 的行輸入，精確與浮點模式都支援。
+  - `subspaces`：一次輸出秩、零度、行空間 C(A)（原矩陣的主元行）、列空間 R(A)（RREF 的非零列，每一列一個向量）、零空間 N(A)（自由變數依序設為 1）、左零空間 N(Aᵀ)（由 RREF(Aᵀ) 以同一規則讀出）。基底為空集合時不輸出，秩與零度照樣輸出。
+  - `null-space`：只輸出 N(A)，可直接存成 CSV；零度為 0 時輸出零度 0。
+  - `independence`：判斷線性獨立或相依，輸出秩；相依時另外輸出係數（例如 (1, −2, 1)）。
+  - `span`：判斷 v（B，單行）是否在 A 各行張成的空間內，在的話輸出係數；係數不唯一時發出警告。
+  - `basis`：A 各行張成空間的基底（主元行）與主元行的編號。
+  - `extend-basis`：把線性獨立的向量組擴充成 ℝⁿ 的基底。
+  - `coordinates`：座標向量 [v]_B（A 為基底 B，B 為 v）。
+  - `change-of-basis`：基底變換矩陣 P_{B→C} = C⁻¹B（A 為基底 B，B 為基底 C），滿足 [x]_C = P·[x]_B。
+  - CLI 新增 `--integer-basis`：精確模式下把 N(A)、N(Aᵀ)、R(A) 與相依係數化為互質的整數向量。
+  - 浮點模式以 RREF ＋容許誤差判斷秩，並用奇異值交叉檢查，兩者不一致或向量接近相依時發出警告；`subspaces`、`extend-basis` 每軸上限 1,000。
+  - 顯示步驟沿用 RREF 的步驟；`subspaces` 另外附上 Aᵀ 與 RREF(Aᵀ) 兩個快照。LaTeX 輸出支援新的輸出名稱，秩與零度寫成 `\operatorname{rank}(A) = 2`。
+
 ### 改進
 
 - 新增 `tests/Compare-Baseline.ps1`：以 CLI 產生既有運算的輸出（v0.4.0 的 60 項精確輸出、步驟報告、LaTeX 片段與報告、浮點 LU），並與基準比對 SHA-256。
-- 新增 `tests/Measure-Spaces.ps1`：量測 v0.5.0 新增的精確運算（目前為 LU）。
+- 新增 `tests/Measure-Spaces.ps1`：量測 v0.5.0 新增的精確運算（LU、子空間）。
 - 結果中的 `Status` 若沒有對應的翻譯，GUI 直接顯示原始狀態，不再一律顯示「最小平方解」。
 - 更新依賴套件：FSharp.Core 11.0.101 → 11.0.102；Windows App SDK（WinUI、DWrite 及傳遞相依的 Base、Foundation、InteractiveExperiences）2.7.0 → 2.7.2；Microsoft.Windows.SDK.BuildTools 10.0.28000.2957 → 10.0.28000.3231。Math.NET Numerics 5.0.0、MSTest 4.5.3、WiX 7.0.1 已是最新穩定版，維持不變。
 

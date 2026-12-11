@@ -61,7 +61,19 @@ type LatexFormat private () =
                "Vᵀ", ("V^{\\mathsf{T}}", None)
                "λ", ("\\lambda", None)
                "P", ("P", None); "L", ("L", None); "U", ("U", None); "Q", ("Q", None); "R", ("R", None)
-               "V", ("V", None); "A", ("A", None); "B", ("B", None) ]
+               "V", ("V", None); "A", ("A", None); "B", ("B", None)
+               // v0.5.0 subspaces and bases (report section 3).
+               "rank", ("\\operatorname{rank}(A)", None)
+               "nullity", ("\\operatorname{nullity}(A)", None)
+               "C(A)", ("C(A)", Some "C(A): column-space basis (pivot columns of A), ")
+               "R(A)", ("R(A)", Some "R(A): row-space basis (nonzero rows of RREF), ")
+               "N(A)", ("N(A)", Some "N(A): null-space basis, ")
+               "N(Aᵀ)", ("N(A^{\\mathsf{T}})", Some "N(A^T): left null-space basis, ")
+               "coefficients", ("c", None)
+               "basis", ("\\mathcal{B}", None)
+               "pivot-columns", ("p", Some "p: pivot columns (1-based), ")
+               "[v]_B", ("[\\mathbf{v}]_{\\mathcal{B}}", None)
+               "P(B→C)", ("P_{\\mathcal{B} \\to \\mathcal{C}}", None) ]
 
     static let version =
         let v = typeof<LatexFormat>.Assembly.GetName().Version
@@ -183,7 +195,12 @@ type LatexFormat private () =
     static let outputLinesWith full operation (output: ResultMatrix) (o: LatexOptions) =
         ArgumentNullException.ThrowIfNull output
         if isScalar operation output then
-            [ "% scalar"; LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals) ]
+            let value = LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals)
+            // A named scalar (rank, nullity) among other outputs: "\operatorname{rank}(A) = 2". A scalar result alone
+            // stays the bare number.
+            match name output.Name with
+            | Some label, _ -> [ "% scalar"; $"{label} = {value}" ]
+            | None, _ -> [ "% scalar"; value ]
         else
             let label, commentLabel = name output.Name
             let shape = if full then (let r, c = size output.Display in $"{r} x {c}") else dimensions output.Display o
