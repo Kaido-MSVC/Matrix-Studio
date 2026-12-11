@@ -1,8 +1,8 @@
 Matrix Studio CLI v0.4.0
 Copyright (c) 2026 Kaido-MSVC. Project source is licensed under MIT.
-The Microsoft .NET Runtime and apphost 11.0.0 x64, FSharp.Core 11.0.101, and Math.NET Numerics 5.0.0 use the corresponding licenses and notices in licenses/.
+The Microsoft .NET Runtime and apphost 11.0.0 x64, FSharp.Core 11.0.102, and Math.NET Numerics 5.0.0 use the corresponding licenses and notices in licenses/.
 The Windows .NET binaries coreclr.dll and Microsoft.DiaSymReader.Native.amd64.dll are covered by the included Microsoft .NET Library License. Distributors must require downstream distributors and external end users to agree to terms offering equivalent protection. This ZIP contains the terms and provides no acceptance step.
 https://github.com/dotnet/runtime/tree/v11.0.0
 https://github.com/dotnet/core/blob/main/license-information-windows.md
-https://www.nuget.org/packages/FSharp.Core/11.0.101
+https://www.nuget.org/packages/FSharp.Core/11.0.102
 https://github.com/mathnet/mathnet-numerics/tree/v5.0.0

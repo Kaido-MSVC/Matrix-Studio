@@ -153,7 +153,7 @@ dotnet test MatrixStudio.sln -c Release -p:Platform=x64
 .\packaging\Build-Msi.ps1 -OutputDirectory artifacts/local-rebuild
 ```
 
-工具鏈使用 .NET SDK 11.0.100、C# 15、F#、Windows App SDK 2.7.0、Math.NET Numerics 5.0.0 及 MSTest。MSI 建置另需 WiX 7.0.1 及同版 UI 擴充套件。產物的 `SHA256SUMS.txt` 是本機候選檔驗收清單。
+工具鏈使用 .NET SDK 11.0.100、C# 15、F#、Windows App SDK 2.7.2、Math.NET Numerics 5.0.0 及 MSTest。MSI 建置另需 WiX 7.0.1 及同版 UI 擴充套件。產物的 `SHA256SUMS.txt` 是本機候選檔驗收清單。
 
 [驗收結果與限制](docs/VALIDATION.md) · [安全審查](docs/SECURITY-AUDIT.md) · [第三方授權](THIRD-PARTY-NOTICES.txt) · [版本紀錄](CHANGELOG.md)
 

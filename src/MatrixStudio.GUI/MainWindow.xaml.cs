@@ -1183,7 +1183,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(Label(T("Offline matrix and linear algebra calculator. Project source is licensed under MIT.",
             "可離線使用的矩陣與線性代數運算工具。專案原始碼採 MIT 授權。",
             "オフライン対応の行列・線形代数計算ツールです。ソースコードは MIT ライセンスです。")));
-        panel.Children.Add(StudioVisuals.Caption(".NET 11  ·  FSharp.Core 11.0.101  ·  Math.NET Numerics 5.0.0  ·  Windows App SDK / WinUI 3 2.7.0"));
+        panel.Children.Add(StudioVisuals.Caption(".NET 11  ·  FSharp.Core 11.0.102  ·  Math.NET Numerics 5.0.0  ·  Windows App SDK / WinUI 3 2.7.2"));
         ContentPanel.Children.Add(StudioVisuals.Surface(panel));
         ContentPanel.Children.Add(StudioVisuals.Surface(ShortcutList()));
         var notices = Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-NOTICES.txt");

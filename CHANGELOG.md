@@ -11,6 +11,7 @@
 - 新增 `tests/Compare-Baseline.ps1`：以 CLI 產生既有運算的輸出（v0.4.0 的 60 項精確輸出、步驟報告、LaTeX 片段與報告、浮點 LU），並與基準比對 SHA-256。
 - 新增 `tests/Measure-Spaces.ps1`：量測 v0.5.0 新增的精確運算（目前為 LU）。
 - 結果中的 `Status` 若沒有對應的翻譯，GUI 直接顯示原始狀態，不再一律顯示「最小平方解」。
+- 更新依賴套件：FSharp.Core 11.0.101 → 11.0.102；Windows App SDK（WinUI、DWrite 及傳遞相依的 Base、Foundation、InteractiveExperiences）2.7.0 → 2.7.2；Microsoft.Windows.SDK.BuildTools 10.0.28000.2957 → 10.0.28000.3231。Math.NET Numerics 5.0.0、MSTest 4.5.3、WiX 7.0.1 已是最新穩定版，維持不變。
 
 ## v0.4.0（2026-12-06）
 

@@ -153,7 +153,7 @@ dotnet test MatrixStudio.sln -c Release -p:Platform=x64
 .\packaging\Build-Msi.ps1 -OutputDirectory artifacts/local-rebuild
 ```
 
-Use .NET SDK 11.0.100 with C# 15, F#, Windows App SDK 2.7.0, Math.NET Numerics 5.0.0 and MSTest. MSI builds require WiX 7.0.1 and the matching UI extension. The candidate output contains `SHA256SUMS.txt`.
+Use .NET SDK 11.0.100 with C# 15, F#, Windows App SDK 2.7.2, Math.NET Numerics 5.0.0 and MSTest. MSI builds require WiX 7.0.1 and the matching UI extension. The candidate output contains `SHA256SUMS.txt`.
 
 [Validation and known limits](docs/VALIDATION.md) · [Security review](docs/SECURITY-AUDIT.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt) · [Changelog](CHANGELOG.md)
 

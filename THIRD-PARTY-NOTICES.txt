@@ -4,13 +4,13 @@ Matrix Studio 著作權為 2026 Kaido-MSVC，自有原始碼採 MIT。下列第�
 
 .NET Runtime 11.0.0 x64（含 apphost）— Microsoft 與貢獻者。NuGet 套件標示 MIT，隨附 MIT 與原廠第三方聲明。Windows 版 .NET 的檔案級授權另列下方。
 https://github.com/dotnet/runtime/tree/v11.0.0
-FSharp.Core 11.0.101 — Microsoft 與貢獻者，MIT
-https://www.nuget.org/packages/FSharp.Core/11.0.101
+FSharp.Core 11.0.102 — Microsoft 與貢獻者，MIT
+https://www.nuget.org/packages/FSharp.Core/11.0.102
 Math.NET Numerics 5.0.0 — Math.NET，MIT
 https://github.com/mathnet/mathnet-numerics/tree/v5.0.0
 
 GUI 額外包含以下元件。
-Windows App SDK 2.7.0 — Microsoft。WinUI、Foundation、InteractiveExperiences、Base 與 DWrite 的 NuGet 實際輸出及原廠授權、聲明。
+Windows App SDK 2.7.2 — Microsoft。WinUI、Foundation、InteractiveExperiences、Base 與 DWrite 的 NuGet 實際輸出及原廠授權、聲明。
 https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads
 Windows SDK .NET — Microsoft。Microsoft.Windows.SDK.NET.dll 與 WinRT.Runtime.dll 均使用 NuGet 原始二進位檔。候選檔的 SHA-256 分別相符於 Microsoft.Windows.SDK.NET.Ref 10.0.26100.86 的 lib/net8.0 和 10.0.26100.87 的 lib/net9.0。Windows SDK 官方 REDIST 頁面說明 SDK.NET.Ref 檔案可依條款隨應用程式未修改散布。該頁列舉的 WinRT.Runtime.dll 路徑為 net6.0 與 net8.0，未列本次實際使用的 net9.0 路徑。公開散布前仍要核對新版路徑是否由該條款涵蓋。
 https://learn.microsoft.com/legal/windows-sdk/license
@@ -22,7 +22,7 @@ https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77
 https://github.com/wixtoolset/wix/tree/v7.0.1
 https://docs.firegiant.com/wix/osmf/
 
-建置使用 .NET SDK 11.0.100、MSTest 4.5.3（MIT）、Windows SDK BuildTools 10.0.28000.2957 及 BuildTools.MSIX。測試與建置工具沒有放入 Release 執行目錄。WinUI 範本衍生的應用程式資訊清單附 MIT 聲明。圖示為本專案自製，介面使用作業系統字型。
+建置使用 .NET SDK 11.0.100、MSTest 4.5.3（MIT）、Windows SDK BuildTools 10.0.28000.3231 及 BuildTools.MSIX。測試與建置工具沒有放入 Release 執行目錄。WinUI 範本衍生的應用程式資訊清單附 MIT 聲明。圖示為本專案自製，介面使用作業系統字型。
 https://github.com/microsoft/testfx
 
 Windows App SDK §3 與 Windows SDK §2(a) 給予所列二進位元件的條件式散布權。散布者須要求下游散布者與外部使用者同意具同等保護的條款。組合 Portable ZIP 隨附原廠條款。公開下載的接受流程與下游散布義務仍待確認。
