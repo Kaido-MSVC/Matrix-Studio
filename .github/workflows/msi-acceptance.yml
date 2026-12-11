@@ -25,37 +25,37 @@ jobs:
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
           $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
-          $null = New-Item -ItemType Directory $evidence, "$inputs\v0.4.0", "$inputs\v0.3.0"
+          $null = New-Item -ItemType Directory $evidence, "$inputs\v0.5.0", "$inputs\v0.4.0"
           $report = Join-Path $evidence 'downloads.txt'
           $draftAssets = [ordered]@{
-            'SHA256SUMS.txt' = 840886887
-            'MatrixStudio-v0.4.0-win-x64.msi' = 840886886
-            'MatrixStudio-v0.4.0-win-x64-Portable.zip' = 840886880
-            'MatrixStudio-CLI-v0.4.0-win-x64-Portable.zip' = 840886881
+            'SHA256SUMS.txt' = 864390421
+            'MatrixStudio-v0.5.0-win-x64.msi' = 864390419
+            'MatrixStudio-v0.5.0-win-x64-Portable.zip' = 864390424
+            'MatrixStudio-CLI-v0.5.0-win-x64-Portable.zip' = 864390423
           }
           $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           function Record([string]$message) {
             $message | Tee-Object -FilePath $report -Append
           }
-          Record 'Draft release 471176463. Download via asset IDs using GITHUB_TOKEN with contents: write.'
+          Record 'Draft release 477857353. Download via asset IDs using GITHUB_TOKEN with contents: write.'
           foreach ($name in $draftAssets.Keys) {
             $id = $draftAssets[$name]
             try {
-              Invoke-WebRequest -Uri "$api/assets/$id" -Headers $headers -OutFile "$inputs\v0.4.0\$name"
+              Invoke-WebRequest -Uri "$api/assets/$id" -Headers $headers -OutFile "$inputs\v0.5.0\$name"
               Record "Downloaded draft asset $id ($name)"
             } catch {
               Record "FAIL draft asset $id ($name). $($_.Exception.Message)"
               throw
             }
           }
-          $published = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v0.3.0"
-          foreach ($name in @('SHA256SUMS.txt', 'MatrixStudio-v0.3.0-win-x64.msi')) {
+          $published = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v0.4.0"
+          foreach ($name in @('SHA256SUMS.txt', 'MatrixStudio-v0.4.0-win-x64.msi')) {
             try {
-              Invoke-WebRequest -Uri "$published/$name" -OutFile "$inputs\v0.3.0\$name"
-              Record "Downloaded published v0.3.0 asset $name"
+              Invoke-WebRequest -Uri "$published/$name" -OutFile "$inputs\v0.4.0\$name"
+              Record "Downloaded published v0.4.0 asset $name"
             } catch {
-              Record "FAIL published v0.3.0 asset ${name}. $($_.Exception.Message)"
+              Record "FAIL published v0.4.0 asset ${name}. $($_.Exception.Message)"
               throw
             }
           }
@@ -68,10 +68,10 @@ jobs:
           $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
           $report = Join-Path $evidence 'verified-sha256.txt'
           $candidateHashes = [ordered]@{
-            'SHA256SUMS.txt' = '013ff75e0b3a25d3a2fb59a12afccecc14513a58b48d29c4c12c30db23c13128'
-            'MatrixStudio-v0.4.0-win-x64.msi' = '87682c543bad76cfd00b02ccdaac3f10dafc626b47185946a5242997a2179c9a'
-            'MatrixStudio-v0.4.0-win-x64-Portable.zip' = '315a255a7a81944349123d091b94d29d3f7f49418fc32456a183a1e4e586c1ce'
-            'MatrixStudio-CLI-v0.4.0-win-x64-Portable.zip' = '9e7fbda4d584c4909a5d2a0eaebf1a2d552908f036373d2ee8970a2f4d24e3f4'
+            'SHA256SUMS.txt' = '23458d5e8ce1c5bc3b2730761dc83f3de440c7b732620d6032789b6c8ae8cd71'
+            'MatrixStudio-v0.5.0-win-x64.msi' = 'f2e5bfa924af6d58578c9dd3e1cc0ed523e3def6e428b922bd8c7b1b8e051149'
+            'MatrixStudio-v0.5.0-win-x64-Portable.zip' = '1ed72276a263a54d8bca568a319279ad6a073ad835c6ce4f036ef388f13f40ab'
+            'MatrixStudio-CLI-v0.5.0-win-x64-Portable.zip' = '8246c8e8aafd7fb6b3b343321dacefe0d6702439a710c514f5cccf83b0a09303'
           }
           "Checking Release inputs in job $env:GITHUB_JOB" | Set-Content -LiteralPath $report
           function Verify-Hash([string]$path, [string]$expected) {
@@ -93,21 +93,21 @@ jobs:
             return $manifest
           }
           foreach ($name in $candidateHashes.Keys) {
-            Verify-Hash "$inputs\v0.4.0\$name" $candidateHashes[$name]
+            Verify-Hash "$inputs\v0.5.0\$name" $candidateHashes[$name]
           }
-          $manifest = Read-Manifest "$inputs\v0.4.0\SHA256SUMS.txt"
-          if ($manifest.Count -ne ($candidateHashes.Count - 1)) { throw 'Unexpected v0.4.0 manifest entries' }
+          $manifest = Read-Manifest "$inputs\v0.5.0\SHA256SUMS.txt"
+          if ($manifest.Count -ne ($candidateHashes.Count - 1)) { throw 'Unexpected v0.5.0 manifest entries' }
           foreach ($name in $candidateHashes.Keys) {
             if ($name -ne 'SHA256SUMS.txt' -and $manifest[$name] -ne $candidateHashes[$name]) {
-              throw "v0.4.0 manifest does not match the verified digest for $name"
+              throw "v0.5.0 manifest does not match the verified digest for $name"
             }
           }
-          'PASS all three v0.4.0 payloads match the draft SHA256SUMS.txt' | Tee-Object -FilePath $report -Append
+          'PASS all three v0.5.0 payloads match the draft SHA256SUMS.txt' | Tee-Object -FilePath $report -Append
 
-          $oldName = 'MatrixStudio-v0.3.0-win-x64.msi'
-          Verify-Hash "$inputs\v0.3.0\SHA256SUMS.txt" '350fb99c632c6f129e752e3d2ef144e7c99ab08db5abb21cf02e48ecbb751c8a'
-          $oldManifest = Read-Manifest "$inputs\v0.3.0\SHA256SUMS.txt"
-          Verify-Hash "$inputs\v0.3.0\$oldName" $oldManifest[$oldName]
+          $oldName = 'MatrixStudio-v0.4.0-win-x64.msi'
+          Verify-Hash "$inputs\v0.4.0\SHA256SUMS.txt" '013ff75e0b3a25d3a2fb59a12afccecc14513a58b48d29c4c12c30db23c13128'
+          $oldManifest = Read-Manifest "$inputs\v0.4.0\SHA256SUMS.txt"
+          Verify-Hash "$inputs\v0.4.0\$oldName" $oldManifest[$oldName]
 
       - name: Transfer verified Release files to install job
         id: transfer
@@ -157,8 +157,8 @@ jobs:
           $evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
           $inputs = Join-Path $env:RUNNER_TEMP 'msi-inputs'
           $report = Join-Path $evidence 'checks.txt'
-          $oldMsi = "$inputs\v0.3.0\MatrixStudio-v0.3.0-win-x64.msi"
-          $newMsi = "$inputs\v0.4.0\MatrixStudio-v0.4.0-win-x64.msi"
+          $oldMsi = "$inputs\v0.4.0\MatrixStudio-v0.4.0-win-x64.msi"
+          $newMsi = "$inputs\v0.5.0\MatrixStudio-v0.5.0-win-x64.msi"
           $installer = New-Object -ComObject WindowsInstaller.Installer
           $registration = 'HKLM:\SOFTWARE\Kaido-MSVC\MatrixStudio'
           $arpRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
@@ -260,8 +260,8 @@ jobs:
           Record "Runner: $env:ImageOS / $env:ImageVersion, install path: $target"
           $oldCode = Read-ProductCode $oldMsi
           $newCode = Read-ProductCode $newMsi
-          Assert-Equal 'v0.3.0 MSI ProductCode' $oldCode '{35D47C14-AB47-4F41-8123-400D25BE9A38}'
-          Assert-Equal 'v0.4.0 MSI ProductCode' $newCode '{0F241440-BA68-4DE5-ABFA-E5A46441FC99}'
+          Assert-Equal 'v0.4.0 MSI ProductCode' $oldCode '{0F241440-BA68-4DE5-ABFA-E5A46441FC99}'
+          Assert-Equal 'v0.5.0 MSI ProductCode' $newCode '{08E2254D-34F9-47A9-ACE4-3887014FD276}'
           Assert-Equal 'Install path initially absent' (Test-Path -LiteralPath $target) $false
           $preferences = Join-Path $env:LOCALAPPDATA 'Matrix Studio\preferences.json'
           $workspace = Join-Path ([Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')) "Matrix Studio MSI Acceptance $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.matrixstudio"
@@ -275,17 +275,17 @@ jobs:
             Record "Baseline SHA-256 $($userHashes[$path]) $path"
           }
 
-          Invoke-Msi '01-install-v0.3.0' 0 @('/i', ('"{0}"' -f $oldMsi), ('INSTALLFOLDER="{0}"' -f $target))
-          Assert-Installed 'Install' $oldCode '0.3.0'
+          Invoke-Msi '01-install-v0.4.0' 0 @('/i', ('"{0}"' -f $oldMsi), ('INSTALLFOLDER="{0}"' -f $target))
+          Assert-Installed 'Install' $oldCode '0.4.0'
           Assert-UserData 'Install'
 
-          Invoke-Msi '02-upgrade-v0.4.0' 0 @('/i', ('"{0}"' -f $newMsi))
-          Assert-Installed 'Upgrade' $newCode '0.4.0'
-          Assert-Equal 'Upgrade EXE build commit' (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion '0.4.0+a90e329edd20113f281473c6effb352cb922681e'
+          Invoke-Msi '02-upgrade-v0.5.0' 0 @('/i', ('"{0}"' -f $newMsi))
+          Assert-Installed 'Upgrade' $newCode '0.5.0'
+          Assert-Equal 'Upgrade EXE build commit' (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion '0.5.0+f5b95dd7a357106c7ba908a5bc64cf5f8780f715'
           Assert-Removed 'Upgrade removed previous version' $oldCode
           Assert-Shortcut 'Upgrade'
           $portable = Join-Path $inputs 'portable'
-          Expand-Archive -LiteralPath "$inputs\v0.4.0\MatrixStudio-v0.4.0-win-x64-Portable.zip" -DestinationPath $portable
+          Expand-Archive -LiteralPath "$inputs\v0.5.0\MatrixStudio-v0.5.0-win-x64-Portable.zip" -DestinationPath $portable
           $expectedFiles = Get-PayloadHashes $portable
           $installedFiles = Get-PayloadHashes $target
           $comparison = foreach ($file in (@($expectedFiles.Keys) + @($installedFiles.Keys) | Sort-Object -Unique)) {
@@ -301,13 +301,13 @@ jobs:
           Assert-Equal 'Upgrade payload mismatch count' @($comparison | Where-Object { -not $_.Match }).Count 0
           Assert-UserData 'Upgrade'
 
-          Invoke-Msi '03-downgrade-v0.3.0' 1603 @('/i', ('"{0}"' -f $oldMsi))
-          Assert-Installed 'Downgrade rejected' $newCode '0.4.0'
+          Invoke-Msi '03-downgrade-v0.4.0' 1603 @('/i', ('"{0}"' -f $oldMsi))
+          Assert-Installed 'Downgrade rejected' $newCode '0.5.0'
           Assert-Removed 'Downgrade did not restore previous version' $oldCode
           Assert-Shortcut 'Downgrade'
           Assert-UserData 'Downgrade'
 
-          Invoke-Msi '04-uninstall-v0.4.0' 0 @('/x', $newCode)
+          Invoke-Msi '04-uninstall-v0.5.0' 0 @('/x', $newCode)
           Assert-Removed 'Uninstall' $newCode
           Assert-Equal 'Uninstall app HKLM registration absent' (Test-Path -LiteralPath $registration) $false
           Assert-Equal 'Uninstall Start menu shortcut absent' (Test-Path -LiteralPath $startLink) $false
