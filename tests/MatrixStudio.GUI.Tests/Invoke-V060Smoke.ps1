@@ -90,6 +90,32 @@ function Send([string]$Keys, [string]$Target) {
     Invoke-Ui @('send-keys', $Keys, '--via', 'send-input') | Out-Null
     Start-Sleep -Milliseconds 400
 }
+# Fallback for Select-Option: UI Automation can lose the list items of an open drop-down ("element is no longer
+# accessible", and the open one is listed twice). Close it; a closed, focused drop-down changes its selection with the
+# arrow keys: from the first item down until it shows the value. Then confirm what was really chosen: the drop-down is
+# closed and still shows the value a moment later; otherwise fail with what it shows.
+function Select-OptionByKeys([string]$Selector, [string]$Value) {
+    & winapp ui send-keys esc --via send-input -w $Hwnd 2>&1 | Out-Null
+    Start-Sleep -Milliseconds 400
+    Invoke-Ui @('focus', $Selector) | Out-Null
+    Start-Sleep -Milliseconds 250
+    Invoke-Ui @('send-keys', 'home', '--via', 'send-input') | Out-Null
+    Start-Sleep -Milliseconds 400
+    $shown = ''
+    for ($k = 0; $k -lt 12; $k++) {
+        $shown = Get-Text $Selector
+        if ($shown -eq $Value) { break }
+        Invoke-Ui @('send-keys', 'down', '--via', 'send-input') | Out-Null
+        Start-Sleep -Milliseconds 400
+    }
+    if ($shown -ne $Value) { throw "$Selector could not be set to '$Value' with the keyboard: it shows '$shown'." }
+    Start-Sleep -Milliseconds 500
+    $state = (Invoke-Ui @('get-property', $Selector, '-p', 'ExpandCollapseState')) -join ' '
+    $confirmed = Get-Text $Selector
+    if ($state -match 'ExpandCollapseState:\s*Expanded') { throw "$Selector is still open after choosing '$Value'." }
+    if ($confirmed -ne $Value) { throw "$Selector shows '$confirmed' instead of '$Value' after choosing it with the keyboard." }
+    Note "$Selector set to '$confirmed' with the keyboard (confirmed closed)"
+}
 function Select-Option([string]$Selector, [string]$Value) {
     # Already chosen: selecting the selected item again can leave UI Automation with a stale list item.
     try { if ((Get-Text $Selector) -eq $Value) { return } } catch { }
@@ -113,21 +139,9 @@ function Select-Option([string]$Selector, [string]$Value) {
             & winapp ui invoke $Selector --action collapse -w $Hwnd 2>&1 | Out-Null
             Start-Sleep -Milliseconds 500
             if ($attempt -ge 2) {
-                # Fallback: UI Automation can lose the list items of an open drop-down ("element is no longer
-                # accessible", and the open one is listed twice). Close it; a closed, focused drop-down changes its
-                # selection with the arrow keys: from the first item down, until it shows the value.
-                & winapp ui send-keys esc --via send-input -w $Hwnd 2>&1 | Out-Null
-                Start-Sleep -Milliseconds 400
-                Invoke-Ui @('focus', $Selector) | Out-Null
-                Start-Sleep -Milliseconds 250
-                Invoke-Ui @('send-keys', 'home', '--via', 'send-input') | Out-Null
-                Start-Sleep -Milliseconds 400
-                for ($k = 0; $k -lt 12; $k++) {
-                    if ((Get-Text $Selector) -eq $Value) { Note-Retry "keys $Value"; return }
-                    Invoke-Ui @('send-keys', 'down', '--via', 'send-input') | Out-Null
-                    Start-Sleep -Milliseconds 400
-                }
-                throw
+                Note-Retry "keys $Value"
+                Select-OptionByKeys $Selector $Value
+                return
             }
             Note-Retry "select $Value"
         }
