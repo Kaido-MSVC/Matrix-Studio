@@ -1,10 +1,10 @@
-# Matrix Studio v0.5.0
+# Matrix Studio v0.6.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.5.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.5.0)
+[Download v0.6.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.6.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.5.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.4.0 or earlier, run the v0.5.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v0.6.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.5.0 or earlier, run the v0.6.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -27,6 +27,25 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
   - The coordinate vector [v]_B and the change-of-basis matrix P(B→C), with [x]_C = P[x]_B.
 - Equation operations include general solving, Gaussian elimination, Gauss–Jordan elimination, REF, RREF, least squares, and Cramer's rule (for teaching; square A with det(A) ≠ 0 only). Decompositions include LU, QR, Cholesky, SVD, and eigendecomposition; exact-mode LU takes m × n matrices.
 - The new operations work in both modes and show their steps, explained in all three languages; LaTeX step reports cover them too.
+- The Decompositions page also has the characteristic polynomial (`char-poly`), and eigendecomposition now works in exact mode too; see [Characteristic polynomial and exact eigenvalues](#characteristic-polynomial-and-exact-eigenvalues).
+
+### Characteristic polynomial and exact eigenvalues
+
+- **Characteristic polynomial**: gives p(λ) = det(λI − A). The GUI shows it as a polynomial, such as `λ³ − 6λ² + 10λ − 4`, with its coefficients below. It works in both modes, up to 64 × 64. Floating-point coefficients are unreliable for large or ill-conditioned matrices; use exact mode for exact values.
+- **Exact eigenvalues**: exact-mode eigendecomposition (up to 32 × 32) gives, in order, p(λ), the distinct eigenvalues λ, the algebraic multiplicities alg, the geometric multiplicities geo, and an eigenspace basis E1, E2, … for each eigenvalue. When A is diagonalizable and every eigenvalue has an exact form, it also gives P and D with A = PDP⁻¹. Floating-point mode still gives λ and V.
+- **How eigenvalues are written**:
+  - Rational numbers are fractions as before, such as `3` or `-7/2`.
+  - Quadratic radicals are exact, such as `(1+√5)/2` or `2-√2`; complex numbers are written `1+2i` or `(1-i√3)/2` (with √ after i). Eigenspaces, P, and D use the same notation.
+  - An irreducible factor of degree 3 or more is listed as an unsplit factor q1(λ), q2(λ), …, and its roots appear only as approximations λ≈ (such as `≈1.324717957`), without eigenvectors; use floating-point mode if you need them. λ≈ shows only proven digits: each approximation is refined by Newton's method, and Smith's theorem gives a proven error bound. The preview shows at most the display precision, and copies and exports up to 17 digits; a warning appears when fewer digits than the display precision are proven, or when an approximation cannot be confirmed at all.
+- **Three statuses**:
+  - Diagonalizable: every eigenvalue is real, and A = PDP⁻¹.
+  - Diagonalizable over ℂ (diagonalizable-complex): some eigenvalues are complex, so A is diagonalizable over the complex numbers only.
+  - Not diagonalizable (not-diagonalizable): some eigenvalue has a geometric multiplicity below its algebraic multiplicity; P and D are not given.
+
+  With unsplit factors, whether A is diagonalizable is still decided, but P and D are not given.
+- **Order**: real eigenvalues from largest to smallest (rational numbers and radicals sorted together by value), then complex ones (by real part from largest to smallest, positive imaginary part first, conjugates next to each other), then λ≈. Floating-point mode keeps the Math.NET order (ascending for symmetric matrices, the order of the QR algorithm otherwise), so the same matrix can list its eigenvalues and eigenvectors in a different order in the two modes.
+- **Steps**: λI − A, the cofactor expansion (in full up to 3 × 3, one level for 4 × 4), checks of the coefficients against the trace and determinant, synthetic division, the quadratic formula, A − λI and its RREF for each eigenspace, and P, D, and the check AP = PD. The eigenspace of a conjugate eigenvalue is the conjugate basis (√d replaced by −√d).
+- **Display and reuse**: with exact results shown as repeating decimals, cells with √, i, λ, or ≈ are shown as written; only rational cells and polynomial coefficients turn into repeating decimals. Only all-rational E, P, and D can be sent back to A or B; for outputs with radicals or complex numbers and for λ≈, the Use as A/B buttons are disabled with the reason. Copy and export always keep the exact notation; files with radicals cannot be imported as matrices again.
 
 ### Visualization and results
 
@@ -37,7 +56,7 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - **Large results**: an output above 100,000 cells is summarized with its size, maximum, minimum, Frobenius norm (floating point), and time, and can be opened as a heatmap. Copy and CSV or JSON export still contain every value.
 - **Cancel**: the app responds as soon as you select Cancel, and the result is discarded. Until a library call that cannot be interrupted finishes in the background, a new calculation cannot start.
 
-Matrix cells, the scalar field, the fill value, and the 2D transform cells accept [expressions](#expressions) such as `2pi`, `sqrt(2)/2`, or `0.(3)`. Exact mode supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, and linear solving. Without steps, the determinant, rank, elimination, linear solving, inverse, and negative integer powers use Bareiss elimination with the rows of each step computed in parallel, with results identical to v0.2.0 cell for cell; a 64 × 64 integer inverse takes about 0.47 s (CLI, including startup). In floating point, inverses from order 128 use an LU factorization with blocked triangular solves: about 5.8 s for 1000 × 1000. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
+Matrix cells, the scalar field, the fill value, and the 2D transform cells accept [expressions](#expressions) such as `2pi`, `sqrt(2)/2`, or `0.(3)`. Exact mode supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, linear solving, the characteristic polynomial, and eigendecomposition. Without steps, the determinant, rank, elimination, linear solving, inverse, and negative integer powers use Bareiss elimination with the rows of each step computed in parallel, with results identical to v0.2.0 cell for cell; a 64 × 64 integer inverse takes about 0.47 s (CLI, including startup). In floating point, inverses from order 128 use an LU factorization with blocked triangular solves: about 5.8 s for 1000 × 1000. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
 
 ### Conventions and caveats
 
@@ -58,6 +77,8 @@ Matrix cells, the scalar field, the fill value, and the 2D transform cells accep
 | Cofactor expansion | 64 × 64 | 64 × 64 | Full recursion up to 4 × 4, one level for orders 5 to 10 |
 | Cramer's rule | 64 × 64 | 64 × 64 | Up to 16 × 16 |
 | LU decomposition | 64 × 64 (m × n) | Square, 2,000 per axis | Exact mode: REF steps, then L and P |
+| Characteristic polynomial | 64 × 64 | 64 × 64 | Exact mode: the expansion in full up to 3 × 3, one level for 4 × 4, then the checks |
+| Eigendecomposition | 32 × 32 | 2,000 per axis | Exact mode: eigenspaces up to 16 × 16, then the diagonalization |
 
 Past a step limit only the result is shown, with a warning. All steps are also subject to the limit of 150 snapshots with up to 256 cells each.
 
@@ -142,15 +163,24 @@ Ctrl+0 on a plot opens About & licenses and leaves the view as it is. The 3D pag
 .\matrixstudio-cli.exe subspaces --input A.csv --mode exact --integer-basis
 .\matrixstudio-cli.exe minor --input A.csv --mode exact --entry 1,2
 .\matrixstudio-cli.exe cofactor-expansion --input A.csv --mode exact --expand column:2 --steps
+.\matrixstudio-cli.exe char-poly --input A.csv --mode exact
+.\matrixstudio-cli.exe eigen --input A.csv --mode exact --integer-basis --format json
 ```
 
 `--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files take plain numbers only, as in v0.2.0.
 
 `--format latex` writes a LaTeX snippet; for several outputs it writes them all in order, each named. `--latex-env bmatrix|pmatrix` (default `bmatrix`) chooses the matrix environment and `--latex-document` writes a complete document instead. Both are flags, not inferred from the file extension, and have no effect with other formats. `--report` or `--steps` with `--format latex` writes a complete report document (the same as the GUI's TEX report); `--steps` adds the calculation steps, as for TXT reports. `--latex-env` and `--exact-format repeating` apply. Reports cannot be CSV or TSV.
 
+TXT output of `char-poly` adds the line `p(λ) = λ^3 - 6λ^2 + 10λ - 4` after the coefficients. The status of `eigen --mode exact` is `diagonalizable`, `diagonalizable-complex`, or `not-diagonalizable`, and `--integer-basis` scales the eigenvectors to integer vectors. Use TXT, JSON, or LaTeX for outputs with radicals; CSV and TSV write them as text too, but they cannot be read back as matrix input.
+
 Subspace and basis operations take each column of A as one vector; for `span` and `coordinates`, B is the vector v (one column), and for `change-of-basis`, A and B are the bases B and C. `--integer-basis` applies in exact mode only. `minor` takes the position with `--entry I,J` (from 1, default `1,1`), `cofactor-expansion` the direction with `--expand row:I` or `--expand column:J` (default `row:1`), and for `cramer`, B is the right-hand side b (one column). Results with several outputs, such as `subspaces`, need TXT, JSON, or LaTeX.
 
 Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage, 3 for I/O, 4 for calculation errors, and 130 for cancellation. An inconsistent system is a valid mathematical result.
+
+## Changes from v0.5.0
+
+- Eigendecomposition works in exact mode (v0.5.0 had floating point only); for its outputs, see [Characteristic polynomial and exact eigenvalues](#characteristic-polynomial-and-exact-eigenvalues). Floating-point output is the same as in v0.5.0.
+- Workspaces with the characteristic polynomial or exact eigendecomposition are saved as version 4, which v0.5.0 cannot open (it shows "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.5.0 open in v0.6.0.
 
 ## Changes from v0.4.0
 
@@ -174,7 +204,7 @@ Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4
 
 ## Numerical limits
 
-- Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells. Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 and 16,384 bits per numerator or denominator.
+- Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells. Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 (32 × 32 for exact eigendecomposition) and 16,384 bits per numerator or denominator.
 - A cell holds at most 10,000 characters. An expression has at most 1,000 characters and 64 levels of nesting, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
 - Floating-point LU and eigendecomposition require square matrices; exact LU takes m × n matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
 - Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns a minimum-norm solution.

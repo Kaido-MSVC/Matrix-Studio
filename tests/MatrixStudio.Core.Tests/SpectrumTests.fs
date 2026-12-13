@@ -172,6 +172,21 @@ type SpectrumTests() =
         let none, unchanged = Poly.quadraticFactors CancellationToken.None g poor
         Assert.AreEqual(0, none.Length)
         CollectionAssert.AreEqual(g, unchanged)
+        // A wrong pair can round to a true factor: (λ²−λ−11)'s −2.854 with (λ²−λ−8)'s 3.372 gives λ² − λ − 10, and
+        // (λ²−λ−8)'s −2.372 with (λ²−λ−11)'s 3.854 gives λ² − λ − 9. The roots of those factors, not the wrong pair,
+        // are marked as used, so all four factors are found (before the fix (λ²−λ−8)(λ²−λ−11) stayed unsplit).
+        let factors = [ [| 1I; -1I; -8I |]; [| 1I; -1I; -9I |]; [| 1I; -1I; -10I |]; [| 1I; -1I; -11I |] ]
+        let product = factors |> List.reduce (fun p q ->
+            Array.init (p.Length + q.Length - 1) (fun k ->
+                Seq.sum (seq { for i in 0 .. p.Length - 1 do
+                                 let j = k - i
+                                 if j >= 0 && j < q.Length then yield p[i] * q[j] })))
+        let roots m = (1.0 - sqrt (1.0 + 4.0 * m)) / 2.0, (1.0 + sqrt (1.0 + 4.0 * m)) / 2.0
+        let (a8, b8), (a9, b9), (a10, b10), (a11, b11) = roots 8.0, roots 9.0, roots 10.0, roots 11.0
+        let order = [| a11; a8; b8; b11; a10; b10; a9; b9 |] |> Array.map (fun x -> Complex(x, 0.0))
+        let all, left = Poly.quadraticFactors CancellationToken.None product order
+        Assert.AreEqual(4, all.Length)
+        CollectionAssert.AreEqual([| 1I |], left)
         // Through the whole pipeline: approximations scaled by 1.5 round to no factor of g (μ² − 4, μ² − 7,
         // μ² − 5μ + 6, μ² − 6, …), so the quartic stays one unsplit factor, and no value is given for it.
         let scaled (a: Rational[,]) = Eigen.floatEigenvalues a |> Array.map (fun z -> z * 1.5)

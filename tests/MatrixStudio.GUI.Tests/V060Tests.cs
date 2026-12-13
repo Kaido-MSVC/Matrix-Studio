@@ -92,7 +92,7 @@ public sealed class V060Tests
         Assert.AreEqual("二次公式：λ² − 4λ + 2 = 0: Δ = b² − 4ac = 8, λ = 2±√2", Zh_("quadratic"));
         Assert.AreEqual("因式分解：p(λ) = (λ − 2)(λ² − 4λ + 2)", Zh_("factored"));
         Assert.AreEqual("E1：A − λI，λ = 2+√2", Zh_("shift"));
-        Assert.AreEqual("E3 是 E1 的共軛：每個元素取共軛複數", Zh_("conjugate"));
+        Assert.AreEqual("E3 是 E1 的共軛：每個元素的 √d 換成 −√d（複數時就是 i 換成 −i）", Zh_("conjugate"));
         Assert.AreEqual("PD = AP，因此 A = PDP⁻¹", Zh_("PD"));
         StringAssert.StartsWith(Zh_("free-variable"), "自由變數 x");
         var repeated = Exact("eigen", "0,0,0\n0,2,1\n0,0,2", true).Steps.First(s => s.Reading == "factored");

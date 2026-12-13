@@ -449,8 +449,18 @@ module internal Poly =
                         | Some quotient ->
                             found.Add q
                             rest <- quotient
-                            used[i] <- true
-                            used[j] <- true
+                            // Two wrong approximations can round to a true factor (−2.85 and 3.37 give λ² − λ − 10):
+                            // mark as used the approximations nearest to the roots of q, not z_i and z_j, so the roots
+                            // of the other factors stay free to pair.
+                            let b, c = float q[1], float q[2]
+                            let root = Complex.Sqrt(Complex(b * b - 4.0 * c, 0.0))
+                            for target in [ (Complex(-b, 0.0) + root) / 2.0; (Complex(-b, 0.0) - root) / 2.0 ] do
+                                let mutable nearest = -1
+                                for k in 0 .. approximate.Length - 1 do
+                                    if not used[k]
+                                       && (nearest < 0 || Complex.Abs(approximate[k] - target) < Complex.Abs(approximate[nearest] - target)) then
+                                        nearest <- k
+                                if nearest >= 0 then used[nearest] <- true
                         | None -> ()
         // What is left of degree 2 has no integer roots (g has none): an irreducible quadratic factor itself.
         if rest.Length = 3 && found.Count > 0 then

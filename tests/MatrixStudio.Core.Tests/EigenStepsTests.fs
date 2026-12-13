@@ -317,7 +317,7 @@ type EigenStepsTests() =
         Assert.AreEqual("\\lambda = 2\\text{: } \\lambda^{3} - 6\\lambda^{2} + 10\\lambda - 4 = \\left(\\lambda - 2\\right)\\left(\\lambda^{2} - 4\\lambda + 2\\right)", latex "root")
         Assert.AreEqual("\\lambda^{2} - 4\\lambda + 2 = 0\\text{: } \\Delta = 8 \\Rightarrow \\lambda = 2 \\pm \\sqrt{2}", latex "quadratic")
         Assert.AreEqual("E_{\\lambda_{1}}\\text{: } A - \\lambda_{1} I\\text{, } \\lambda_{1} = 2 + \\sqrt{2}", latex "shift")
-        Assert.AreEqual("E_{\\lambda_{3}} = \\overline{E_{\\lambda_{1}}} \\text{ (conjugate entries)}", latex "conjugate")
+        Assert.AreEqual("E_{\\lambda_{3}} = \\overline{E_{\\lambda_{1}}} \\text{ (conjugate entries: } \\sqrt{d} \\to -\\sqrt{d})", latex "conjugate")
         Assert.AreEqual("PD = AP", latex "PD")
         // Row operations with radical factors.
         CollectionAssert.Contains(steps |> Array.map (fun s -> LatexFormat.Step(s, false)), "R_1 \\div \\left(-\\sqrt{2}\\right)")

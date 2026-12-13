@@ -556,7 +556,7 @@ type LatexFormat private () =
                 [ Formula (space ()); Words ":"; Formula $"\\operatorname{{RREF}}(A - \\lambda_{{{index step.FreeIndex}}} I)" ]
             | "conjugate" ->
                 let other = $"E_{{\\lambda_{{{index step.FreeIndex}}}}}"
-                [ Formula (space ()); Formula $"= \\overline{{{other}}}"; Words "(conjugate entries)" ]
+                [ Formula (space ()); Formula $"= \\overline{{{other}}}"; Words "(conjugate entries:"; Formula "\\sqrt{d} \\to -\\sqrt{d})" ]
             | "coordinates" -> [ Words "Last column of the RREF"; Formula ("\\Rightarrow " + space ()) ]
             | "change-of-basis" ->
                 [ Formula "\\operatorname{RREF}([C \\mid B])"; Formula "= [I \\mid P]"; Formula ("\\Rightarrow " + space ()) ]

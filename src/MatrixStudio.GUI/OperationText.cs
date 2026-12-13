@@ -336,8 +336,10 @@ internal static class OperationText
             case "rref":
                 return T($"{space}: RREF of A − λI", $"{space}：A − λI 的 RREF", $"{space}：A − λI の RREF");
             case "conjugate":
-                return T($"{space} is the conjugate of E{step.FreeIndex}: every entry conjugated",
-                    $"{space} 是 E{step.FreeIndex} 的共軛：每個元素取共軛複數", $"{space} は E{step.FreeIndex} の共役：各成分の複素共役をとる");
+                // The conjugate in Q(√d): √d becomes −√d, which for d < 0 is the complex conjugate (i becomes −i).
+                return T($"{space} is the conjugate of E{step.FreeIndex}: in every entry √d becomes −√d (for complex entries, i becomes −i)",
+                    $"{space} 是 E{step.FreeIndex} 的共軛：每個元素的 √d 換成 −√d（複數時就是 i 換成 −i）",
+                    $"{space} は E{step.FreeIndex} の共役：各成分の √d を −√d に置き換える（複素数では i を −i に）");
             default:
                 return step.Description;
         }
