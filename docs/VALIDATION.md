@@ -2,11 +2,12 @@
 
 ## v0.6.0
 
-Windows 11 x64 組建 26200 上的 Release 建置為 0 警告、0 錯誤。186 項測試（Core 125、CLI 9、GUI 52）全部通過。
+Windows 11 x64 組建 26200 上的 Release 建置為 0 警告、0 錯誤。187 項測試（Core 126、CLI 9、GUI 52）全部通過。
 
 - 相容性：`tests/Compare-Baseline.ps1` 以 v0.6.0 CLI 重新產生既有運算的 646 個輸出，與 v0.5.0 的基準比對：529 個逐位元組相同；其餘 117 個是 LaTeX 檔，只有第一行的版本註解不同（加上 `-NormalizeVersion` 比對）。
 - 新運算：char-poly 以 Berkowitz、Faddeev–LeVerrier 與跡／行列式／Cayley–Hamilton 交叉比對；精確特徵值以 S·D·S⁻¹ 隨機矩陣檢查能找回全部特徵值，有理根與「逐一試 [−N, N]」比對；特徵空間逐一驗證 (A − λI)v = 0，P、D 驗證 AP = PD。開不開步驟，結果都相同。
 - GUI 以 `tests/MatrixStudio.GUI.Tests/Invoke-V060Smoke.ps1` 實機執行：範例表的 8 個案例（精確模式）、char-poly（兩種模式）、步驟、Alt+L、循環小數顯示、送回 A／B 的停用、33 × 33 的尺寸錯誤、第 4 版工作區的存取與 v0.2.0～v0.5.0 的舊工作區、三語畫面與高對比主題，沒有重試。
+- 步驟呈現（Overleaf 編譯後的修正）：文字已足夠的步驟不再附快照（p(λ)、tr／det 驗算、二次公式、因式分解、PD = AP），只有一個因式時不列因式分解；展開的每一項改寫成 (λI − A)₁ⱼ·C₁ⱼ，子矩陣標名稱 M₁ⱼ。GUI、TXT、LaTeX 一致，smoke 另外檢查步驟 2 的「M[1,1] =」與步驟 5 沒有快照。smoke 中的下拉選單偶爾無法以 UI Automation 選取項目（winapp 回報元素失效），腳本改用鍵盤切換作為後備，重試都集中在這裡。
 - v0.5.0 Portable 開啟第 4 版工作區：顯示「Unsupported workspace data.」，A、B 不變，程式沒有當掉。
 - LaTeX：三份檔案（`artifacts/v0.6.0-dev/latex-check/`：[[1,1],[1,0]] 的完整文件與步驟報告、[[0,−1],[1,0]] 的完整文件）只含 ASCII，`\begin`／`\end` 與大括號成對。主機未安裝 TeX，交由 Overleaf 手動編譯確認。
 - 封裝：`packaging/` 與 v0.5.0 相同，只有 `Directory.Build.props` 的版本號改為 0.6.0。重建的組合 Portable、CLI-only ZIP 與 MSI 檔名都是 v0.6.0，MSI 的 ProductVersion 為 0.6.0，GUI 檔案版本 0.6.0，CLI `--version` 為 v0.6.0。MSI 的安裝、升級與解除安裝在這一版尚未實測。

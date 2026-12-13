@@ -708,7 +708,7 @@ module internal Eigen =
                 let ap = Array2D.init n n (fun r c -> (fst products[c])[r])
                 let pd = Array2D.init n n (fun r c -> (snd products[c])[r])
                 assertion (ap = pd) "AP = PD"
-                EigenSteps.diagonalization tail pCells dCells ap pd
+                EigenSteps.diagonalization tail pCells dCells ap
         let steps, allWarnings =
             if not request.ShowSteps then [||], warnings.ToArray()
             else

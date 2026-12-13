@@ -221,9 +221,25 @@ type EigenStepsTests() =
         Assert.AreEqual("E3", conjugate.Space)
         Assert.AreEqual(1, conjugate.FreeIndex)
         CollectionAssert.AreEqual([| "P"; "D"; "AP"; "PD" |], steps |> Array.filter (fun s -> s.Kind = StepKind.Diagonalize) |> Array.map (fun s -> s.Reading))
+        // Steps whose text says everything have no snapshot (PD would repeat AP; p(λ), the checks, the quadratic
+        // formula and the factored p(λ) would repeat their own text); every other new step shows one.
+        let textOnly = set [ "polynomial"; "trace"; "determinant"; "factored"; "quadratic"; "PD" ]
+        for step in steps do
+            let shows = MatrixFiles.ShowsSnapshot step
+            Assert.AreEqual(not (textOnly.Contains step.Reading), shows, step.Description)
+            if not shows then Assert.AreEqual(0, step.Snapshot.Cells.Length, step.Description)
         let ap = steps |> Array.find (fun s -> s.Reading = "AP")
-        let pd = steps |> Array.find (fun s -> s.Reading = "PD")
-        CollectionAssert.AreEqual(ap.Snapshot.Cells |> Array.concat, pd.Snapshot.Cells |> Array.concat)
+        Assert.AreEqual(3, ap.Snapshot.Cells.Length)
+        // Each term names its submatrix: the entry and cofactor of λI − A, then M1j.
+        let term = steps |> Array.find (fun s -> s.Reading = "term" && s.Column = 2)
+        StringAssert.StartsWith(term.Description, "(λI−A)12·C12 = ")
+        StringAssert.EndsWith(term.Description, "; M12 (row 1 and column 2 removed):")
+        CollectionAssert.AreEqual([| [| "-1"; "-1" |]; [| "0"; "λ-2" |] |], term.Snapshot.Cells)
+        // TXT: a text-only step is one line, the next step follows at once.
+        let txt = MatrixFiles.FormatReport(exact "eigen" true "1,1\n1,0", "txt").Replace("\r\n", "\n")
+        StringAssert.Contains(txt, "4. p(λ) = λ^2-λ-1\n5. tr(A) = 1 = −c1\n6. det(A) = -1 = (−1)^2·c2\n7. ")
+        // p(λ) = λ² − λ − 1 is one factor: no "factored" step repeats it.
+        Assert.IsFalse((exact "eigen" true "1,1\n1,0").Steps |> Array.exists (fun s -> s.Reading = "factored"))
         // Repeated roots: one division per multiplicity; no Diagonalize for a Jordan block.
         let jordan = exact "eigen" true "2,1\n0,2"
         Assert.AreEqual(2, jordan.Steps |> Array.filter (fun s -> s.Kind = StepKind.SyntheticDivision) |> Array.length)
@@ -252,7 +268,7 @@ type EigenStepsTests() =
         // 20 × 20: A − λI is past 256 cells, but the readings still show; no snapshot past 256 cells.
         let big = similar 20 (Array2D.init 20 20 (fun i j -> if i = j then Rational.Create(BigInteger(i % 4), 1I) else Rational.Zero))
         let r = MatrixEngine.Calculate(request "eigen" ArithmeticMode.Exact true (toText big))
-        Assert.IsTrue(r.Steps |> Array.forall (fun s -> s.Snapshot.Cells.Length * s.Snapshot.Cells[0].Length <= 256))
+        Assert.IsTrue(r.Steps |> Array.forall (fun s -> s.Snapshot.Cells.Length = 0 || s.Snapshot.Cells.Length * s.Snapshot.Cells[0].Length <= 256))
         Assert.AreEqual(20, r.Steps |> Array.filter (fun s -> s.Reading = "free-variable") |> Array.length)
         CollectionAssert.Contains(r.Warnings, "Step limit reached (256 cells per snapshot, 150 snapshots).")
 
@@ -307,26 +323,50 @@ type EigenStepsTests() =
     member _.StepLatex() =
         let steps = (exact "eigen" true "2,1,0\n1,2,1\n0,1,2").Steps
         let latex reading = LatexFormat.Step(steps |> Array.find (fun s -> s.Reading = reading), false)
-        Assert.AreEqual("\\lambda I - A", latex "matrix")
+        Assert.AreEqual("\\lambda I - A\\text{: the characteristic polynomial is } p(\\lambda) = \\det(\\lambda I - A)", latex "matrix")
         Assert.AreEqual("p(\\lambda) = \\lambda^{3} - 6\\lambda^{2} + 10\\lambda - 4", latex "polynomial")
         Assert.AreEqual("\\operatorname{tr}(A) = 6 = -c_{1}", latex "trace")
         Assert.AreEqual("\\det(A) = 4 = (-1)^{3} c_{3}", latex "determinant")
-        Assert.AreEqual("a_{1,2} C_{1,2} = \\left(-1\\right) \\cdot (-1)^{1+2} \\cdot \\left(\\left(-1\\right) \\cdot \\left(\\lambda - 2\\right) - \\left(-1\\right) \\cdot 0\\right) = -\\lambda + 2",
+        Assert.AreEqual("(\\lambda I - A)_{1,2} C_{1,2} = \\left(-1\\right) \\cdot (-1)^{1+2} \\cdot \\left(\\left(-1\\right) \\cdot \\left(\\lambda - 2\\right) - \\left(-1\\right) \\cdot 0\\right) = -\\lambda + 2\\text{; } M_{1,2} \\text{ (row 1 and column 2 removed):}",
                         LatexFormat.Step(steps |> Array.find (fun s -> s.Reading = "term" && s.Column = 2), false))
         Assert.AreEqual("p(\\lambda) = \\left(\\lambda - 2\\right) \\left(\\lambda^{2} - 4\\lambda + 2\\right)", latex "factored")
         Assert.AreEqual("\\lambda = 2\\text{: } \\lambda^{3} - 6\\lambda^{2} + 10\\lambda - 4 = \\left(\\lambda - 2\\right)\\left(\\lambda^{2} - 4\\lambda + 2\\right)", latex "root")
         Assert.AreEqual("\\lambda^{2} - 4\\lambda + 2 = 0\\text{: } \\Delta = 8 \\Rightarrow \\lambda = 2 \\pm \\sqrt{2}", latex "quadratic")
         Assert.AreEqual("E_{\\lambda_{1}}\\text{: } A - \\lambda_{1} I\\text{, } \\lambda_{1} = 2 + \\sqrt{2}", latex "shift")
         Assert.AreEqual("E_{\\lambda_{3}} = \\overline{E_{\\lambda_{1}}} \\text{ (conjugate entries: } \\sqrt{d} \\to -\\sqrt{d})", latex "conjugate")
-        Assert.AreEqual("PD = AP", latex "PD")
+        Assert.AreEqual("PD = AP \\text{ (the matrix of the step before), so } A = PDP^{-1}", latex "PD")
+        Assert.AreEqual("\\text{Check: } AP", latex "AP")
         // Row operations with radical factors.
         CollectionAssert.Contains(steps |> Array.map (fun s -> LatexFormat.Step(s, false)), "R_1 \\div \\left(-\\sqrt{2}\\right)")
         CollectionAssert.Contains(steps |> Array.map (fun s -> LatexFormat.Step(s, false)), "R_1 \\leftarrow R_1 + \\frac{\\sqrt{2}}{2}R_2")
         // A n = 4 term with a polynomial minor; a factored p(λ) with powers; a zero root.
         let four = (exact "char-poly" true "1,2,0,0\n3,4,1,0\n0,1,2,1\n0,0,1,1/2").Steps |> Array.find (fun s -> s.Reading = "term")
-        StringAssert.StartsWith(LatexFormat.Step(four, false), "a_{1,1} C_{1,1} = \\left(\\lambda - 1\\right) \\cdot (-1)^{1+1} \\cdot \\left(\\lambda^{3} - ")
+        StringAssert.StartsWith(LatexFormat.Step(four, false), "(\\lambda I - A)_{1,1} C_{1,1} = \\left(\\lambda - 1\\right) \\cdot (-1)^{1+1} \\cdot \\left(\\lambda^{3} - ")
         let repeated = (exact "eigen" true "0,0,0\n0,2,1\n0,0,2").Steps |> Array.find (fun s -> s.Reading = "factored")
         Assert.AreEqual("p(\\lambda) = \\left(\\lambda - 2\\right)^{2} \\lambda", LatexFormat.Step(repeated, false))
+
+    [<TestMethod>]
+    member _.StretchedDocumentsAndNamedMinors() =
+        let options = LatexOptions()
+        let stretch = "\\renewcommand{\\arraystretch}{1.4}\n"
+        let fib = exact "eigen" false "1,1\n1,0"
+        // Matrices with \sqrt (or \frac) in a v0.6.0 output: rows stretched, as in reports.
+        StringAssert.Contains(LatexFormat.Document(fib, "eigen", ArithmeticMode.Exact, options), stretch)
+        let p = fib.Outputs |> Array.find (fun o -> o.Name = "P")
+        StringAssert.Contains(LatexFormat.Document(p, "eigen", ArithmeticMode.Exact, options), stretch)
+        // Not for integer-only or floating-point outputs, nor for older operations (their documents are unchanged).
+        let alg = fib.Outputs |> Array.find (fun o -> o.Name = "alg")
+        Assert.IsFalse(LatexFormat.Document(alg, "eigen", ArithmeticMode.Exact, options).Contains stretch)
+        let float = MatrixEngine.Calculate(request "eigen" ArithmeticMode.Float false (parse "1,1\n1,0"))
+        Assert.IsFalse(LatexFormat.Document(float, "eigen", ArithmeticMode.Float, options).Contains stretch)
+        let inverse = exact "inverse" false "1,2\n3,4"
+        Assert.IsFalse(LatexFormat.Document(inverse, "inverse", ArithmeticMode.Exact, options).Contains stretch)
+        // In a report each term of the expansion shows its submatrix by name.
+        let r = request "eigen" ArithmeticMode.Exact true (parse "1,1\n1,0")
+        let report = LatexFormat.Report(r, MatrixEngine.Calculate r, options, CancellationToken.None)
+        StringAssert.Contains(report, "\\[\nM_{1,1} = \\begin{bmatrix}\n\\lambda\n\\end{bmatrix}\n\\]")
+        StringAssert.Contains(report, "\\[\nM_{1,2} = \\begin{bmatrix}\n-1\n\\end{bmatrix}\n\\]")
+        wellFormed report
 
     [<TestMethod>]
     member _.ReportsForTheExamples() =

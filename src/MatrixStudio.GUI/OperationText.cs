@@ -398,6 +398,10 @@ internal static class OperationText
     private static string Power(int value) =>
         string.Concat(value.ToString(CultureInfo.InvariantCulture).Select(digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0']));
 
+    /// <summary>The name shown above a step's snapshot: M[1,j] for a term of the expansion of det(λI − A); otherwise null.</summary>
+    public static string? SnapshotName(CalculationStep step) =>
+        step.Kind == StepKind.CharPolyTerm && step.Reading == "term" && step.Column >= 1 ? $"M[1,{step.Column}] =" : null;
+
     private static string CharPolyTerm(CalculationStep step, LocalText text)
     {
         string T(string en, string zh, string ja) => text.Get(en, zh, ja);
@@ -413,7 +417,11 @@ internal static class OperationText
                     ? $"({Factor(p)}·{Factor(s)} − {Factor(q)}·{Factor(r)})"
                     : $"({Polynomial(step.Minor)})";
                 string formula = $"{Factor(step.Element ?? "")} · (−1)^(1+{step.Column}) · {minor} = {Polynomial(step.Value)}";
-                return T($"Term a{at}·C{at} = {formula}", $"展開項 a{at}·C{at} = {formula}", $"展開の項 a{at}·C{at} = {formula}");
+                // The entry and cofactor are those of λI − A, not of A; the snapshot is the submatrix M[1,j].
+                int j = step.Column;
+                return T($"Term (λI − A){at}·C{at} = {formula}. Below: M{at}, the submatrix without row 1 and column {j}",
+                    $"展開項 (λI − A){at}·C{at} = {formula}。下方為 M{at}：刪去第 1 列、第 {j} 行後的子矩陣",
+                    $"展開の項 (λI − A){at}·C{at} = {formula}。下は M{at}：第 1 行と第 {j} 列を除いた小行列");
             }
             case "polynomial":
                 return T($"Sum of the terms: p(λ) = {Polynomial(step.Value)}", $"各項相加：p(λ) = {Polynomial(step.Value)}",
@@ -463,7 +471,8 @@ internal static class OperationText
         "P" => text.Get("P: the eigenvectors as columns, in the order of λ", "P：特徵向量依 λ 的順序排成各行", "P：固有ベクトルを λ の順に列として並べる"),
         "D" => text.Get("D: the eigenvalues on the diagonal, in the same order", "D：對角線依相同順序放特徵值", "D：同じ順に固有値を対角に並べる"),
         "AP" => text.Get("Check: AP", "驗算：AP", "検算：AP"),
-        "PD" => text.Get("PD = AP, so A = PDP⁻¹", "PD = AP，因此 A = PDP⁻¹", "PD = AP、したがって A = PDP⁻¹"),
+        "PD" => text.Get("PD = AP (the matrix of the step before), so A = PDP⁻¹", "PD = AP（即上一步的矩陣），因此 A = PDP⁻¹",
+            "PD = AP（前のステップの行列）、したがって A = PDP⁻¹"),
         _ => step.Description
     };
 

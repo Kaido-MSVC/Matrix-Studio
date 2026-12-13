@@ -201,6 +201,13 @@ type MatrixFiles private () =
 
     static member FormatReport(result: CalculationResult, format: string) = MatrixFiles.FormatReport(result, format, false)
 
+    /// Whether a step's snapshot is shown: not for a v0.6.0 step recorded without one (p(λ), the checks, the
+    /// quadratic formula, the factored p(λ), PD = AP), whose text says everything. Older steps always show theirs.
+    static member ShowsSnapshot(step: CalculationStep) =
+        ArgumentNullException.ThrowIfNull step
+        not (step.Snapshot.Display.Length = 0
+             && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize))
+
     /// p(λ) and q1(λ), q2(λ), …: one row of polynomial coefficients, highest power first (v0.6.0).
     static member IsPolynomialOutput(output: ResultMatrix) =
         not (obj.ReferenceEquals(output, null)) && not (isNull output.Name) && not (isNull output.Display) && output.Display.Length = 1
@@ -225,7 +232,8 @@ type MatrixFiles private () =
                     sb.AppendLine($"{matrix.Name} = {ExactFormat.Polynomial((shown matrix.Display)[0], false)}") |> ignore
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
-                sb.AppendLine($"{idx+1}. {step.Description}").AppendLine(MatrixFiles.Format(shown step.Snapshot.Display, "txt")) |> ignore
+                sb.AppendLine($"{idx+1}. {step.Description}") |> ignore
+                if MatrixFiles.ShowsSnapshot step then sb.AppendLine(MatrixFiles.Format(shown step.Snapshot.Display, "txt")) |> ignore
             sb.ToString()
         // As above, a TEX report is written by LatexFormat.Report.
         else Limits.fail "A report can be exported as TXT, JSON or TEX."

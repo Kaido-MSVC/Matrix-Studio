@@ -75,9 +75,9 @@ module internal EigenSteps =
             elif a > 0.0 then "λ-" + display a
             else "λ+" + display (-a))
 
-    let private row (cells: string[]) = Array2D.init 1 cells.Length (fun _ j -> cells[j])
-
-    let private one (cell: string) = Array2D.create 1 1 cell
+    /// No snapshot: the step's text says everything (p(λ), the checks, the quadratic formula, the factored p(λ),
+    /// PD = AP). Reports and the GUI show only the text for an empty snapshot of a v0.6.0 step.
+    let private none : string[,] = Array2D.zeroCreate 0 0
 
     /// det of the submatrix of λI − A on the given rows and columns, by cofactor expansion (orders 1 to 3 only).
     let rec private minorDeterminant (x: Rational[,]) (rows: int list) (columns: int list) =
@@ -109,18 +109,18 @@ module internal EigenSteps =
                     let terminal = if n = 3 then [| snapshot[0,0]; snapshot[0,1]; snapshot[1,0]; snapshot[1,1] |] else null
                     let signText = if sign.IsOne then "+" else "−"
                     trace.RecordDetail(
-                        $"a1{j + 1}·C1{j + 1} = ({polynomialText element})·({signText}1)·({polynomialText minor}) = {polynomialText term}",
+                        $"(λI−A)1{j + 1}·C1{j + 1} = ({polynomialText element})·({signText}1)·({polynomialText minor}) = {polynomialText term}; M1{j + 1} (row 1 and column {j + 1} removed):",
                         snapshot, StepKind.CharPolyTerm, 1, j + 1, null, 0,
                         { detail "term" with Element = polynomialText element; Minor = coefficientsText minor
                                              Value = coefficientsText term; Depth = 1; Terminal = terminal })
-        trace.RecordDetail($"p(λ) = {polynomialText coefficients}", row (coefficients |> Array.map string), StepKind.CharPolyTerm,
+        trace.RecordDetail($"p(λ) = {polynomialText coefficients}", none, StepKind.CharPolyTerm,
                            0, 0, null, 0, { detail "polynomial" with Value = coefficientsText coefficients })
         let mutable tr = Rational.Zero
         for i in 0 .. n - 1 do tr <- Rational.Add(tr, x[i,i])
         let det = if n % 2 = 0 then coefficients[n] else Rational.Subtract(Rational.Zero, coefficients[n])
-        trace.RecordDetail($"tr(A) = {tr} = −c1", one (string tr), StepKind.CharPolyTerm, 0, 0, null, 0,
+        trace.RecordDetail($"tr(A) = {tr} = −c1", none, StepKind.CharPolyTerm, 0, 0, null, 0,
                            { detail "trace" with Value = string tr })
-        trace.RecordDetail($"det(A) = {det} = (−1)^{n}·c{n}", one (string det), StepKind.CharPolyTerm, 0, n, null, 0,
+        trace.RecordDetail($"det(A) = {det} = (−1)^{n}·c{n}", none, StepKind.CharPolyTerm, 0, n, null, 0,
                            { detail "determinant" with Value = string det })
 
     /// The floating-point steps: λI − A, p(λ) and the two checks (no expansion: its terms would be rounded).
@@ -129,11 +129,11 @@ module internal EigenSteps =
         let n = x.GetLength 0
         trace.RecordDetail("λI − A", shiftCellsFloat display x, StepKind.CharPolyTerm, 0, 0, null, 0, detail "matrix")
         let cells = coefficients |> Array.map (fun c -> display (c + 0.0))
-        trace.RecordDetail($"""p(λ): {String.Join(" ", cells)}""", row cells, StepKind.CharPolyTerm, 0, 0, null, 0,
+        trace.RecordDetail($"""p(λ): {String.Join(" ", cells)}""", none, StepKind.CharPolyTerm, 0, 0, null, 0,
                            { detail "polynomial" with Value = String.Join(" ", cells) })
-        trace.RecordDetail($"tr(A) = {display (tr + 0.0)} = −c1", one (display (tr + 0.0)), StepKind.CharPolyTerm, 0, 0, null, 0,
+        trace.RecordDetail($"tr(A) = {display (tr + 0.0)} = −c1", none, StepKind.CharPolyTerm, 0, 0, null, 0,
                            { detail "trace" with Value = display (tr + 0.0) })
-        trace.RecordDetail($"det(A) = {display (det + 0.0)} = (−1)^{n}·c{n}", one (display (det + 0.0)), StepKind.CharPolyTerm,
+        trace.RecordDetail($"det(A) = {display (det + 0.0)} = (−1)^{n}·c{n}", none, StepKind.CharPolyTerm,
                            0, n, null, 0, { detail "determinant" with Value = display (det + 0.0) })
 
     /// The factorization of p(λ): one synthetic division per rational root and per multiplicity (snapshot: the
@@ -162,22 +162,27 @@ module internal EigenSteps =
                 rest <- quotient
         for q, pair, _ in quadratics do
             let delta = Rational.Subtract(Rational.Multiply(q[1], q[1]), Rational.Multiply(Rational.Create(4I, BigInteger.One), q[2]))
-            trace.RecordDetail($"{polynomialText q} = 0: Δ = {delta}, λ = {pair}", row (q |> Array.map string), StepKind.QuadraticRoots,
+            trace.RecordDetail($"{polynomialText q} = 0: Δ = {delta}, λ = {pair}", none, StepKind.QuadraticRoots,
                                0, 0, null, 0, { detail "quadratic" with Minor = coefficientsText q; Value = string delta; Element = pair })
         let factors =
             [ for r, m in roots -> [| Rational.One; Rational.Subtract(Rational.Zero, r) |], m ]
             @ [ for q, _, m in quadratics -> q, m ]
             @ unsplit
         let terminal = factors |> List.collect (fun (q, m) -> [ coefficientsText q; string m ]) |> Array.ofList
-        trace.RecordDetail($"p(λ) = {factoredText factors}", row (p |> Array.map string), StepKind.CharPolyTerm, 0, 0, null, 0,
-                           { detail "factored" with Value = coefficientsText p; Terminal = terminal })
+        // One factor once is p(λ) itself, already shown: nothing to factor.
+        match factors with
+        | [ _, 1 ] -> ()
+        | _ ->
+            trace.RecordDetail($"p(λ) = {factoredText factors}", none, StepKind.CharPolyTerm, 0, 0, null, 0,
+                               { detail "factored" with Value = coefficientsText p; Terminal = terminal })
 
-    /// P, D, AP and PD (AP = PD, checked column by column in each field before).
-    let diagonalization (trace: Trace<string>) (p: string[,]) (d: string[,]) (ap: string[,]) (pd: string[,]) =
+    /// P, D, AP, then PD = AP as text (checked column by column in each field before).
+    let diagonalization (trace: Trace<string>) (p: string[,]) (d: string[,]) (ap: string[,]) =
         trace.RecordDetail("P: the eigenvectors as columns, in the order of λ", p, StepKind.Diagonalize, 0, 0, null, 0, detail "P")
         trace.RecordDetail("D: the eigenvalues in the same order", d, StepKind.Diagonalize, 0, 0, null, 0, detail "D")
         trace.RecordDetail("AP", ap, StepKind.Diagonalize, 0, 0, null, 0, detail "AP")
-        trace.RecordDetail("PD = AP", pd, StepKind.Diagonalize, 0, 0, null, 0, detail "PD")
+        // PD is the matrix AP of the step before: the text says so instead of showing it again.
+        trace.RecordDetail("PD = AP (the matrix of the step before), so A = PDP^-1", none, StepKind.Diagonalize, 0, 0, null, 0, detail "PD")
 
     let private isReading (step: CalculationStep) =
         step.Kind = StepKind.ReadBasis && step.Reading <> "shift" && step.Reading <> "rref"

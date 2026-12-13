@@ -363,10 +363,19 @@ type LatexFormat private () =
     static let statusText (result: CalculationResult) =
         if statusPattern.IsMatch result.Status then " (" + result.Status + ")" else ""
 
-    static let document (head: string) (parts: (string * string) list) =
+    /// Whether a document stretches its rows: a v0.6.0 operation (char-poly, eigen) with a matrix holding \frac or
+    /// \sqrt (exact eigenvalues and eigenvectors). Floating-point eigen writes decimals and never does.
+    static let stretches (operation: string) (parts: (string * string) list) =
+        (operation = "eigen" || operation = "char-poly")
+        && parts |> List.exists (fun (_, body) -> body.Contains("matrix}") && (body.Contains("\\frac") || body.Contains("\\sqrt")))
+
+    /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
+    /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
+    static let document (head: string) (stretch: bool) (parts: (string * string) list) =
         let sb = StringBuilder()
-        sb.Append(head).Append('\n')
-          .Append("\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n") |> ignore
+        sb.Append(head).Append('\n').Append("\\documentclass{article}\n\\usepackage{amsmath}\n") |> ignore
+        if stretch then sb.Append("\\renewcommand{\\arraystretch}{1.4}\n") |> ignore
+        sb.Append("\\begin{document}\n") |> ignore
         for comment, body in parts do
             sb.Append(comment).Append("\n\\[\n").Append(body).Append("\n\\]\n") |> ignore
         sb.Append("\\end{document}\n").ToString()
@@ -593,7 +602,7 @@ type LatexFormat private () =
             | _ -> unknown ()
         | StepKind.CharPolyTerm ->
             match step.Reading with
-            | "matrix" -> [ Formula "\\lambda I - A" ]
+            | "matrix" -> [ Formula "\\lambda I - A"; Words ": the characteristic polynomial is"; Formula "p(\\lambda) = \\det(\\lambda I - A)" ]
             | "term" ->
                 let j = index step.Column
                 let minor =
@@ -603,9 +612,10 @@ type LatexFormat private () =
                         let v text = parenthesized (cell text)
                         $"\\left({v p} \\cdot {v s} - {v q} \\cdot {v r}\\right)"
                     | _ -> raise (ArgumentException("The step has no 2 x 2 minor."))
-                [ Formula $"a_{{1,{j}}} C_{{1,{j}}}"
+                // The entry of λI − A, not of A (its cofactor C is that of λI − A too).
+                [ Formula $"(\\lambda I - A)_{{1,{j}}} C_{{1,{j}}}"
                   Formula $"= {parenthesized (cell step.Element)} \\cdot (-1)^{{1+{j}}} \\cdot {minor}"
-                  Formula $"= {polynomial step.Value}" ]
+                  Formula $"= {polynomial step.Value}"; Words ";"; Formula $"M_{{1,{j}}}"; Words $"(row 1 and column {j} removed):" ]
             | "polynomial" -> [ Formula "p(\\lambda)"; Formula ("= " + polynomial step.Value) ]
             | "trace" -> [ Formula "\\operatorname{tr}(A)"; Formula $"= {cell step.Value}"; Formula "= -c_{1}" ]
             | "determinant" ->
@@ -636,8 +646,8 @@ type LatexFormat private () =
             match step.Reading with
             | "P" -> [ Formula "P"; Words ": the eigenvectors as columns" ]
             | "D" -> [ Formula "D"; Words ": the eigenvalues in the same order" ]
-            | "AP" -> [ Formula "AP" ]
-            | "PD" -> [ Formula "PD"; Formula "= AP" ]
+            | "AP" -> [ Words "Check:"; Formula "AP" ]
+            | "PD" -> [ Formula "PD"; Formula "= AP"; Words "(the matrix of the step before), so"; Formula "A = PDP^{-1}" ]
             | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
@@ -719,7 +729,7 @@ type LatexFormat private () =
             result.Steps |> Array.iteri (fun index step ->
                 token.ThrowIfCancellationRequested()
                 let cells = step.Snapshot.Display
-                wide cells true
+                if MatrixFiles.ShowsSnapshot step then wide cells true
                 line ""
                 let heading = LatexFormat.StepHeading(step, repeating)
                 // The v0.5.0 titles are running text with few break points: ragged right, so a long one breaks
@@ -729,7 +739,12 @@ type LatexFormat private () =
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
-                display (matrixLatex cells options true step.SplitColumn))
+                if MatrixFiles.ShowsSnapshot step then
+                    // A term of the expansion of det(λI − A) shows its submatrix by name: M_{1,j} = [ … ].
+                    let label =
+                        if step.Kind = StepKind.CharPolyTerm && step.Reading = "term" && step.Column >= 1 then $"M_{{1,{step.Column}}} = "
+                        else ""
+                    display (label + matrixLatex cells options true step.SplitColumn))
         line ""
         line "\\subsection*{Result}"
         let status = statusText result
@@ -801,7 +816,7 @@ type LatexFormat private () =
                   match outputLines operation output options with
                   | [ comment; body ] -> comment, body
                   | _ -> failwith "unreachable" ]
-        document (header operation mode (statusText result)) parts
+        document (header operation mode (statusText result)) (stretches operation parts) parts
 
     /// A complete document with one result output.
     static member Document(output: ResultMatrix, operation: string, mode: ArithmeticMode, options: LatexOptions) : string =
@@ -810,7 +825,7 @@ type LatexFormat private () =
         checkOperation operation
         let detail = if isScalar operation output then "" else ", " + dimensions output.Display options
         match outputLines operation output options with
-        | [ comment; body ] -> document (header operation mode detail) [ comment, body ]
+        | [ comment; body ] -> document (header operation mode detail) (stretches operation [ comment, body ]) [ comment, body ]
         | _ -> failwith "unreachable"
 
     /// A complete document with an input matrix ("A = …").
@@ -818,4 +833,4 @@ type LatexFormat private () =
         let lines = LatexFormat.Input(cells, operand, mode, options).TrimEnd('\n').Split('\n')
         let head = lines[0]
         let body = String.Join("\n", lines[1..])
-        document head [ "% " + operand + ": " + dimensions cells options, body ]
+        document head false [ "% " + operand + ": " + dimensions cells options, body ]

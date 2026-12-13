@@ -920,6 +920,14 @@ public sealed partial class MainWindow : Window
                 snapshot.Children.Clear();
                 ((TextBlock)stepNumber.Child).Text = $"{index + 1} / {result.Steps.Length}";
                 explanation.Text = OperationText.Step(item, resultOperation, text);
+                // v0.6.0 steps whose text says everything have no snapshot; a term of det(λI − A) names its submatrix.
+                if (!MatrixFiles.ShowsSnapshot(item)) return;
+                if (OperationText.SnapshotName(item) is { } name)
+                {
+                    var caption = StudioVisuals.Caption(name);
+                    AutomationProperties.SetAutomationId(caption, "step-snapshot-name");
+                    snapshot.Children.Add(caption);
+                }
                 AddPreview(snapshot, item.Snapshot.Display, "step-values");
             }
             stepList.ValueChanged += (_, a) => ShowStep((int)a.NewValue - 1);

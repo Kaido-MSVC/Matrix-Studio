@@ -84,7 +84,13 @@ public sealed class V060Tests
         var sym3 = Exact("eigen", "2,1,0\n1,2,1\n0,1,2", true).Steps;
         string Zh_(string reading) => OperationText.Step(sym3.First(s => s.Reading == reading), "eigen", Zh);
         Assert.AreEqual("λI − A：特徵多項式 p(λ) = det(λI − A)", Zh_("matrix"));
-        Assert.AreEqual("展開項 a[1,1]·C[1,1] = (λ − 2) · (−1)^(1+1) · ((λ − 2)·(λ − 2) − (−1)·(−1)) = λ³ − 6λ² + 11λ − 6", Zh_("term"));
+        Assert.AreEqual("展開項 (λI − A)[1,1]·C[1,1] = (λ − 2) · (−1)^(1+1) · ((λ − 2)·(λ − 2) − (−1)·(−1)) = λ³ − 6λ² + 11λ − 6。下方為 M[1,1]：刪去第 1 列、第 1 行後的子矩陣", Zh_("term"));
+        // The snapshot of a term is named; text-only steps have none.
+        Assert.AreEqual("M[1,1] =", OperationText.SnapshotName(sym3.First(s => s.Reading == "term")));
+        Assert.IsNull(OperationText.SnapshotName(sym3.First(s => s.Reading == "matrix")));
+        foreach (var reading in new[] { "polynomial", "trace", "determinant", "quadratic", "factored", "PD" })
+            Assert.IsFalse(MatrixFiles.ShowsSnapshot(sym3.First(s => s.Reading == reading)), reading);
+        Assert.IsTrue(MatrixFiles.ShowsSnapshot(sym3.First(s => s.Reading == "AP")));
         Assert.AreEqual("各項相加：p(λ) = λ³ − 6λ² + 10λ − 4", Zh_("polynomial"));
         Assert.AreEqual("驗算：tr(A) = 6 = −c₁", Zh_("trace"));
         Assert.AreEqual("驗算：det(A) = 4 = (−1)³c₃", Zh_("determinant"));
@@ -93,7 +99,7 @@ public sealed class V060Tests
         Assert.AreEqual("因式分解：p(λ) = (λ − 2)(λ² − 4λ + 2)", Zh_("factored"));
         Assert.AreEqual("E1：A − λI，λ = 2+√2", Zh_("shift"));
         Assert.AreEqual("E3 是 E1 的共軛：每個元素的 √d 換成 −√d（複數時就是 i 換成 −i）", Zh_("conjugate"));
-        Assert.AreEqual("PD = AP，因此 A = PDP⁻¹", Zh_("PD"));
+        Assert.AreEqual("PD = AP（即上一步的矩陣），因此 A = PDP⁻¹", Zh_("PD"));
         StringAssert.StartsWith(Zh_("free-variable"), "自由變數 x");
         var repeated = Exact("eigen", "0,0,0\n0,2,1\n0,0,2", true).Steps.First(s => s.Reading == "factored");
         Assert.AreEqual("Factored: p(λ) = (λ − 2)²λ", OperationText.Step(repeated, "eigen", En));

@@ -91,6 +91,8 @@ function Send([string]$Keys, [string]$Target) {
     Start-Sleep -Milliseconds 400
 }
 function Select-Option([string]$Selector, [string]$Value) {
+    # Already chosen: selecting the selected item again can leave UI Automation with a stale list item.
+    try { if ((Get-Text $Selector) -eq $Value) { return } } catch { }
     for ($attempt = 1; ; $attempt++) {
         try {
             Invoke-Ui @('invoke', $Selector, '--action', 'expand') | Out-Null
@@ -108,10 +110,26 @@ function Select-Option([string]$Selector, [string]$Value) {
             return
         }
         catch {
-            if ($attempt -ge 2) { throw }
-            Note-Retry "select $Value"
-            & winapp ui invoke $Selector --action collapse -w $Hwnd | Out-Null
+            & winapp ui invoke $Selector --action collapse -w $Hwnd 2>&1 | Out-Null
             Start-Sleep -Milliseconds 500
+            if ($attempt -ge 2) {
+                # Fallback: UI Automation can lose the list items of an open drop-down ("element is no longer
+                # accessible", and the open one is listed twice). Close it; a closed, focused drop-down changes its
+                # selection with the arrow keys: from the first item down, until it shows the value.
+                & winapp ui send-keys esc --via send-input -w $Hwnd 2>&1 | Out-Null
+                Start-Sleep -Milliseconds 400
+                Invoke-Ui @('focus', $Selector) | Out-Null
+                Start-Sleep -Milliseconds 250
+                Invoke-Ui @('send-keys', 'home', '--via', 'send-input') | Out-Null
+                Start-Sleep -Milliseconds 400
+                for ($k = 0; $k -lt 12; $k++) {
+                    if ((Get-Text $Selector) -eq $Value) { Note-Retry "keys $Value"; return }
+                    Invoke-Ui @('send-keys', 'down', '--via', 'send-input') | Out-Null
+                    Start-Sleep -Milliseconds 400
+                }
+                throw
+            }
+            Note-Retry "select $Value"
         }
     }
 }
@@ -306,7 +324,19 @@ try {
     Calculate
     $first, $last = Step-Explanations
     if ($first -ne 'λI − A: the characteristic polynomial is p(λ) = det(λI − A)') { throw "First step: $first" }
-    if ($last -ne 'PD = AP, so A = PDP⁻¹') { throw "Last step: $last" }
+    if ($last -ne 'PD = AP (the matrix of the step before), so A = PDP⁻¹') { throw "Last step: $last" }
+    # Step 2, the first term of det(λI − A), names its submatrix; step 5 (p(λ)) is text only, without a snapshot.
+    Send home step-number
+    Send right step-number
+    Expect-Exact step-snapshot-name 'M[1,1] ='
+    Note "step 2: '$(Get-Text step-explanation)' with 'M[1,1] ='"
+    Send right step-number; Send right step-number; Send right step-number
+    $fifth = Get-Text step-explanation
+    if (-not $fifth.StartsWith('Sum of the terms: p(λ)')) { throw "Step 5: $fifth" }
+    & winapp ui wait-for step-values --timeout 1500 -w $Hwnd 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { throw 'Step 5 should have no snapshot' }
+    Note "step 5: '$fifth' without a snapshot"
+    Shot '10b-eigen-step-5'
     Expect-Text 'Eigenspace E1, λ = 2+√2   3 × 1'
     Shot '10-eigen-steps'
 
