@@ -67,6 +67,8 @@ type LatexFormat private () =
                "λ", ("\\lambda", None)
                "P", ("P", None); "L", ("L", None); "U", ("U", None); "Q", ("Q", None); "R", ("R", None)
                "V", ("V", None); "A", ("A", None); "B", ("B", None)
+               // v0.6.0 characteristic polynomial (stage 1: its coefficients as a row; stage 4 writes the polynomial).
+               "p(λ)", ("p(\\lambda)", Some "p(\\lambda): coefficients of det(\\lambda I - A), highest power first, ")
                // v0.5.0 subspaces and bases (report section 3).
                "rank", ("\\operatorname{rank}(A)", None)
                "nullity", ("\\operatorname{nullity}(A)", None)

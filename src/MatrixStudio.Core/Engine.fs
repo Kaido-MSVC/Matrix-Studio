@@ -10,13 +10,13 @@ type MatrixEngine private () =
                      "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
-    static let decompositions = [| "lu"; "qr"; "cholesky"; "svd"; "eigen" |]
+    static let decompositions = [| "lu"; "qr"; "cholesky"; "svd"; "eigen"; "char-poly" |]
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares"; "cramer" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
     static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
                      "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis";
-                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer" |]
+                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]
@@ -56,6 +56,7 @@ type MatrixEngine private () =
         let result =
             if Array.contains request.Operation Spaces.operations then Spaces.run request cancellationToken
             elif Array.contains request.Operation Cofactors.operations then Cofactors.run request cancellationToken
+            elif Array.contains request.Operation Eigen.operations then Eigen.run request cancellationToken
             else
                 match request.Mode with
                 | ArithmeticMode.Exact -> Elimination.exact request cancellationToken
