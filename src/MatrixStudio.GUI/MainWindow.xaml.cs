@@ -561,11 +561,13 @@ public sealed partial class MainWindow : Window
         else if (operation is "solve" or "least-squares" && a.Rows != b.Rows)
             invalid = T("A and B must have the same row count.", "A 和 B 的列數必須相同。", "A と B の行数をそろえてください。");
         // Exact LU (v0.5.0) takes any m × n matrix; floating-point LU stays square.
-        else if ((operation is "inverse" or "power" or "eigen" or "cholesky" or "trace" or "determinant" ||
+        else if ((operation is "inverse" or "power" or "eigen" or "char-poly" or "cholesky" or "trace" or "determinant" ||
                   operation == "lu" && mode == ArithmeticMode.Float) && a.Rows != a.Columns)
             invalid = T("A must be square.", "A 必須為方陣。", "A は正方行列である必要があります。");
         else if (OperationText.Problem(operation, a.Rows, a.Columns, b.Rows, b.Columns, entryRow, entryColumn, expansionIndex, text) is { } problem)
             invalid = problem;
+        else if (OperationText.SizeProblem(operation, mode, a.Rows, text) is { } tooLarge)
+            invalid = tooLarge;
         else if (page == "vector" && operation != "orthogonalize" && !OperationText.IsNew(operation))
         {
             bool useB = MatrixEngine.RequiresB(operation);
@@ -582,7 +584,10 @@ public sealed partial class MainWindow : Window
             "lu" => "PA = LU",
             "qr" => "A = QR",
             "svd" => "A = UΣVᵀ",
+            "eigen" when mode == ArithmeticMode.Exact => T("p(λ) = det(λI − A); when A is diagonalizable, A = PDP⁻¹.",
+                "p(λ) = det(λI − A)；可對角化時 A = PDP⁻¹。", "p(λ) = det(λI − A)。対角化可能なら A = PDP⁻¹。"),
             "eigen" => "AV = VΛ",
+            "char-poly" => "p(λ) = det(λI − A)",
             "least-squares" => T("Returns the minimum-norm least-squares solution.", "傳回最小範數的最小平方解。", "最小ノルムの最小二乗解を返します。"),
             "cramer" => T("Only for a square A with det(A) ≠ 0; for teaching. Solve AX = B handles every case.",
                 "僅適用於 det(A) ≠ 0 的方陣，教學用途；一般情況請用「求解 AX = B」。",
@@ -753,10 +758,14 @@ public sealed partial class MainWindow : Window
             }
             StudioVisuals.Place(outputs, (FrameworkElement?)frame ?? block, outputIndex, 0);
             bool scalarResult = MatrixEngine.IsScalarOutput(resultOperation, item);
+            // v0.6.0: p(λ) and qₖ(λ) are shown as polynomials, named without a size.
+            bool polynomial = MatrixFiles.IsPolynomialOutput(item);
+            // An eigenspace Eₖ is named with its λ (the k-th cell of the output λ).
+            string name = OperationText.OutputName(item.Name, resultOperation, text, EigenvalueOf(result, item.Name));
             // A named scalar (rank, det(A), M[i,j], …) shows its name; a plain scalar result says "Scalar".
             var caption = StudioVisuals.Caption(scalarResult
-                ? item.Name == "result" ? T("Scalar", "純量", "スカラー") : OperationText.OutputName(item.Name, resultOperation, text)
-                : OperationText.OutputName(item.Name, resultOperation, text) + $"   {item.Cells.Length} × {item.Cells[0].Length}");
+                ? item.Name == "result" ? T("Scalar", "純量", "スカラー") : name
+                : polynomial ? name : name + $"   {item.Cells.Length} × {item.Cells[0].Length}");
             caption.VerticalAlignment = VerticalAlignment.Center;
             var toolbar = StudioVisuals.Toolbar();
             AutomationProperties.SetAutomationId(toolbar, $"result-tools-{outputIndex + 1}");
@@ -795,6 +804,18 @@ public sealed partial class MainWindow : Window
                 toolbar.SecondaryCommands.Add(useA);
                 toolbar.SecondaryCommands.Add(useB);
             }
+            // Exact eigen: E, P and D with square roots, and λ≈, are shown but not offered, with the reason.
+            string? reuseNote = workspace ? OperationText.ReuseNote(resultOperation, item, text) : null;
+            if (reuseNote is not null)
+            {
+                foreach (var (label, target) in new[] { (T("Use as A", "送回 A", "A に設定"), "a"), (T("Use as B", "送回 B", "B に設定"), "b") })
+                {
+                    var unavailable = Tool(label, Symbol.Add, () => Task.CompletedTask, $"result-use-{target}-{outputIndex + 1}");
+                    unavailable.IsEnabled = false;
+                    ToolTipService.SetToolTip(unavailable, reuseNote);
+                    toolbar.SecondaryCommands.Add(unavailable);
+                }
+            }
             if (outputIndex == 0)
                 toolbar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result, request)));
             block.Children.Add(toolbar);
@@ -817,9 +838,34 @@ public sealed partial class MainWindow : Window
                     block.Children.Add(other);
                 }
             }
+            else if (polynomial)
+            {
+                // Coefficients follow the "Exact results" setting (1/3 as 0.(3)); Copy and Export keep the cells.
+                var coefficients = item.Display[0].Select(cell => ExactText.Cell(cell, RepeatingDecimals, text).Text).ToArray();
+                var shown = NumericLabel(ExactFormat.Polynomial(coefficients, true));
+                shown.FontSize = 24;
+                shown.TextWrapping = TextWrapping.Wrap;
+                AutomationProperties.SetAutomationId(shown, valuesId);
+                block.Children.Add(shown);
+                string leading = ExactFormat.Polynomial([.. coefficients.Select((_, k) => k == 0 ? "1" : "0")], true);
+                var list = StudioVisuals.Caption(T($"Coefficients from {leading} down: {string.Join("  ", coefficients)}",
+                    $"係數（由 {leading} 起）：{string.Join("  ", coefficients)}",
+                    $"係数（{leading} から）：{string.Join("  ", coefficients)}"));
+                list.TextWrapping = TextWrapping.Wrap;
+                list.IsTextSelectionEnabled = true;
+                AutomationProperties.SetAutomationId(list, valuesId + "-coefficients");
+                block.Children.Add(list);
+            }
             else if (large) AddSummary(block, item, outputIndex, valuesId, statistics,
                 heatmap: workspace && ReferenceEquals(result, model.Result));
             else AddPreview(block, item.Display, valuesId);
+            if (reuseNote is not null)
+            {
+                var note = StudioVisuals.Caption(reuseNote);
+                note.TextWrapping = TextWrapping.Wrap;
+                AutomationProperties.SetAutomationId(note, $"result-reuse-note-{outputIndex + 1}");
+                block.Children.Add(note);
+            }
         }
         if (workspace && outputViews.Count > 0) SelectOutput(0);
         if (outputs.Children.Count > 1)
@@ -889,6 +935,15 @@ public sealed partial class MainWindow : Window
     }
 
     private string OutputName(string name) => OperationText.OutputName(name, null, text);
+
+    /// <summary>The eigenvalue of an eigenspace output "Eₖ" of exact eigen (the k-th cell of λ), or null.</summary>
+    private static string? EigenvalueOf(CalculationResult result, string name)
+    {
+        if (name.Length < 2 || name[0] != 'E' || !int.TryParse(name.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int k))
+            return null;
+        var values = result.Outputs.FirstOrDefault(output => output.Name == "λ")?.Cells;
+        return values is not null && k >= 1 && k <= values.Length ? values[k - 1][0] : null;
+    }
 
     private void AddPreview(StackPanel parent, string[][] values, string id)
     {
@@ -1442,8 +1497,8 @@ public sealed partial class MainWindow : Window
             mode == ArithmeticMode.Exact ? "exact" : "float", operation,
             new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps,
                 entryRow, entryColumn, expandAlongColumn, expansionIndex, integerBasis));
-        // Version 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0 could calculate the content in this mode, so
-        // such workspaces still open there, and 2 when v0.3.0 is needed.
+        // Version 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
+        // could calculate the content in this mode, so such workspaces still open there, and 2 when v0.3.0 is needed.
         var savedMode = mode;
         await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path,
             snapshot with { Version = WorkspaceViewModel.VersionFor(snapshot.Operation, snapshot.A, snapshot.B, snapshot.Options!.Scalar, savedMode) }));

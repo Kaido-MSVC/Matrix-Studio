@@ -11,6 +11,43 @@ type ExactFormat private () =
     /// Digits after the point (non-repeating part plus period) beyond which a fraction keeps its fraction form.
     static member DefaultMaxDigits = 100
 
+    /// A polynomial in λ from its coefficient cells, highest power first (the cells of p(λ) and qₖ(λ), exact or
+    /// floating point), as shown text: "λ^3 - 6λ^2 + 11λ - 6", or with unicode "λ³ − 6λ² + 11λ − 6". Zero terms are
+    /// left out (all zero is "0"), coefficients 1 and -1 before λ too; a coefficient with "/" or an exponent before
+    /// λ is put in parentheses, so "(1/2)λ" never reads as 1/(2λ). Cells are taken as they are: the caller decides
+    /// whether fractions show as repeating decimals.
+    static member Polynomial(coefficients: string array, unicode: bool) : string =
+        ArgumentNullException.ThrowIfNull(coefficients)
+        let superscript (n: int) =
+            n.ToString(CultureInfo.InvariantCulture) |> String.map (fun c -> "⁰¹²³⁴⁵⁶⁷⁸⁹"[int c - int '0'])
+        let zero (cell: string) =
+            match Double.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture) with
+            | true, value -> value = 0.0
+            | _ -> cell.Length > 0 && cell |> Seq.forall (fun c -> c = '0' || c = '-' || c = '+')
+        let minus = if unicode then "−" else "-"
+        let d = coefficients.Length - 1
+        let terms =
+            [ for i in 0 .. d do
+                let cell = coefficients[i].Trim()
+                if not (zero cell) then
+                    let power = d - i
+                    let negative = cell.StartsWith '-'
+                    let magnitude = if negative || cell.StartsWith '+' then cell.Substring 1 else cell
+                    let coefficient =
+                        if power = 0 then magnitude
+                        elif magnitude = "1" then ""
+                        elif magnitude.IndexOfAny([| '/'; 'E'; 'e' |]) >= 0 then $"({magnitude})"
+                        else magnitude
+                    let variable =
+                        if power = 0 then "" elif power = 1 then "λ"
+                        elif unicode then "λ" + superscript power else $"λ^{power}"
+                    yield negative, coefficient + variable ]
+        match terms with
+        | [] -> "0"
+        | (negative, first) :: rest ->
+            (if negative then minus else "") + first
+            + (rest |> List.map (fun (n, t) -> (if n then $" {minus} " else " + ") + t) |> String.concat "")
+
     /// Writes an exact result cell ("7/3", "-1/3", "1/8", "5") as a decimal with the period in parentheses
     /// ("2.(3)", "-0.(3)", "0.125", "5"). Anything that is not an integer or a fraction comes back unchanged, and
     /// so does a fraction whose non-repeating part plus period would exceed maxDigits digits: compare the result

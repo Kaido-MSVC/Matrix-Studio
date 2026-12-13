@@ -21,6 +21,39 @@ internal static class OperationText
     /// <summary>An operation v0.4.0 does not know: its workspace is saved as version 3.</summary>
     public static bool IsNew(string operation) => SpaceOperations.Contains(operation) || CofactorOperations.Contains(operation);
 
+    /// <summary>
+    /// What only v0.6.0 calculates: char-poly in either mode, exact eigen (decision D9). Its workspace is saved as
+    /// version 4, which v0.5.0 refuses when opening it; floating-point eigen keeps version 1 or 2.
+    /// </summary>
+    public static bool NeedsV060(string operation, ArithmeticMode mode) =>
+        operation == "char-poly" || operation == "eigen" && mode == ArithmeticMode.Exact;
+
+    /// <summary>The size limits of char-poly (64 × 64, both modes) and exact eigen (32 × 32), or null.</summary>
+    public static string? SizeProblem(string operation, ArithmeticMode mode, int rows, LocalText text)
+    {
+        if (operation == "char-poly" && rows > 64)
+            return Message("The characteristic polynomial supports at most 64 × 64 matrices.", text);
+        if (operation == "eigen" && mode == ArithmeticMode.Exact && rows > 32)
+            return Message("Exact eigenvalues support at most 32 × 32 matrices.", text);
+        return null;
+    }
+
+    /// <summary>
+    /// Why an output of exact eigen cannot be used as A or B, or null: A and B take rational numbers only, so E, P and
+    /// D with square roots or complex entries and the approximations λ≈ are not offered (report 2.4, D7).
+    /// </summary>
+    public static string? ReuseNote(string operation, ResultMatrix item, LocalText text)
+    {
+        if (operation != "eigen" || item.CanReuse) return null;
+        if (item.Name == "λ≈")
+            return text.Get("Approximations cannot be used as A or B.", "近似值不能送回 A／B。", "近似値は A・B に設定できません。");
+        return item.Cells.Any(row => row.Any(ExactText.IsRadical))
+            ? text.Get("It has square roots or complex numbers, so it cannot be used as A or B (they take rational numbers only).",
+                "含根式或複數，不能送回 A／B（A、B 只接受有理數）。",
+                "平方根または複素数を含むため、A・B に設定できません（A・B は有理数のみ）。")
+            : null;
+    }
+
     /// <summary>Operations that read the tolerance field (used in floating point; shown in both modes, as before).</summary>
     public static bool UsesTolerance(string operation) =>
         operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan"
@@ -34,7 +67,7 @@ internal static class OperationText
 
     /// <summary>The "integer basis vectors" check box: exact mode, and the operations whose bases it scales.</summary>
     public static bool ShowsIntegerBasis(string operation, ArithmeticMode mode) =>
-        mode == ArithmeticMode.Exact && operation is "subspaces" or "null-space" or "independence";
+        mode == ArithmeticMode.Exact && operation is "subspaces" or "null-space" or "independence" or "eigen";
 
     /// <summary>The titles of the A and B editors: by operation where it names the inputs, otherwise by page.</summary>
     public static (string A, string B) EditorTitles(string page, string operation, LocalText text)
@@ -106,13 +139,23 @@ internal static class OperationText
         "dependent" => text.Get("Linearly dependent", "線性相依", "一次従属"),
         "in-span" => text.Get("v is in the span", "v 在 span 內", "v は張る空間に含まれる"),
         "not-in-span" => text.Get("v is not in the span", "v 不在 span 內", "v は張る空間に含まれない"),
+        // v0.6.0, exact eigen.
+        "diagonalizable" => text.Get("Diagonalizable: A = PDP⁻¹", "可對角化：A = PDP⁻¹", "対角化可能：A = PDP⁻¹"),
+        "diagonalizable-complex" => text.Get("Diagonalizable over ℂ (not over ℝ: some eigenvalues are not real)",
+            "在 ℂ 上可對角化（有非實數特徵值，在 ℝ 上不可對角化）", "ℂ 上で対角化可能（実数でない固有値があり、ℝ 上では対角化できない）"),
+        "not-diagonalizable" => text.Get("Not diagonalizable: a geometric multiplicity is less than the algebraic one",
+            "不可對角化：有特徵值的幾何重數小於代數重數", "対角化できない：幾何的重複度が代数的重複度より小さい固有値がある"),
         _ => status
     };
 
-    /// <summary>The title of a result output; operation tells the solution of Cramer's rule from a particular solution.</summary>
-    public static string OutputName(string name, string? operation, LocalText text)
+    /// <summary>
+    /// The title of a result output; operation tells the solution of Cramer's rule from a particular solution, and
+    /// the eigen outputs from those of other operations. lambda: the eigenvalue of an eigenspace Eₖ, when known.
+    /// </summary>
+    public static string OutputName(string name, string? operation, LocalText text, string? lambda = null)
     {
         string T(string en, string zh, string ja) => text.Get(en, zh, ja);
+        if (operation is "eigen" or "char-poly" && EigenName(name, operation, lambda, text) is { } eigen) return eigen;
         if (name.Length > 3 && name[0] is 'M' or 'C' && name[1] == '[')
             return name[0] == 'M' ? T($"Minor {name}", $"子行列式 {name}", $"小行列式 {name}") : T($"Cofactor {name}", $"餘因子 {name}", $"余因子 {name}");
         return name switch
@@ -138,6 +181,32 @@ internal static class OperationText
             "det(A_i)" => T("det(A₁), …, det(Aₙ)", "det(A₁), …, det(Aₙ)", "det(A₁), …, det(Aₙ)"),
             "terms" => T("Terms aᵢⱼCᵢⱼ", "展開項 aᵢⱼCᵢⱼ", "展開の項 aᵢⱼCᵢⱼ"),
             _ => name
+        };
+    }
+
+    private static string? EigenName(string name, string operation, string? lambda, LocalText text)
+    {
+        string T(string en, string zh, string ja) => text.Get(en, zh, ja);
+        if (name.Length >= 2 && name[0] == 'E' && name.Skip(1).All(char.IsAsciiDigit))
+        {
+            string k = name[1..];
+            // Short, so the output's Copy and Export stay on its toolbar; one vector per column, as P.
+            return lambda is null
+                ? T($"Eigenspace E{k}", $"特徵空間 E{k}", $"固有空間 E{k}")
+                : T($"Eigenspace E{k}, λ = {lambda}", $"特徵空間 E{k}，λ = {lambda}", $"固有空間 E{k}、λ = {lambda}");
+        }
+        if (name.Length > 4 && name[0] == 'q' && name.EndsWith("(λ)"))
+            return T($"Unsplit factor {name}", $"未分解的因式 {name}", $"分解できない因数 {name}");
+        return name switch
+        {
+            "p(λ)" => T("Characteristic polynomial p(λ) = det(λI − A)", "特徵多項式 p(λ) = det(λI − A)", "固有多項式 p(λ) = det(λI − A)"),
+            "λ" => T("Eigenvalues λ", "特徵值 λ", "固有値 λ"),
+            "alg" => T("Algebraic multiplicities alg", "代數重數 alg", "代数的重複度 alg"),
+            "geo" => T("Geometric multiplicities geo", "幾何重數 geo", "幾何的重複度 geo"),
+            "λ≈" => T("Approximate eigenvalues λ≈", "近似特徵值 λ≈", "固有値の近似値 λ≈"),
+            "P" when operation == "eigen" => T("P (eigenvectors as columns)", "P（特徵向量為各行）", "P（固有ベクトルが各列）"),
+            "D" when operation == "eigen" => T("D (eigenvalues on the diagonal)", "D（對角線為特徵值）", "D（対角成分が固有値）"),
+            _ => null
         };
     }
 
@@ -173,6 +242,10 @@ internal static class OperationText
         StepKind.CofactorCell => CofactorCell(step, text),
         StepKind.CofactorTerm => CofactorTerm(step, text),
         StepKind.ReplaceColumn => ReplaceColumn(step, text),
+        StepKind.CharPolyTerm => CharPolyTerm(step, text),
+        StepKind.SyntheticDivision => SyntheticDivision(step, text),
+        StepKind.QuadraticRoots => QuadraticRoots(step, text),
+        StepKind.Diagonalize => Diagonalize(step, text),
         StepKind.Text => StepLabel(step.Description, operation, text),
         _ => step.Description
     };
@@ -257,6 +330,14 @@ internal static class OperationText
             case "change-of-basis":
                 return T("RREF([C | B]) = [I | P] → P(B→C) is the right block", "RREF([C | B]) = [I | P] → P(B→C) 為右半部",
                     "RREF([C | B]) = [I | P] → P(B→C) は右側のブロック");
+            // v0.6.0 eigenspaces: Space "E1" …, FreeIndex the number of λ.
+            case "shift":
+                return T($"{space}: A − λI with λ = {step.Value}", $"{space}：A − λI，λ = {step.Value}", $"{space}：A − λI、λ = {step.Value}");
+            case "rref":
+                return T($"{space}: RREF of A − λI", $"{space}：A − λI 的 RREF", $"{space}：A − λI の RREF");
+            case "conjugate":
+                return T($"{space} is the conjugate of E{step.FreeIndex}: every entry conjugated",
+                    $"{space} 是 E{step.FreeIndex} 的共軛：每個元素取共軛複數", $"{space} は E{step.FreeIndex} の共役：各成分の複素共役をとる");
             default:
                 return step.Description;
         }
@@ -299,6 +380,91 @@ internal static class OperationText
         };
     }
 
+    /// <summary>A coefficient list ("1 -4 3", highest power first) as a polynomial: λ² − 4λ + 3.</summary>
+    private static string Polynomial(string? coefficients) =>
+        ExactFormat.Polynomial((coefficients ?? "0").Split(' ', StringSplitOptions.RemoveEmptyEntries), true);
+
+    /// <summary>An entry of λI − A ("λ-2", "-3", "λ+1/2") as a factor: (λ − 2), (−3), (λ + 1/2), 5.</summary>
+    private static string Factor(string cell)
+    {
+        string shown = cell.Length > 1 && cell[0] == 'λ' && cell[1] is '+' or '-'
+            ? $"λ {(cell[1] == '-' ? '−' : '+')} {cell[2..]}"
+            : cell.StartsWith('-') ? "−" + cell[1..] : cell;
+        return shown.Contains(' ') || shown.StartsWith('−') ? $"({shown})" : shown;
+    }
+
+    private static string Power(int value) =>
+        string.Concat(value.ToString(CultureInfo.InvariantCulture).Select(digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0']));
+
+    private static string CharPolyTerm(CalculationStep step, LocalText text)
+    {
+        string T(string en, string zh, string ja) => text.Get(en, zh, ja);
+        switch (step.Reading)
+        {
+            case "matrix":
+                return T("λI − A: the characteristic polynomial is p(λ) = det(λI − A)", "λI − A：特徵多項式 p(λ) = det(λI − A)",
+                    "λI − A：固有多項式は p(λ) = det(λI − A)");
+            case "term":
+            {
+                string at = $"[1,{step.Column}]";
+                string minor = step.Terminal is [var p, var q, var r, var s]
+                    ? $"({Factor(p)}·{Factor(s)} − {Factor(q)}·{Factor(r)})"
+                    : $"({Polynomial(step.Minor)})";
+                string formula = $"{Factor(step.Element ?? "")} · (−1)^(1+{step.Column}) · {minor} = {Polynomial(step.Value)}";
+                return T($"Term a{at}·C{at} = {formula}", $"展開項 a{at}·C{at} = {formula}", $"展開の項 a{at}·C{at} = {formula}");
+            }
+            case "polynomial":
+                return T($"Sum of the terms: p(λ) = {Polynomial(step.Value)}", $"各項相加：p(λ) = {Polynomial(step.Value)}",
+                    $"項の和：p(λ) = {Polynomial(step.Value)}");
+            case "trace":
+                return T($"Check: tr(A) = {step.Value} = −c₁", $"驗算：tr(A) = {step.Value} = −c₁", $"検算：tr(A) = {step.Value} = −c₁");
+            case "determinant":
+            {
+                string formula = $"det(A) = {step.Value} = (−1){Power(step.Column)}c{Subscript(step.Column)}";
+                return T($"Check: {formula}", $"驗算：{formula}", $"検算：{formula}");
+            }
+            case "factored":
+            {
+                var parts = new List<string>();
+                for (int k = 0; k + 1 < (step.Terminal?.Length ?? 0); k += 2)
+                {
+                    string factor = step.Terminal![k] == "1 0" ? "λ" : $"({Polynomial(step.Terminal[k])})";
+                    int m = int.Parse(step.Terminal[k + 1], CultureInfo.InvariantCulture);
+                    parts.Add(m == 1 ? factor : factor + Power(m));
+                }
+                string product = string.Concat(parts);
+                return T($"Factored: p(λ) = {product}", $"因式分解：p(λ) = {product}", $"因数分解：p(λ) = {product}");
+            }
+            default:
+                return step.Description;
+        }
+    }
+
+    private static string SyntheticDivision(CalculationStep step, LocalText text)
+    {
+        string r = step.Value ?? "0";
+        string linear = Polynomial("1 " + (r.StartsWith('-') ? r[1..] : "-" + r));
+        string formula = $"{Polynomial(step.Minor)} = ({linear})({Polynomial(step.Element)})";
+        return text.Get($"Synthetic division by λ = {r} (rows: coefficients, products, sums; the last sum is the remainder 0): {formula}",
+            $"綜合除法，λ = {r}（三列依序為係數、乘積、和，最後的和是餘數 0）：{formula}",
+            $"組立除法、λ = {r}（各行は係数、積、和。最後の和が余り 0）：{formula}");
+    }
+
+    private static string QuadraticRoots(CalculationStep step, LocalText text)
+    {
+        string formula = $"{Polynomial(step.Minor)} = 0: Δ = b² − 4ac = {step.Value}, λ = {step.Element}";
+        return text.Get($"Quadratic formula: {formula}", $"二次公式：{formula}", $"解の公式：{formula}");
+    }
+
+    private static string Diagonalize(CalculationStep step, LocalText text) => step.Reading switch
+    {
+        "P" => text.Get("P: the eigenvectors as columns, in the order of λ", "P：特徵向量依 λ 的順序排成各行", "P：固有ベクトルを λ の順に列として並べる"),
+        "D" => text.Get("D: the eigenvalues on the diagonal, in the same order", "D：對角線依相同順序放特徵值", "D：同じ順に固有値を対角に並べる"),
+        "AP" => text.Get("Check: AP", "驗算：AP", "検算：AP"),
+        "PD" => text.Get("PD = AP, so A = PDP⁻¹", "PD = AP，因此 A = PDP⁻¹", "PD = AP、したがって A = PDP⁻¹"),
+        _ => step.Description
+    };
+
     /// <summary>The translation of a v0.5.0 Core message (report section 4.4 and the stages after it), or null.</summary>
     public static string? Message(string message, LocalText text)
     {
@@ -335,6 +501,40 @@ internal static class OperationText
                 ("尺寸超過上限（每軸 64、共 4,096 格）。", "サイズが上限（各軸 64、合計 4,096 要素）を超えています。"),
             "Dimensions exceed bounds (1000 per axis, 1000000 cells)." =>
                 ("尺寸超過上限（每軸 1,000、共 1,000,000 格）。", "サイズが上限（各軸 1,000、合計 1,000,000 要素）を超えています。"),
+            "Step limit reached (256 cells per snapshot, 150 snapshots)." =>
+                ("已達步驟上限（每個快照 256 格、最多 150 個快照），部分步驟未顯示。", "途中式の上限（1 つあたり 256 要素、150 個まで）に達したため、一部を省略しました。"),
+            // Workspaces: v0.6.0 opens versions 1 to 4; a later file is refused as v0.5.0 refuses version 4.
+            "Unsupported workspace data." => ("不支援的工作區資料（可能是較新版本建立的檔案）。", "対応していないワークスペースのデータです（新しいバージョンで作成されたファイルの可能性があります）。"),
+            "Invalid workspace matrix dimensions or cell size." => ("工作區中的矩陣尺寸或儲存格長度無效。", "ワークスペースの行列のサイズまたはセルの長さが無効です。"),
+            "Invalid workspace settings." => ("工作區的設定值無效。", "ワークスペースの設定が無効です。"),
+            // Importing an exported radical result (A and B take numbers only).
+            "A matrix cell is not valid numeric data." =>
+                ("矩陣檔案中有儲存格不是有效的數值（含根式或近似值的結果不能匯入）。", "行列ファイルに有効な数値でないセルがあります（平方根や近似値を含む結果は読み込めません）。"),
+            // v0.6.0: char-poly and exact eigen (report 4.3 and the stages after it).
+            "Exact eigenvalues support at most 32 × 32 matrices." =>
+                ("精確特徵值最多支援 32 × 32 的矩陣。", "厳密な固有値は 32 × 32 までの行列に対応しています。"),
+            "The characteristic polynomial supports at most 64 × 64 matrices." =>
+                ("特徵多項式最多支援 64 × 64 的矩陣。", "固有多項式は 64 × 64 までの行列に対応しています。"),
+            "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors." =>
+                ("部分特徵值是三次以上因式的根，以小數近似值表示，不提供特徵向量。", "一部の固有値は 3 次以上の因数の根のため、小数の近似値で示し、固有ベクトルは求めません。"),
+            "P and D are not shown: some eigenvalues have no exact form." =>
+                ("部分特徵值沒有精確表示，因此不輸出 P 與 D。", "一部の固有値に厳密な表現がないため、P と D は出力しません。"),
+            "The characteristic polynomial could not be split into square-free factors within 16,384 bits." =>
+                ("特徵多項式的無重根分解超過 16,384 位元。", "固有多項式の無平方分解が 16,384 ビットを超えました。"),
+            "Floating-point characteristic polynomial coefficients are unreliable for large or ill-conditioned matrices." =>
+                ("浮點數的特徵多項式係數對大型或病態矩陣不可靠；需要正確值請改用精確模式。", "浮動小数点の固有多項式の係数は、大きな行列や悪条件の行列では信頼できません。正確な値には厳密モードを使ってください。"),
+            "Some approximations λ≈ are shown with fewer digits: only those digits are proven." =>
+                ("部分近似值 λ≈ 顯示的位數較少：只顯示經過證明的位數。", "一部の近似値 λ≈ は桁数を減らして表示しています。表示した桁だけが保証されています。"),
+            "Some approximations λ≈ could not be confirmed; treat them as rough estimates." =>
+                ("部分近似值 λ≈ 無法確認精度，只能當作粗略的估計。", "一部の近似値 λ≈ は精度を確認できませんでした。おおよその値として扱ってください。"),
+            "Some factors q(λ) divide p(λ) more than once; λ≈ lists each of their roots once." =>
+                ("部分因式 q(λ) 在 p(λ) 中出現不只一次；λ≈ 對每個根只列一次。", "一部の因数 q(λ) は p(λ) に複数回現れます。λ≈ では各根を 1 回だけ示します。"),
+            "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out." =>
+                ("部分因式 q(λ) 的根無法求得近似值，λ≈ 未列出這些根。", "一部の因数 q(λ) の根は近似値を求められなかったため、λ≈ に含めていません。"),
+            "Whether every eigenvalue is real was decided from approximations." =>
+                ("特徵值是否全為實數，是由近似值判定的。", "固有値がすべて実数かどうかは、近似値から判定しました。"),
+            "No prime suitable for the exact root search was found." =>
+                ("找不到適合精確求根的質數。", "厳密な根の探索に使える素数が見つかりませんでした。"),
             _ => ((string?)null, (string?)null)
         };
         return zh is null || ja is null ? null : text.Get(message, zh, ja);

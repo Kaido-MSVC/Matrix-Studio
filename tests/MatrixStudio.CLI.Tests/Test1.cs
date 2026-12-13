@@ -53,6 +53,46 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task CharPolyAndExactEigen()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            var output = Path.Combine(folder.FullName, "out.txt");
+            string newline = Environment.NewLine;
+            // char-poly TXT: the coefficients, then the polynomial (v0.6.0); CSV keeps the coefficients only.
+            File.WriteAllText(a, "2,1,0\n1,2,1\n0,1,2\n");
+            var text = await Run("char-poly", "--input", a, "--mode", "exact", "--output", output);
+            Assert.AreEqual(0, text.Code, text.Error);
+            Assert.AreEqual(string.Join(newline, "1 -6 10 -4", "p(λ) = λ^3 - 6λ^2 + 10λ - 4"), File.ReadAllText(output));
+            var csv = await Run("char-poly", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual("1,-6,10,-4", csv.Output.Trim());
+            File.WriteAllText(a, "1/2,0\n0,1\n");
+            await Run("char-poly", "--input", a, "--mode", "exact", "--exact-format", "repeating", "--output", output, "--force");
+            Assert.AreEqual(string.Join(newline, "1 -1.5 0.5", "p(λ) = λ^2 - 1.5λ + 0.5"), File.ReadAllText(output));
+            // Exact eigen: a TXT report with the status, p(λ) as a polynomial and the radical eigenvalues.
+            File.WriteAllText(a, "1,1\n1,0\n");
+            var eigen = await Run("eigen", "--input", a, "--mode", "exact", "--output", output, "--force");
+            Assert.AreEqual(0, eigen.Code, eigen.Error);
+            Assert.AreEqual("diagonalizable", eigen.Error.Trim());
+            string report = File.ReadAllText(output);
+            StringAssert.StartsWith(report, "diagonalizable" + newline + "p(λ)" + newline + "1 -1 -1" + newline + "p(λ) = λ^2 - λ - 1" + newline + "λ" + newline + "(1+√5)/2" + newline + "(1-√5)/2");
+            // The size limits: 33 × 33 exact eigen, 65 × 65 char-poly.
+            File.WriteAllText(a, string.Join("\n", Enumerable.Range(0, 33).Select(i => string.Join(",", Enumerable.Range(0, 33).Select(j => i == j ? "1" : "0")))));
+            var large = await Run("eigen", "--input", a, "--mode", "exact");
+            Assert.AreEqual(4, large.Code);
+            Assert.Contains("Exact eigenvalues support at most 32 × 32 matrices.", large.Error);
+            // Help names both operations and the limits.
+            string help = (await Run("--help")).Output;
+            Assert.Contains("char-poly writes p(", help);
+            Assert.Contains("eigen --mode exact: square A up to 32 x 32", help);
+            Assert.Contains("up to 64 x 64", help);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task MinorAndExpansionOptions()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

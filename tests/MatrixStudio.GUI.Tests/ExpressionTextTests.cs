@@ -158,8 +158,8 @@ public sealed class ExpressionTextTests
             Assert.AreEqual(2, loaded.Version);
             CollectionAssert.AreEqual(new[] { "1/2pi", " sqrt(2) " }, loaded.A[0]);   // the text exactly as typed
             Assert.AreEqual("2pi", loaded.Options!.Scalar);
-            // Version 3 is v0.5.0's (OperationTextTests); a later version is refused.
-            WorkspaceViewModel.SaveWorkspace(path, loaded with { Version = 4 });
+            // Version 3 is v0.5.0's (OperationTextTests), 4 v0.6.0's (V060Tests); a later version is refused.
+            WorkspaceViewModel.SaveWorkspace(path, loaded with { Version = 5 });
             Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path));
         }
         finally { folder.Delete(true); }

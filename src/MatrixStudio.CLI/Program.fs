@@ -53,7 +53,8 @@ let private help () =
     printfn "  [x]_C = P [x]_B. subspaces writes rank, nullity, C(A), R(A) (one vector per row), N(A)"
     printfn "  and N(A^T); an empty basis is left out. independence writes the rank and, when the vectors"
     printfn "  are dependent, the coefficients. Results with several outputs use txt, json or latex."
-    printfn "  --integer-basis   exact mode: N(A), N(A^T), R(A) and dependence coefficients as integer vectors."
+    printfn "  --integer-basis   exact mode: N(A), N(A^T), R(A), dependence coefficients and the eigenvectors"
+    printfn "  of eigen as integer vectors."
     printfn "  Floating point checks the elimination rank against the singular values (--tolerance);"
     printfn "  subspaces and extend-basis accept up to 1,000 rows and columns."
     printfn "Cofactors and Cramer's rule"
@@ -66,6 +67,18 @@ let private help () =
     printfn "LU decomposition"
     printfn "  lu writes P, L and U with PA = LU. Floating point: square A, partial pivoting. Exact mode:"
     printfn "  any m x n A, the first non-zero entry as pivot, so P can differ from floating point."
+    printfn "Eigenvalues and the characteristic polynomial"
+    printfn "  char-poly writes p(λ) = det(λI - A): its coefficients from λ^n down to the constant; TXT adds"
+    printfn "  the line p(λ) = ... . Square A up to 64 x 64 in both modes; floating-point coefficients are"
+    printfn "  unreliable for large or ill-conditioned matrices (use exact mode for exact values)."
+    printfn "  eigen --mode exact: square A up to 32 x 32. Writes p(λ); the distinct eigenvalues λ (real ones"
+    printfn "  from largest to smallest, then complex ones); their algebraic and geometric multiplicities alg"
+    printfn "  and geo; an eigenspace basis E1, E2, ... for each; and P and D with A = P D P^-1 when A is"
+    printfn "  diagonalizable. Rational values and square roots (a + b√d, also complex) are exact. Factors"
+    printfn "  q1(λ), ... of degree 3 or more have their roots in λ≈ as decimals with proven digits only,"
+    printfn "  without eigenvectors. The status is diagonalizable, diagonalizable-complex (over C only) or"
+    printfn "  not-diagonalizable. --integer-basis scales each eigenvector to integers."
+    printfn "  Floating-point eigen is unchanged: λ and V, any size."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
 
 /// Columns a character takes in a console: 2 for East Asian wide and full-width forms.
@@ -250,7 +263,11 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                     let display =
                         if not repeating then item.Display
                         else item.Display |> Array.map (Array.map (fun cell -> ExactFormat.ToRepeating(cell, ExactFormat.DefaultMaxDigits)))
-                    MatrixFiles.Format((if format = "txt" then display else item.Cells), format)
+                    let text = MatrixFiles.Format((if format = "txt" then display else item.Cells), format)
+                    // char-poly: the coefficients, then p(λ) as a polynomial (TXT only; v0.6.0).
+                    if format = "txt" && MatrixFiles.IsPolynomialOutput item then
+                        text + Environment.NewLine + $"{item.Name} = {ExactFormat.Polynomial(display[0], false)}"
+                    else text
             if not report then
                 if result.Status <> "" then eprintfn "%s" result.Status
                 for warning in result.Warnings do eprintfn "Warning: %s" warning

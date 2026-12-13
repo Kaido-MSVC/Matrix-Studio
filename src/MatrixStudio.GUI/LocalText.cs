@@ -67,6 +67,7 @@ internal sealed class LocalText(string language)
             "svd" => ("Singular value decomposition", "奇異值分解", "特異値分解"),
             "cholesky" => ("Cholesky decomposition", "Cholesky 分解", "コレスキー分解"),
             "eigen" => ("Eigenvalues and eigenvectors", "特徵值與特徵向量", "固有値と固有ベクトル"),
+            "char-poly" => ("Characteristic polynomial", "特徵多項式", "固有多項式"),
             // v0.5.0: subspaces and bases (vector page), minors and cofactors (matrix page), Cramer's rule (equations).
             "subspaces" => ("Four fundamental subspaces", "四個基本子空間", "四つの基本部分空間"),
             "null-space" => ("Null space", "零空間", "零空間"),

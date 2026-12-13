@@ -201,6 +201,11 @@ type MatrixFiles private () =
 
     static member FormatReport(result: CalculationResult, format: string) = MatrixFiles.FormatReport(result, format, false)
 
+    /// p(λ) and q1(λ), q2(λ), …: one row of polynomial coefficients, highest power first (v0.6.0).
+    static member IsPolynomialOutput(output: ResultMatrix) =
+        not (obj.ReferenceEquals(output, null)) && not (isNull output.Name) && not (isNull output.Display) && output.Display.Length = 1
+        && (output.Name = "p(λ)" || Text.RegularExpressions.Regex.IsMatch(output.Name, "^q[1-9][0-9]*\\(λ\\)$"))
+
     /// As FormatReport; with repeating, a text report shows fractions as repeating decimals (ExactFormat.ToRepeating
     /// with the default limit). JSON is never changed, so its Cells and Display stay machine-readable fractions.
     static member FormatReport(result: CalculationResult, format: string, repeating: bool) =
@@ -215,6 +220,9 @@ type MatrixFiles private () =
             for warning in result.Warnings do sb.AppendLine(warning) |> ignore
             for matrix in result.Outputs do
                 sb.AppendLine(matrix.Name).AppendLine(MatrixFiles.Format(shown matrix.Display, "txt")) |> ignore
+                // v0.6.0: p(λ) and qₖ(λ) also as a polynomial (report 4.2); no older output has these names.
+                if MatrixFiles.IsPolynomialOutput matrix then
+                    sb.AppendLine($"{matrix.Name} = {ExactFormat.Polynomial((shown matrix.Display)[0], false)}") |> ignore
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
                 sb.AppendLine($"{idx+1}. {step.Description}").AppendLine(MatrixFiles.Format(shown step.Snapshot.Display, "txt")) |> ignore
