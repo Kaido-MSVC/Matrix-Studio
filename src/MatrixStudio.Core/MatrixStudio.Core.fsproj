@@ -8,6 +8,7 @@
     <Compile Include="ExactFormat.fs" />
     <Compile Include="Expression.fs" />
     <Compile Include="Poly.fs" />
+    <Compile Include="Radical.fs" />
     <Compile Include="Elimination.fs" />
     <Compile Include="Numeric.fs" />
     <Compile Include="Spaces.fs" />

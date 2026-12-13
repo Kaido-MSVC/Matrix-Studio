@@ -3,6 +3,7 @@ namespace MatrixStudio.Core
 open System
 open System.Numerics
 open System.Threading
+open MathNet.Numerics.LinearAlgebra.Double
 
 /// Polynomials in λ for the characteristic polynomial (v0.6.0). A polynomial is its coefficients, highest power
 /// first: [| 1; -5; 6 |] is λ² − 5λ + 6. The characteristic polynomial is p(λ) = det(λI − A), monic, with
@@ -212,3 +213,298 @@ module internal Poly =
             c <- Array.init (previous.Length + 1) (fun i ->
                     (if i < previous.Length then previous[i] else Complex.Zero) - (if i > 0 then z * previous[i - 1] else Complex.Zero))
         c |> Array.map (fun z -> z.Real)
+
+    // ---- Integer polynomials (highest power first), for factoring p_LA (v0.6.0 stage 2, report 2.3) ----
+    // p_LA is monic with integer coefficients, so its rational roots are integers, and every eigenvalue of L·A
+    // lies in [−N, N] with N = ‖L·A‖∞ (the largest absolute row sum).
+
+    /// Without leading zeros; the zero polynomial is [||].
+    let trimInteger (p: BigInteger[]) =
+        match p |> Array.tryFindIndex (fun c -> not c.IsZero) with
+        | Some k -> p[k..]
+        | None -> [||]
+
+    let evaluate (p: BigInteger[]) (x: BigInteger) = p |> Array.fold (fun acc c -> acc * x + c) BigInteger.Zero
+
+    let derivativeInteger (p: BigInteger[]) =
+        let d = p.Length - 1
+        Array.init (max d 0) (fun i -> p[i] * BigInteger(d - i))
+
+    /// p ÷ (λ − r): the quotient and the remainder p(r).
+    let syntheticDivision (p: BigInteger[]) (r: BigInteger) =
+        let quotient = Array.zeroCreate<BigInteger> (p.Length - 1)
+        let mutable acc = BigInteger.Zero
+        for i in 0 .. p.Length - 2 do
+            acc <- acc * r + p[i]
+            quotient[i] <- acc
+        quotient, acc * r + p[p.Length - 1]
+
+    /// p ÷ q for a monic q: Some quotient when the division is exact, None otherwise.
+    let tryDivideMonic (p: BigInteger[]) (q: BigInteger[]) =
+        if q.Length = 0 || not q[0].IsOne then raise (InvalidOperationException("Internal check failed: monic divisor."))
+        let p = trimInteger p
+        if p.Length = 0 then Some [||]
+        elif p.Length < q.Length then None
+        else
+            let r = Array.copy p
+            let quotient = Array.zeroCreate<BigInteger> (p.Length - q.Length + 1)
+            for i in 0 .. quotient.Length - 1 do
+                let c = r[i]
+                quotient[i] <- c
+                if not c.IsZero then
+                    for j in 0 .. q.Length - 1 do r[i + j] <- r[i + j] - c * q[j]
+            if r |> Array.forall (fun v -> v.IsZero) then Some quotient else None
+
+    let private divideMonic p q =
+        match tryDivideMonic p q with
+        | Some quotient -> quotient
+        | None -> raise (InvalidOperationException("Internal check failed: exact polynomial division."))
+
+    let private subtractInteger (p: BigInteger[]) (q: BigInteger[]) =
+        let n = max p.Length q.Length
+        let at (x: BigInteger[]) i = let k = i - (n - x.Length) in if k >= 0 then x[k] else BigInteger.Zero
+        trimInteger (Array.init n (fun i -> at p i - at q i))
+
+    /// p divided by the GCD of its coefficients, with a positive leading coefficient.
+    let private primitivePart limit (p: BigInteger[]) =
+        let p = trimInteger p
+        if p.Length = 0 then p
+        else
+            let content = p |> Array.fold (fun g c -> BigInteger.GreatestCommonDivisor(g, c)) BigInteger.Zero
+            let divisor = if p[0].Sign < 0 then -content else content
+            p |> Array.map (fun c -> bounded limit (c / divisor))
+
+    /// GCD over ℤ by the primitive polynomial remainder sequence (each pseudo-remainder made primitive), with a
+    /// positive leading coefficient. TooLarge past limit bits (risk R2: repeated irrational factors with large
+    /// coefficients).
+    let gcdInteger limit (token: CancellationToken) (a: BigInteger[]) (b: BigInteger[]) =
+        let mutable x = primitivePart limit a
+        let mutable y = primitivePart limit b
+        if x.Length < y.Length then
+            let t = x
+            x <- y
+            y <- t
+        let mutable result = None
+        while result.IsNone do
+            token.ThrowIfCancellationRequested()
+            if y.Length = 0 then result <- Some x
+            elif y.Length = 1 then result <- Some [| BigInteger.One |]
+            else
+                let mutable r = x
+                let lead = y[0]
+                while r.Length >= y.Length do
+                    let lr = r[0]
+                    let next = Array.init r.Length (fun i -> bounded limit (lead * r[i] - (if i < y.Length then lr * y[i] else BigInteger.Zero)))
+                    r <- primitivePart limit next[1..]
+                x <- y
+                y <- r
+        result.Value
+
+    /// Yun's square-free decomposition of a monic f: [s₁; s₂; …] with f = Π sⱼ^j, each sⱼ monic and square-free
+    /// (s = [| 1 |] when no factor has multiplicity j). TooLarge from the GCD (R2).
+    let yun limit (token: CancellationToken) (f: BigInteger[]) =
+        let derivative = derivativeInteger f
+        let a0 = gcdInteger limit token f derivative
+        let mutable b = divideMonic f a0
+        let mutable d = subtractInteger (divideMonic derivative a0) (derivativeInteger b)
+        let parts = ResizeArray<BigInteger[]>()
+        while b.Length > 1 do
+            token.ThrowIfCancellationRequested()
+            let s = if d.Length = 0 then b else gcdInteger limit token b d
+            parts.Add s
+            b <- divideMonic b s
+            let c = if d.Length = 0 then [||] else divideMonic d s
+            d <- subtractInteger c (derivativeInteger b)
+        parts.ToArray()
+
+    // ---- Modulo a small prime ----
+
+    /// The primes below 2^20, for the modular tests (below 2^16) and for square factors of integers.
+    let private primes =
+        lazy (
+            let limit = 1 <<< 20
+            let composite = Array.zeroCreate<bool> limit
+            let found = ResizeArray<int>()
+            for i in 2 .. limit - 1 do
+                if not composite[i] then
+                    found.Add i
+                    let mutable j = int64 i * int64 i
+                    while j < int64 limit do
+                        composite[int j] <- true
+                        j <- j + int64 i
+            found.ToArray())
+
+    let private modulo (v: BigInteger) (m: BigInteger) =
+        let r = BigInteger.Remainder(v, m)
+        if r.Sign < 0 then r + m else r
+
+    let private reduceModulo (p: BigInteger[]) (prime: int64) = p |> Array.map (fun c -> int64 (modulo c (BigInteger prime)))
+
+    /// The degree of gcd(a, b) over GF(p); −1 when both are zero.
+    let private gcdDegreeModulo (a: int64[]) (b: int64[]) (p: int64) =
+        let trim (x: int64[]) = match x |> Array.tryFindIndex ((<>) 0L) with Some k -> x[k..] | None -> [||]
+        let inverse (v: int64) = int64 (BigInteger.ModPow(BigInteger v, BigInteger(p - 2L), BigInteger p))
+        let mutable x = trim a
+        let mutable y = trim b
+        while y.Length > 0 do
+            let mutable r = x
+            let lead = inverse y[0]
+            while r.Length >= y.Length && r.Length > 0 do
+                let f = r[0] * lead % p
+                r <- trim (Array.init r.Length (fun i -> ((r[i] - (if i < y.Length then f * y[i] % p else 0L)) % p + p) % p))
+            x <- y
+            y <- r
+        x.Length - 1
+
+    /// Whether f mod p keeps its degree and has no repeated root over GF(p): then p divides neither the leading
+    /// coefficient nor the discriminant, and f has no repeated factor over ℚ either.
+    let squareFreeModulo (f: BigInteger[]) (p: int) =
+        let fp = reduceModulo f (int64 p)
+        fp[0] <> 0L && gcdDegreeModulo fp (reduceModulo (derivativeInteger f) (int64 p)) (int64 p) = 0
+
+    /// How many primes the quick square-free test tries before Yun's decomposition decides.
+    let private quickPrimes = 30
+
+    /// The square-free decomposition of a monic f as (sⱼ, j) with deg sⱼ ≥ 1: [(f, 1)] at once when f mod one of
+    /// the first 30 primes is square-free (the usual case: no GCD over ℤ), otherwise Yun's.
+    let squareFreeParts limit (token: CancellationToken) (f: BigInteger[]) =
+        if f.Length <= 1 then [||]
+        elif f.Length = 2 || primes.Value |> Array.take quickPrimes |> Array.exists (squareFreeModulo f) then [| f, 1 |]
+        else
+            yun limit token f
+            |> Array.mapi (fun j s -> s, j + 1)
+            |> Array.filter (fun (s, _) -> s.Length > 1)
+
+    /// The integer roots of a monic, square-free g with |root| ≤ bound, complete (report 2.3.1). A prime p below
+    /// 2^16 with g mod p square-free (so p divides neither the leading coefficient nor the discriminant); each root
+    /// of g mod p (found by trying 0 … p − 1) is simple and lifts by Newton's iteration to a root modulo p^(2^k) >
+    /// 2·bound; its symmetric residue is the only integer root that can reduce to it, and is kept when g vanishes
+    /// there exactly. Sorted from large to small.
+    let integerRoots (token: CancellationToken) (g: BigInteger[]) (bound: BigInteger) =
+        if g.Length <= 1 then [||]
+        else
+            let prime =
+                primes.Value
+                |> Array.tryFind (fun p -> p < 65536 && (token.ThrowIfCancellationRequested(); squareFreeModulo g p))
+            match prime with
+            | None -> Limits.fail "No prime suitable for the exact root search was found."
+            | Some p ->
+                let bp = BigInteger p
+                let derivative = derivativeInteger g
+                let evaluateModulo (q: BigInteger[]) x m = q |> Array.fold (fun acc c -> modulo (acc * x + c) m) BigInteger.Zero
+                /// x⁻¹ mod m (x and m coprime) by the extended Euclidean algorithm.
+                let inverse (x: BigInteger) (m: BigInteger) =
+                    let mutable r0, r1 = m, modulo x m
+                    let mutable t0, t1 = BigInteger.Zero, BigInteger.One
+                    while not r1.IsZero do
+                        let q = r0 / r1
+                        let r2 = r0 - q * r1
+                        let t2 = t0 - q * t1
+                        r0 <- r1
+                        r1 <- r2
+                        t0 <- t1
+                        t1 <- t2
+                    modulo t0 m
+                let target = 2I * bound + BigInteger.One
+                let gp = reduceModulo g (int64 p)
+                let roots = ResizeArray<BigInteger>()
+                for r0 in 0 .. p - 1 do
+                    if r0 % 1024 = 0 then token.ThrowIfCancellationRequested()
+                    let value = gp |> Array.fold (fun acc c -> (acc * int64 r0 + c) % int64 p) 0L
+                    if value = 0L then
+                        let mutable r = BigInteger r0
+                        let mutable m = bp
+                        while m <= target do
+                            token.ThrowIfCancellationRequested()
+                            m <- m * m
+                            r <- modulo (r - evaluateModulo g r m * inverse (evaluateModulo derivative r m) m) m
+                        let candidate = if r > m / 2I then r - m else r
+                        if BigInteger.Abs candidate <= bound && (evaluate g candidate).IsZero then roots.Add candidate
+                roots.ToArray() |> Array.sortDescending
+
+    /// The Cauchy bound 1 + max|cᵢ| of the roots of a monic integer polynomial.
+    let cauchyBound (f: BigInteger[]) = BigInteger.One + (f |> Array.skip 1 |> Array.fold (fun m c -> BigInteger.Max(m, BigInteger.Abs c)) BigInteger.Zero)
+
+    /// Monic integer quadratics λ² + bλ + c dividing g, tried from pairs of approximate roots of g: b = −(z₁ + z₂)
+    /// and c = z₁z₂ rounded, only when both are real and below 2^50 (where a double still rounds to the right
+    /// integer). A candidate is used only when it divides g exactly (risk R3): poor approximations can only leave a
+    /// factor unsplit, never give a wrong one. g has no integer roots, so a degree-2 rest after a split is a quadratic
+    /// factor too. Returns the quadratics found and what is left of g.
+    let quadraticFactors (token: CancellationToken) (g: BigInteger[]) (approximate: Complex[]) =
+        let limit = 1125899906842624.0   // 2^50
+        let used = Array.zeroCreate<bool> approximate.Length
+        let found = ResizeArray<BigInteger[]>()
+        let mutable rest = g
+        for i in 0 .. approximate.Length - 1 do
+            token.ThrowIfCancellationRequested()
+            for j in i + 1 .. approximate.Length - 1 do
+                if not used[i] && not used[j] && rest.Length > 3 then
+                    let sum = approximate[i] + approximate[j]
+                    let product = approximate[i] * approximate[j]
+                    let real (z: Complex) = abs z.Imaginary <= 1e-6 * (1.0 + abs z.Real)
+                    if real sum && real product && Double.IsFinite sum.Real && Double.IsFinite product.Real
+                       && abs sum.Real < limit && abs product.Real < limit then
+                        let q = [| BigInteger.One; BigInteger(Math.Round(-sum.Real)); BigInteger(Math.Round(product.Real)) |]
+                        match tryDivideMonic rest q with
+                        | Some quotient ->
+                            found.Add q
+                            rest <- quotient
+                            used[i] <- true
+                            used[j] <- true
+                        | None -> ()
+        // What is left of degree 2 has no integer roots (g has none): an irreducible quadratic factor itself.
+        if rest.Length = 3 && found.Count > 0 then
+            found.Add rest
+            rest <- [| BigInteger.One |]
+        found.ToArray(), rest
+
+    /// Approximate roots of a monic polynomial with rational coefficients: the eigenvalues of its companion matrix
+    /// (Math.NET Evd), after the substitution λ = 2^e·t that brings the coefficients near 1, so that neither tiny
+    /// nor huge coefficients leave the range of a double. For display (λ≈) and the quadratic search only.
+    let approximateRoots (q: Rational[]) =
+        let k = q.Length - 1
+        if k < 1 then [||]
+        else
+            let log2 (r: Rational) = (BigInteger.Log(BigInteger.Abs r.Numerator) - BigInteger.Log r.Denominator) / Math.Log 2.0
+            let e =
+                [ 1 .. k ] |> List.filter (fun i -> not q[i].IsZero) |> List.map (fun i -> log2 q[i] / double i)
+                |> function [] -> 0.0 | values -> List.max values
+                |> Math.Round
+            let scaled i =
+                if q[i].IsZero then 0.0
+                else double q[i].Numerator.Sign * Math.Pow(2.0, log2 q[i] - double i * e)
+            let companion = DenseMatrix.OfArray(Array2D.init k k (fun r c ->
+                if r = 0 then -(scaled (c + 1)) elif r = c + 1 then 1.0 else 0.0))
+            let factor = Math.Pow(2.0, e)
+            companion.Evd().EigenValues.ToArray() |> Array.map (fun t -> t * factor)
+
+    /// n = k²·d with d square-free (the sign kept in d): trial division by the primes below 2^20, then the rest R
+    /// is 1, a prime, a product of two primes or a square when R < 2^60. A larger R that is not a perfect square
+    /// is kept as it is (it could still hide the square of a prime above 2^20: not for textbook sizes).
+    let squareFreeInteger (n: BigInteger) =
+        if n.IsZero then BigInteger.Zero, BigInteger.Zero
+        else
+            let isqrt (v: BigInteger) =
+                if v.Sign <= 0 then BigInteger.Zero
+                else
+                    let mutable x = BigInteger.One <<< (int ((v.GetBitLength() + 1L) / 2L))
+                    let mutable y = (x + v / x) / 2I
+                    while y < x do
+                        x <- y
+                        y <- (x + v / x) / 2I
+                    x
+            let mutable rest = BigInteger.Abs n
+            let mutable k = BigInteger.One
+            let mutable d = BigInteger.One
+            for p in primes.Value do
+                let bp = BigInteger p
+                if bp * bp <= rest then
+                    let mutable e = 0
+                    while (BigInteger.Remainder(rest, bp)).IsZero do
+                        rest <- rest / bp
+                        e <- e + 1
+                    for _ in 1 .. e / 2 do k <- k * bp
+                    if e % 2 = 1 then d <- d * bp
+            let root = isqrt rest
+            if root * root = rest then k <- k * root else d <- d * rest
+            k, (if n.Sign < 0 then -d else d)
