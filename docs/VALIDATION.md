@@ -10,7 +10,13 @@ Windows 11 x64 組建 26200 上的 Release 建置為 0 警告、0 錯誤。187 �
 - 步驟呈現（Overleaf 編譯後的修正）：文字已足夠的步驟不再附快照（p(λ)、tr／det 驗算、二次公式、因式分解、PD = AP），只有一個因式時不列因式分解；展開的每一項改寫成 (λI − A)₁ⱼ·C₁ⱼ，子矩陣標名稱 M₁ⱼ。GUI、TXT、LaTeX 一致，smoke 另外檢查步驟 2 的「M[1,1] =」與步驟 5 沒有快照。smoke 中的下拉選單偶爾無法以 UI Automation 選取項目（winapp 回報元素失效），腳本改用鍵盤切換作為後備，重試都集中在這裡。
 - v0.5.0 Portable 開啟第 4 版工作區：顯示「Unsupported workspace data.」，A、B 不變，程式沒有當掉。
 - LaTeX：三份檔案（`artifacts/v0.6.0-dev/latex-check/`：[[1,1],[1,0]] 的完整文件與步驟報告、[[0,−1],[1,0]] 的完整文件）只含 ASCII，`\begin`／`\end` 與大括號成對。主機未安裝 TeX，交由 Overleaf 手動編譯確認。
-- 封裝：`packaging/` 與 v0.5.0 相同，只有 `Directory.Build.props` 的版本號改為 0.6.0。重建的組合 Portable、CLI-only ZIP 與 MSI 檔名都是 v0.6.0，MSI 的 ProductVersion 為 0.6.0，GUI 檔案版本 0.6.0，CLI `--version` 為 v0.6.0。MSI 的安裝、升級與解除安裝在這一版尚未實測。
+- 封裝：`packaging/` 與 v0.5.0 相同，只有 `Directory.Build.props` 的版本號改為 0.6.0。重建的組合 Portable、CLI-only ZIP 與 MSI 檔名都是 v0.6.0，MSI 的 ProductVersion 為 0.6.0，GUI 檔案版本 0.6.0，CLI `--version` 為 v0.6.0。
+- 英文 MSI（GitHub Actions `windows-latest`，映像 win25-vs2026 20261207.335.1，工作流程 `MSI acceptance` 第 49133779246 次執行，73 項檢查全部通過）：下載草稿 Release 的附件並核對 SHA-256 與 `SHA256SUMS.txt`，以無介面方式依序執行：
+  - 從 v0.5.0 升級：在 D 槽自訂目錄安裝已發布的 v0.5.0 MSI，再執行 v0.6.0 MSI。保留原路徑，ProductCode 換成 v0.6.0、舊版註冊已移除，「應用程式」顯示 0.6.0，程式檔版本 0.6.0.0（建置 commit 19cb665），開始功能表捷徑指向新版。安裝的 714 個檔案與組合 Portable 逐檔 SHA-256 相符。
+  - 降版：已安裝 0.6.0 時執行 0.5.0 MSI 被擋下（1603），0.6.0 維持不變。
+  - 解除安裝：移除檔案、HKLM 註冊、開始功能表與桌面捷徑，沒有殘留檔案。
+  - 全新安裝：不指定目錄，安裝到預設的 `C:\Program Files\Matrix Studio`，版本、捷徑與 714 個檔案的 SHA-256 都正確；再解除安裝一次，同樣沒有殘留。
+  - 預先放入的偏好設定與工作區檔在每一步之後 SHA-256 都不變。六份安裝日誌都沒有 `Config.Msi` 的 1321／2911。MSI 未簽署。
 
 ### 新運算的效能（v0.6.0）
 
