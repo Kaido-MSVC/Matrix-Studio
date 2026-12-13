@@ -19,17 +19,27 @@ module internal Radical =
     let isZero (x: Quadratic) = x.A.IsZero && x.B.IsZero
     let isReal (x: Quadratic) = x.D.Sign > 0 || x.B.IsZero
 
-    let add (x: Quadratic) (y: Quadratic) = { x with A = Rational.Add(x.A, y.A); B = Rational.Add(x.B, y.B) }
-    let subtract (x: Quadratic) (y: Quadratic) = { x with A = Rational.Subtract(x.A, y.A); B = Rational.Subtract(x.B, y.B) }
+    /// The d of a result of x and y: one field ℚ(√d) per d, and d is always square-free (Poly.squareFreeInteger),
+    /// so two irrational values with different d belong to different fields: combining them is a bug. A rational
+    /// value (b = 0) belongs to every field.
+    let private common (x: Quadratic) (y: Quadratic) =
+        if x.D = y.D || y.B.IsZero then x.D
+        elif x.B.IsZero then y.D
+        else raise (InvalidOperationException("Internal check failed: values of two different fields ℚ(√d)."))
+
+    let add (x: Quadratic) (y: Quadratic) = { A = Rational.Add(x.A, y.A); B = Rational.Add(x.B, y.B); D = common x y }
+    let subtract (x: Quadratic) (y: Quadratic) = { A = Rational.Subtract(x.A, y.A); B = Rational.Subtract(x.B, y.B); D = common x y }
     let multiply (x: Quadratic) (y: Quadratic) =
-        { x with
-            A = Rational.Add(Rational.Multiply(x.A, y.A), Rational.Multiply(Rational.Multiply(x.B, y.B), ofInteger x.D))
-            B = Rational.Add(Rational.Multiply(x.A, y.B), Rational.Multiply(x.B, y.A)) }
+        let d = common x y
+        { A = Rational.Add(Rational.Multiply(x.A, y.A), Rational.Multiply(Rational.Multiply(x.B, y.B), ofInteger d))
+          B = Rational.Add(Rational.Multiply(x.A, y.B), Rational.Multiply(x.B, y.A))
+          D = d }
     /// x / y through the conjugate: (a + b√d)⁻¹ = (a − b√d)/(a² − d·b²); the norm is 0 only for y = 0.
     let divide (x: Quadratic) (y: Quadratic) =
-        let norm = Rational.Subtract(Rational.Multiply(y.A, y.A), Rational.Multiply(Rational.Multiply(y.B, y.B), ofInteger y.D))
-        let t = multiply x { y with B = negate y.B }
-        { x with A = Rational.Divide(t.A, norm); B = Rational.Divide(t.B, norm) }
+        let d = common x y
+        let norm = Rational.Subtract(Rational.Multiply(y.A, y.A), Rational.Multiply(Rational.Multiply(y.B, y.B), ofInteger d))
+        let t = multiply x { y with B = negate y.B; D = d }
+        { A = Rational.Divide(t.A, norm); B = Rational.Divide(t.B, norm); D = d }
     /// The conjugate a − b√d (the complex conjugate when d < 0).
     let conjugate (x: Quadratic) = { x with B = negate x.B }
     let ofRational d (r: Rational) = create d r Rational.Zero
@@ -133,3 +143,25 @@ module internal Radical =
         let root = sqrt (double (BigInteger.Abs x.D))
         if x.D.Sign > 0 then Complex(toDouble x.A + toDouble x.B * root, 0.0)
         else Complex(toDouble x.A, toDouble x.B * root)
+
+    /// The "integer basis vectors" option for vectors over ℚ(√d): each column times the LCM of the denominators of
+    /// all its a and b, so every entry is P + Q√d with integers P, Q, then divided by the GCD of all those P and Q
+    /// (sign kept): the entries are in ℤ[√d] with no common rational factor. Only rational factors are removed; a
+    /// unit of ℤ[√d] such as 1 + √2 is not (that would change the look of the vector, not simplify it).
+    let integerColumns (x: Quadratic[,]) =
+        let rows = x.GetLength 0
+        let result = Array2D.copy x
+        for j in 0 .. x.GetLength 1 - 1 do
+            let mutable lcm = BigInteger.One
+            for r in 0 .. rows - 1 do
+                for d in [ x[r,j].A.Denominator; x[r,j].B.Denominator ] do
+                    if not d.IsOne then lcm <- lcm / BigInteger.GreatestCommonDivisor(lcm, d) * d
+            let scale (v: Rational) = v.Numerator * (lcm / v.Denominator)
+            let gcd =
+                seq { for r in 0 .. rows - 1 do yield scale x[r,j].A; yield scale x[r,j].B }
+                |> Seq.fold (fun g v -> BigInteger.GreatestCommonDivisor(g, v)) BigInteger.Zero
+            if not gcd.IsZero then
+                for r in 0 .. rows - 1 do
+                    result[r,j] <- { x[r,j] with A = Rational.Create(scale x[r,j].A / gcd, BigInteger.One)
+                                                 B = Rational.Create(scale x[r,j].B / gcd, BigInteger.One) }
+        result

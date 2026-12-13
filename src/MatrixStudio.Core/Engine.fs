@@ -16,7 +16,7 @@ type MatrixEngine private () =
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
     static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
                      "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis";
-                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly" |]
+                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]

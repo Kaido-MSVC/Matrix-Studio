@@ -174,7 +174,7 @@ type SpectrumTests() =
         CollectionAssert.AreEqual(g, unchanged)
         // Through the whole pipeline: approximations scaled by 1.5 round to no factor of g (μ² − 4, μ² − 7,
         // μ² − 5μ + 6, μ² − 6, …), so the quartic stays one unsplit factor, and no value is given for it.
-        let scaled (q: Rational[]) = Poly.approximateRoots q |> Array.map (fun z -> z * 1.5)
+        let scaled (a: Rational[,]) = Eigen.floatEigenvalues a |> Array.map (fun z -> z * 1.5)
         let quartic = blockDiagonal [ "0,2\n1,0"; "0,3\n1,0" ]
         let s = Eigen.spectrumWith Poly.bitLimit scaled CancellationToken.None quartic
         Assert.AreEqual(0, s.Values.Length)
@@ -183,7 +183,7 @@ type SpectrumTests() =
         Assert.IsFalse(s.Unresolved[0].Irreducible)
         // Shifted by 0.37 one pair (√2 + 0.37, −√3 + 0.37) happens to round to μ² − 2, which divides g: it is used,
         // and the values it gives are right; whatever is found, only true eigenvalues come out.
-        let shifted (q: Rational[]) = Poly.approximateRoots q |> Array.map (fun z -> z + Complex(0.37, 0.0))
+        let shifted (a: Rational[,]) = Eigen.floatEigenvalues a |> Array.map (fun z -> z + Complex(0.37, 0.0))
         let lucky = Eigen.spectrumWith Poly.bitLimit shifted CancellationToken.None quartic
         check [ "√3×1"; "√2×1"; "-√2×1"; "-√3×1" ] lucky
         Assert.AreEqual(0, lucky.Unresolved.Length)
@@ -252,7 +252,7 @@ type SpectrumTests() =
         // Hilbert 4 twice: not square-free, so Yun's GCD runs; at 64 bits it cannot (risk R2).
         let h4 = "1,1/2,1/3,1/4\n1/2,1/3,1/4,1/5\n1/3,1/4,1/5,1/6\n1/4,1/5,1/6,1/7"
         let error = Assert.ThrowsExactly<ArgumentException>(fun () ->
-            Eigen.spectrumWith 64L Poly.approximateRoots CancellationToken.None (blockDiagonal [ h4; h4 ]) |> ignore)
+            Eigen.spectrumWith 64L Eigen.floatEigenvalues CancellationToken.None (blockDiagonal [ h4; h4 ]) |> ignore)
         Assert.AreEqual("The characteristic polynomial could not be split into square-free factors within 16,384 bits.", error.Message)
 
     [<TestMethod>]

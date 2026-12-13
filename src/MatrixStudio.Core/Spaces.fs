@@ -45,7 +45,7 @@ module internal Spaces =
 
     /// Each column times the LCM of its denominators, divided by the GCD of the resulting integers: the shortest
     /// integer vector in the same direction (sign kept). A zero column stays zero.
-    let private integerColumns (x: Rational[,]) =
+    let integerColumns (x: Rational[,]) =
         let rows = x.GetLength 0
         let result = Array2D.copy x
         for j in 0 .. x.GetLength 1 - 1 do

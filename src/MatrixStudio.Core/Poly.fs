@@ -478,21 +478,65 @@ module internal Poly =
             let factor = Math.Pow(2.0, e)
             companion.Evd().EigenValues.ToArray() |> Array.map (fun t -> t * factor)
 
+    /// The number of real roots of a square-free integer polynomial p without rational roots (highest power
+    /// first), exactly, by Descartes' rule of signs with bisection (Vincent–Collins–Akritas): the roots in (0, ∞)
+    /// are brought into (0, 1) by x ↦ 2ᵇx; on an interval, the sign variations of (x+1)ⁿ·q(1/(x+1)) bound the
+    /// roots there and give the count when they are 0 or 1; otherwise the interval is halved. The same for p(−x).
+    /// Only integer Taylor shifts: the coefficients grow by about n bits a level, far slower than a Sturm
+    /// sequence. TooLarge past limit bits. Cancellable.
+    let realRootCount limit (token: CancellationToken) (p: BigInteger[]) =
+        let n = p.Length - 1
+        let primitive (c: BigInteger[]) =
+            let g = c |> Array.fold (fun g v -> BigInteger.GreatestCommonDivisor(g, v)) BigInteger.Zero
+            let c = if g.IsZero || g.IsOne then c else c |> Array.map (fun v -> v / g)
+            if c |> Array.exists (fun v -> v.GetBitLength() > limit) then raise TooLarge
+            c
+        let variations (c: BigInteger[]) =
+            c |> Seq.filter (fun v -> not v.IsZero) |> Seq.map (fun v -> v.Sign) |> Seq.pairwise
+            |> Seq.filter (fun (a, b) -> a <> b) |> Seq.length
+        // q(x + 1).
+        let shift (c: BigInteger[]) =
+            let a = Array.copy c
+            for i in 0 .. n - 1 do
+                for j in 1 .. n - i do a[j] <- a[j] + a[j - 1]
+            a
+        // 2ⁿ·q(x/2): the coefficient of xⁿ⁻ⁱ times 2ⁱ.
+        let half (c: BigInteger[]) = c |> Array.mapi (fun i v -> v <<< i)
+        let rec count (q: BigInteger[]) =
+            token.ThrowIfCancellationRequested()
+            let v = variations (shift (Array.rev q))
+            if v <= 1 then v
+            else
+                let left = primitive (half q)
+                let right = primitive (shift left)
+                if right[n].IsZero then invalidOp "Internal check failed: a rational root at a bisection point."
+                count left + count right
+        if n < 1 then 0
+        else
+            if p[n].IsZero then invalidOp "Internal check failed: a root 0."
+            // Every root is below 2ᵇ in size: 1 + max |pᵢ/p₀| ≤ 2ᵇ.
+            let b = int (p |> Array.map (fun v -> v.GetBitLength()) |> Array.max) + 1
+            let positive = primitive (p |> Array.mapi (fun i v -> v <<< (b * (n - i))))
+            let negative = primitive (positive |> Array.mapi (fun i v -> if (n - i) % 2 = 1 then -v else v))
+            count positive + count negative
+
+    /// ⌊√v⌋ for v ≥ 0 (Newton's method from above); 0 for v ≤ 0.
+    let isqrt (v: BigInteger) =
+        if v.Sign <= 0 then BigInteger.Zero
+        else
+            let mutable x = BigInteger.One <<< (int ((v.GetBitLength() + 1L) / 2L))
+            let mutable y = (x + v / x) / 2I
+            while y < x do
+                x <- y
+                y <- (x + v / x) / 2I
+            x
+
     /// n = k²·d with d square-free (the sign kept in d): trial division by the primes below 2^20, then the rest R
     /// is 1, a prime, a product of two primes or a square when R < 2^60. A larger R that is not a perfect square
     /// is kept as it is (it could still hide the square of a prime above 2^20: not for textbook sizes).
     let squareFreeInteger (n: BigInteger) =
         if n.IsZero then BigInteger.Zero, BigInteger.Zero
         else
-            let isqrt (v: BigInteger) =
-                if v.Sign <= 0 then BigInteger.Zero
-                else
-                    let mutable x = BigInteger.One <<< (int ((v.GetBitLength() + 1L) / 2L))
-                    let mutable y = (x + v / x) / 2I
-                    while y < x do
-                        x <- y
-                        y <- (x + v / x) / 2I
-                    x
             let mutable rest = BigInteger.Abs n
             let mutable k = BigInteger.One
             let mutable d = BigInteger.One
