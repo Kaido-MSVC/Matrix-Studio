@@ -59,8 +59,9 @@ module internal Eigen =
 
     /// A factor of p(λ) left unsplit ("未分解的因式"): monic in λ, with its multiplicity in p(λ), whether it is
     /// known to be irreducible (degree 3 without rational roots; a larger one may still factor) and approximations
-    /// of its roots (λ≈), sorted as D11 (empty when they are not finite).
-    type Unresolved = { Factor: Rational[]; Multiplicity: int; Irreducible: bool; Roots: Complex[] }
+    /// of its roots (λ≈), sorted as D11 (empty when they are not finite), each with a proven bound on its distance
+    /// to a root (Errors, +∞ when none could be proven: see certify).
+    type Unresolved = { Factor: Rational[]; Multiplicity: int; Irreducible: bool; Roots: Complex[]; Errors: float[] }
 
     /// p(λ) split as far as decision D1 (B) goes: the exact eigenvalues with their algebraic multiplicities, sorted
     /// (D11), and the unsplit factors. Σ multiplicity·degree = n.
@@ -133,6 +134,84 @@ module internal Eigen =
             DenseMatrix.OfArray(a).Evd().EigenValues.ToArray()
             |> Array.filter (fun z -> Double.IsFinite z.Real && Double.IsFinite z.Imaginary)
         else [||]
+
+    /// ln|q(z)| for a polynomial with integer coefficients at a double z, exactly: z = (X + iY)/2^E with Gaussian
+    /// integer X + iY, so 2^(E·d)·q(z) = Σ cₖ (X + iY)^(d−k) 2^(E·k) is a Gaussian integer (Horner, no rounding and
+    /// no bit limit: d ≤ 32 and doubles keep the sizes to a few thousand bits). −∞ when z is a root.
+    let private logAbsAt (c: BigInteger[]) (z: Complex) =
+        let split (v: double) =
+            if v = 0.0 then BigInteger.Zero, Int32.MaxValue
+            else
+                let bits = BitConverter.DoubleToInt64Bits v
+                let exponent = int ((bits >>> 52) &&& 0x7FFL)
+                let mantissa = bits &&& 0xFFFFFFFFFFFFFL
+                let m, e = if exponent = 0 then mantissa, -1074 else (mantissa ||| (1L <<< 52)), exponent - 1075
+                BigInteger(if v < 0.0 then -m else m), e
+        let mx, ex = split z.Real
+        let my, ey = split z.Imaginary
+        let low = min ex ey
+        let e = if low = Int32.MaxValue then 0 else max 0 (-low)
+        let lift (m: BigInteger) (k: int) = if m.IsZero then m else m <<< (k + e)
+        let x, y = lift mx ex, lift my ey
+        let d = c.Length - 1
+        let mutable re = c[0]
+        let mutable im = BigInteger.Zero
+        for k in 1 .. d do
+            let r = re * x - im * y
+            let i = re * y + im * x
+            re <- r + (c[k] <<< (e * k))
+            im <- i
+        let size = re * re + im * im
+        if size.IsZero then Double.NegativeInfinity
+        else 0.5 * BigInteger.Log size - double (e * d) * Math.Log 2.0
+
+    /// Proven error bounds for approximations z₁…z_d of the d roots of a monic square-free q (Smith 1970): every
+    /// root lies in the union of the disks |z − zᵢ| ≤ d·|q(zᵢ)| / Π_{j≠i}|zᵢ − zⱼ|, and a connected group of k disks
+    /// holds exactly k roots. q(zᵢ) is exact (logAbsAt); the rest is double arithmetic with a margin. A disk apart
+    /// from the others gives its radius; a group gives each of its centres the sum of the group's diameters. The
+    /// approximations are first polished by Newton's method on q in double precision; the polished set is kept
+    /// when its largest bound is smaller. Bounds are +∞ when two approximations coincide or q(z) is not finite.
+    let certify (q: Rational[]) (roots: Complex[]) =
+        let d = q.Length - 1
+        if roots.Length <> d || d < 1 then roots, Array.create roots.Length Double.PositiveInfinity
+        else
+            let lcm = q |> Array.fold (fun l c -> l / BigInteger.GreatestCommonDivisor(l, c.Denominator) * c.Denominator) BigInteger.One
+            let integers = q |> Array.map (fun c -> c.Numerator * (lcm / c.Denominator))
+            let logLcm = BigInteger.Log lcm
+            let bounds (z: Complex[]) =
+                let radius =
+                    z |> Array.mapi (fun i zi ->
+                        let mutable log = Math.Log(double d) + logAbsAt integers zi - logLcm
+                        for j in 0 .. d - 1 do
+                            if j <> i then log <- log - Math.Log(Complex.Abs(zi - z[j]))
+                        let r = Math.Exp log * (1.0 + 1e-9)
+                        if Double.IsNaN r then Double.PositiveInfinity else r)
+                // Groups of overlapping disks (union-find over the pairs).
+                let group = Array.init d id
+                let rec find i = if group[i] = i then i else find group[i]
+                for i in 0 .. d - 1 do
+                    for j in i + 1 .. d - 1 do
+                        if not (Complex.Abs(z[i] - z[j]) > radius[i] + radius[j]) then group[find i] <- find j
+                let size = Array.init d (fun i -> Array.init d id |> Array.filter (fun j -> find j = find i) |> Array.sumBy (fun j -> 2.0 * radius[j]))
+                Array.init d (fun i ->
+                    if Array.init d id |> Array.exists (fun j -> j <> i && find j = find i) then size[i] else radius[i])
+            let coefficients = q |> Array.map (fun c -> Complex(Radical.toDouble c, 0.0))
+            let newton (z: Complex) =
+                let mutable z = z
+                for _ in 1 .. 4 do
+                    let mutable value = Complex.Zero
+                    let mutable slope = Complex.Zero
+                    for c in coefficients do
+                        slope <- slope * z + value
+                        value <- value * z + c
+                    if slope <> Complex.Zero then
+                        let next = z - value / slope
+                        if Double.IsFinite next.Real && Double.IsFinite next.Imaginary then z <- next
+                z
+            let original = bounds roots
+            let polished = roots |> Array.map newton
+            let improved = bounds polished
+            if Array.max improved < Array.max original then polished, improved else roots, original
 
     /// The roots of each unsplit factor from the eigenvalues of A: take away, for each exact value with
     /// multiplicity m, the m nearest approximations; give each one left to the factor where it has the smallest
@@ -243,12 +322,16 @@ module internal Eigen =
             for q in quadratics do
                 for root in quadraticRoots q l do values.Add(RadicalValue (canonical root), multiplicity)
             if left.Length > 1 then
-                unresolved.Add { Factor = unscale left l; Multiplicity = multiplicity; Irreducible = left.Length <= 4; Roots = [||] }
+                unresolved.Add { Factor = unscale left l; Multiplicity = multiplicity; Irreducible = left.Length <= 4; Roots = [||]; Errors = [||] }
         let unresolved =
             if unresolved.Count = 0 then unresolved.ToArray()
             else
                 let roots = assignRoots approximations values [ for u in unresolved -> u.Factor, u.Multiplicity ]
-                unresolved.ToArray() |> Array.mapi (fun i u -> { u with Roots = roots[i] })
+                unresolved.ToArray() |> Array.mapi (fun i u ->
+                    token.ThrowIfCancellationRequested()
+                    let polished, errors = certify u.Factor roots[i]
+                    let order = Array.init polished.Length id |> Array.sortWith (fun a b -> compareApproximations polished[a] polished[b])
+                    { u with Roots = order |> Array.map (fun k -> polished[k]); Errors = order |> Array.map (fun k -> errors[k]) })
         let degree = (values |> Seq.sumBy snd) + (unresolved |> Seq.sumBy (fun u -> u.Multiplicity * (u.Factor.Length - 1)))
         assertion (degree = n) "the multiplicities add up to n"
         { Polynomial = polynomial
@@ -281,23 +364,48 @@ module internal Eigen =
         | RationalBasis b -> Array2D.map string b
         | RadicalBasis b -> Array2D.map Radical.format b
 
-    /// N(A − λI) for a rational λ: Bareiss (textbook past 16,384 bits), read as Spaces reads N(A).
-    let private rationalSpace (token: CancellationToken) (x: Rational[,]) (lambda: Rational) =
-        let n = x.GetLength 0
-        let field = Elimination.rationalField
-        let m = Array2D.init n n (fun i j -> if i = j then Rational.Subtract(x[i,j], lambda) else x[i,j])
-        let reduced, pivots, _ = Elimination.eliminate field (Trace(field, false, token)) false token true n m
-        snd (Elimination.solutions field reduced pivots n 0)
-
-    /// N(A − λI) for λ in ℚ(√d): the textbook elimination in that field (Elimination is generic over Field).
-    let private radicalSpace (token: CancellationToken) (x: Rational[,]) (lambda: Quadratic) =
-        let n = x.GetLength 0
-        let field = Radical.field lambda.D
-        let m = Array2D.init n n (fun i j ->
-            let entry = Radical.ofRational lambda.D x[i,j]
-            if i = j then Radical.subtract entry lambda else entry)
-        let reduced, pivots, _ = Elimination.reduce field (Trace(field, false, token)) true 0.0 n m
-        snd (Elimination.solutions field reduced pivots n 0)
+    /// One eigenspace N(A − λI) over a field, with its steps (shown or not, on the eigenspace's own trace): the
+    /// snapshot A − λI (ReadBasis "shift", Space "E{number}"), the elimination to RREF (Bareiss for ℚ, textbook
+    /// with steps shown or in ℚ(√d)), then, as Spaces reads N(A), one reading per free variable (set to 1, the
+    /// others 0) and, with the integer option, the factor of each vector. Returns the basis before and after
+    /// scaling.
+    let private eigenspace (field: Field<'T>) (trace: Trace<'T>) (eliminate: Trace<'T> -> 'T[,] -> 'T[,] * int[])
+                           (scale: 'T[,] -> 'T[,]) showSteps integer number (lambdaText: string) (m: 'T[,]) =
+        let n = m.GetLength 0
+        let space = $"E{number}"
+        trace.RecordDetail($"{space}: A − λ{number}I with λ{number} = {lambdaText}", m, StepKind.ReadBasis, 0, 0, null, 0,
+                           { StepDetail.Empty with Reading = "shift"; Space = space; Value = lambdaText; FreeIndex = number })
+        let reduced, pivots = eliminate trace m
+        let basis = snd (Elimination.solutions field reduced pivots n 0)
+        let scaled = scale basis
+        // The RREF and the readings on a trace of their own, so a long elimination that reaches the trace's 150
+        // snapshots never takes them away (EigenSteps.assemble drops the RREF again when every row operation shows).
+        let readings = Trace(field, showSteps, trace.Token)
+        // Not CanRecord: A − λI past 256 cells is left out, but the readings (n × 1) still fit.
+        if showSteps then
+            readings.RecordDetail($"{space}: RREF of A − λ{number}I", reduced, StepKind.ReadBasis, 0, 0, null, 0,
+                                  { StepDetail.Empty with Reading = "rref"; Space = space; FreeIndex = number })
+            let trace = readings
+            let oneBased (indices: int array) = Array.map ((+) 1) indices
+            let free = [| 0 .. n - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots))
+            let column (x: 'T[,]) j = Array2D.init n 1 (fun r _ -> x[r,j])
+            free |> Array.iteri (fun k f ->
+                let settings = free |> Array.map (fun g -> $"x{g + 1} = {(if g = f then 1 else 0)}") |> String.concat ", "
+                let names = free |> Array.map (fun g -> $"x{g + 1}") |> String.concat ", "
+                let plural = if free.Length = 1 then "Free variable" else "Free variables"
+                trace.RecordDetail($"{plural} {names}: {settings} gives {space} basis vector {k + 1}", column basis k,
+                                   StepKind.ReadBasis, 0, 0, null, 0,
+                                   { StepDetail.Empty with Reading = "free-variable"; Space = space; Pivots = oneBased pivots
+                                                           Free = oneBased free; FreeIndex = f + 1 })
+                if integer then
+                    match [ 0 .. n - 1 ] |> List.tryFind (fun r -> field.Score basis[r,k] > 0.0) with
+                    | Some r ->
+                        let factor = field.Format (field.Divide scaled[r,k] basis[r,k])
+                        trace.RecordDetail($"{space} vector {k + 1} scaled by {factor} to integer entries", column scaled k,
+                                           StepKind.ReadBasis, 0, 0, factor, 0,
+                                           { StepDetail.Empty with Reading = "integer"; Space = space; FreeIndex = k + 1 })
+                    | None -> ())
+        basis, scaled, readings
 
     /// Whether A·v = λ·v for every column v of the basis, exactly, in the field of λ: each column is checked in its
     /// own ℚ or ℚ(√d), never mixed with another field. This is also the column-by-column check of AP = PD, since
@@ -369,52 +477,91 @@ module internal Eigen =
           Spaces: (Eigenvalue * int * Basis)[]
           Diagonalizable: bool
           AllReal: bool
-          Warnings: string[] }
+          Warnings: string[]
+          /// The steps of each eigenspace, in the order of Spaces (empty when steps are off).
+          SpaceSteps: CalculationStep[][]
+          StepWarnings: string[] }
 
-    let decompose integerBasis (token: CancellationToken) (x: Rational[,]) =
+    /// decompose with the eigenspace bit limit spaceLimit (16,384 in use; tests lower it to show that a failure in
+    /// one parallel eigenspace comes out as the plain message) and the source of approximations (as spectrumWith).
+    let decomposeWith (spaceLimit: int64) approximate showSteps integerBasis (token: CancellationToken) (x: Rational[,]) =
         let n = x.GetLength 0
-        let spectrum = spectrum token x
-        // Eigenspaces in the order of λ, computed in parallel (they are independent); the conjugate of an
-        // irrational λ takes the conjugate basis (A is rational) instead of a second elimination. An exception in
-        // one of them comes out as itself, not wrapped in an AggregateException: cancellation first, else the
-        // first one (for example the 16,384-bit message).
-        let isConjugateOfEarlier i =
+        let spectrum = spectrumWith Poly.bitLimit approximate token x
+        // Eigenspaces in the order of λ, computed in parallel (they are independent), each with its own trace; the
+        // conjugate of an irrational λ takes the conjugate basis (A is rational) instead of a second elimination.
+        // An exception in one of them comes out as itself, not wrapped in an AggregateException: cancellation
+        // first, else the first one in the order of λ (for example the 16,384-bit message).
+        let conjugateOf i =
             match fst spectrum.Values[i] with
             | RadicalValue q ->
                 let conjugate = valueText (RadicalValue (Radical.conjugate q))
-                spectrum.Values[.. i - 1] |> Array.exists (fun (v, _) -> valueText v = conjugate)
-            | RationalValue _ -> false
+                spectrum.Values[.. i - 1] |> Array.tryFindIndex (fun (v, _) -> valueText v = conjugate)
+            | RationalValue _ -> None
+        let tooLarge (r: Rational) = r.Numerator.GetBitLength() > spaceLimit || r.Denominator.GetBitLength() > spaceLimit
+        let checkBits (cells: seq<Rational>) =
+            if cells |> Seq.exists tooLarge then Limits.fail "An intermediate fraction exceeds 16,384 bits."
         let own =
             try
                 Array.Parallel.init spectrum.Values.Length (fun i ->
                     token.ThrowIfCancellationRequested()
-                    if isConjugateOfEarlier i then None
-                    else
-                        match fst spectrum.Values[i] with
-                        | RationalValue r ->
-                            let b = rationalSpace token x r
-                            Some (RationalBasis (if integerBasis then Spaces.integerColumns b else b))
-                        | RadicalValue q ->
-                            let b = radicalSpace token x q
-                            Some (RadicalBasis (if integerBasis then Radical.integerColumns b else b)))
+                    let number = i + 1
+                    let value = fst spectrum.Values[i]
+                    match conjugateOf i, value with
+                    | Some _, _ -> None
+                    | None, RationalValue r ->
+                        let field = Elimination.rationalField
+                        let trace = Trace(field, showSteps, token)
+                        let m = Array2D.init n n (fun a b -> if a = b then Rational.Subtract(x[a,b], r) else x[a,b])
+                        let eliminate trace m =
+                            let reduced, pivots, _ = Elimination.eliminate field trace showSteps token true n m
+                            reduced, pivots
+                        let scale = if integerBasis then Spaces.integerColumns else id
+                        let basis, scaled, readings = eigenspace field trace eliminate scale showSteps integerBasis number (valueText value) m
+                        checkBits (Seq.cast<Rational> basis)
+                        Some (RationalBasis scaled, Array.append trace.Steps readings.Steps, Array.append trace.Warnings readings.Warnings)
+                    | None, RadicalValue q ->
+                        let field = Radical.field q.D
+                        let trace = Trace(field, showSteps, token)
+                        let m = Array2D.init n n (fun a b ->
+                            let entry = Radical.ofRational q.D x[a,b]
+                            if a = b then Radical.subtract entry q else entry)
+                        let eliminate trace m =
+                            let reduced, pivots, _ = Elimination.reduce field trace true 0.0 n m
+                            reduced, pivots
+                        let scale = if integerBasis then Radical.integerColumns else id
+                        let basis, scaled, readings = eigenspace field trace eliminate scale showSteps integerBasis number (valueText value) m
+                        checkBits (seq { for v in Seq.cast<Quadratic> basis do yield v.A; yield v.B })
+                        Some (RadicalBasis scaled, Array.append trace.Steps readings.Steps, Array.append trace.Warnings readings.Warnings))
             with :? AggregateException as e ->
                 let inner = e.Flatten().InnerExceptions
                 let first = inner |> Seq.tryFind (fun x -> x :? OperationCanceledException) |> Option.defaultValue inner[0]
                 Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw()
                 [||]
         token.ThrowIfCancellationRequested()
-        let byText = Collections.Generic.Dictionary<string, Basis>()
+        let bases = Array.zeroCreate<Basis> spectrum.Values.Length
+        let spaceSteps = Array.zeroCreate<CalculationStep[]> spectrum.Values.Length
+        let stepWarnings = ResizeArray<string>()
         let spaces =
             spectrum.Values |> Array.mapi (fun i (value, algebraic) ->
-                let basis =
-                    match own[i], value with
-                    | Some b, _ -> b
-                    | None, RadicalValue q ->
-                        match byText[valueText (RadicalValue (Radical.conjugate q))] with
-                        | RadicalBasis other -> RadicalBasis (Array2D.map Radical.conjugate other)
+                let basis, steps =
+                    match own[i], conjugateOf i with
+                    | Some (b, steps, warnings), _ ->
+                        stepWarnings.AddRange warnings
+                        // Elimination's own "Start" repeats the snapshot A − λI.
+                        b, steps |> Array.filter (fun s -> not (s.Kind = StepKind.Text && s.Description = "Start"))
+                    | None, Some j ->
+                        match bases[j] with
+                        | RadicalBasis other ->
+                            let b = Array2D.map Radical.conjugate other
+                            let trace = Trace(Radical.field (match value with RadicalValue q -> q.D | _ -> BigInteger.One), showSteps, token)
+                            trace.RecordDetail($"E{i + 1} is the conjugate of E{j + 1}", b, StepKind.ReadBasis, 0, 0, null, 0,
+                                               { StepDetail.Empty with Reading = "conjugate"; Space = $"E{i + 1}"; FreeIndex = j + 1 })
+                            stepWarnings.AddRange trace.Warnings
+                            RadicalBasis b, trace.Steps
                         | RationalBasis _ -> invalidOp "Internal check failed: the basis of a conjugate."
-                    | None, RationalValue _ -> invalidOp "Internal check failed: a rational basis."
-                byText[valueText value] <- basis
+                    | None, None -> invalidOp "Internal check failed: an eigenspace."
+                bases[i] <- basis
+                spaceSteps[i] <- steps
                 let geometric = columns basis
                 assertion (geometric >= 1 && geometric <= algebraic) "1 <= geo <= alg"
                 value, algebraic, basis)
@@ -452,16 +599,42 @@ module internal Eigen =
             if diagonalizable then warnings.Add "P and D are not shown: some eigenvalues have no exact form."
             if spectrum.Unresolved |> Array.exists (fun u -> u.Multiplicity > 1) then
                 warnings.Add "Some factors q(λ) divide p(λ) more than once; λ≈ lists each of their roots once."
-        { Spectrum = spectrum; Spaces = spaces; Diagonalizable = diagonalizable; AllReal = allReal; Warnings = warnings.ToArray() }
+        { Spectrum = spectrum; Spaces = spaces; Diagonalizable = diagonalizable; AllReal = allReal; Warnings = warnings.ToArray()
+          SpaceSteps = spaceSteps; StepWarnings = stepWarnings.ToArray() }
 
-    /// Exact eigen as a calculation: decompose, then the outputs of D7 as text.
-    let exactEigen (request: CalculationRequest) (token: CancellationToken) =
+    let decompose integerBasis token x = decomposeWith Poly.bitLimit floatEigenvalues false integerBasis token x
+
+    /// An approximation with only the digits its proven error bound supports: each part (real, imaginary) gets
+    /// ⌊log₁₀(|part| / error)⌋ significant digits, at most limit and at least 1; roundTrip when the bound allows
+    /// all 17. Returns the text and whether digits were dropped (fewer than limit).
+    let private provenText (limit: int) roundTrip (z: Complex) (error: float) =
+        let digits (part: float) =
+            if error = 0.0 then 17
+            elif Double.IsFinite error && part <> 0.0 then int (Math.Floor(Math.Log10(abs part / error)))
+            else 0
+        let mutable dropped = false
+        let show (part: float) =
+            let k = digits part
+            if k < limit then dropped <- true
+            if roundTrip && k >= 17 then Limits.roundTrip (part + 0.0)
+            else (part + 0.0).ToString($"G{max 1 (min k limit)}", Globalization.CultureInfo.InvariantCulture)
+        let text =
+            if abs z.Imaginary <= 1e-12 * (1.0 + abs z.Real) then "≈" + show z.Real
+            else
+                let real = show z.Real
+                let imaginary = show (abs z.Imaginary)
+                $"""≈{real}{(if z.Imaginary >= 0.0 then "+" else "-")}{imaginary}i"""
+        text, dropped
+
+    /// exactEigen with the eigenspace bit limit and the source of approximations (see decomposeWith).
+    let exactEigenWith spaceLimit approximate (request: CalculationRequest) (token: CancellationToken) =
         let x = Expression.readExact "A" token request.A
         Limits.square (x.GetLength 0) (x.GetLength 1)
         let n = x.GetLength 0
         if n > eigenOrder then Limits.fail $"Exact eigenvalues support at most {eigenOrder} × {eigenOrder} matrices."
-        let result = decompose request.IntegerBasis token x
+        let result = decomposeWith spaceLimit approximate request.ShowSteps request.IntegerBasis token x
         let spectrum, spaces, diagonalizable = result.Spectrum, result.Spaces, result.Diagonalizable
+        let warnings = ResizeArray<string>(result.Warnings)
         let status =
             if not diagonalizable then "not-diagonalizable"
             elif result.AllReal then "diagonalizable"
@@ -484,23 +657,85 @@ module internal Eigen =
             spectrum.Unresolved |> Array.iteri (fun i u ->
                 let coefficients = u.Factor |> Array.map string
                 outputs.Add(ResultMatrix($"q{i + 1}(λ)", [| coefficients |], [| coefficients |], false)))
-            let roots = spectrum.Unresolved |> Array.collect (fun u -> u.Roots) |> Array.sortWith compareApproximations
+            // λ≈: each root with only the digits its proven bound supports (certify), in the order of D11.
+            let roots =
+                spectrum.Unresolved |> Array.collect (fun u -> Array.zip u.Roots u.Errors)
+                |> Array.sortWith (fun (a, _) (b, _) -> compareApproximations a b)
             if roots.Length > 0 then
-                let cells = roots |> Seq.map (approximationText Limits.roundTrip) |> column
-                let display = roots |> Seq.map (approximationText (Limits.display request.Precision)) |> column
-                outputs.Add(ResultMatrix("λ≈", cells, display, false))
+                let cells = roots |> Array.map (fun (z, e) -> fst (provenText 17 true z e))
+                let shown = roots |> Array.map (fun (z, e) -> provenText request.Precision false z e)
+                outputs.Add(ResultMatrix("λ≈", column cells, column (Array.map fst shown), false))
+                if roots |> Array.exists (fun (_, e) -> not (Double.IsFinite e)) then
+                    warnings.Add "Some approximations λ≈ could not be confirmed; treat them as rough estimates."
+                elif shown |> Array.exists snd then
+                    warnings.Add "Some approximations λ≈ are shown with fewer digits: only those digits are proven."
+            if spectrum.Unresolved |> Array.exists (fun u -> u.Roots.Length <> u.Factor.Length - 1) then
+                warnings.Add "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out."
+        let tail = EigenSteps.textTrace request.ShowSteps token
         if diagonalizable && spectrum.Unresolved.Length = 0 then
             // P: the eigenspace bases side by side in the order of λ; D: each λ repeated alg times. AP = PD holds
-            // column by column (checked above, each column in its own field).
+            // column by column (checked in decompose, each column in its own field).
             let pColumns = spaces |> Array.collect (fun (_, _, basis) ->
                 let cells = cellTexts basis
                 Array.init (cells.GetLength 1) (fun j -> Array.init n (fun r -> cells[r,j])))
             let diagonal = spaces |> Array.collect (fun (v, a, _) -> Array.create a (valueText v))
             assertion (pColumns.Length = n && diagonal.Length = n) "P and D are n × n"
             let rational = spaces |> Array.forall (fun (_, _, b) -> match b with RationalBasis _ -> true | _ -> false)
-            outputs.Add(textOutput "P" (Array.init n (fun r -> Array.init n (fun c -> pColumns[c][r]))) rational)
-            outputs.Add(textOutput "D" (Array.init n (fun r -> Array.init n (fun c -> if r = c then diagonal[r] else "0"))) rational)
-        CalculationResult(outputs.ToArray(), [||], status, Nullable(), result.Warnings)
+            let pCells = Array2D.init n n (fun r c -> pColumns[c][r])
+            let dCells = Array2D.init n n (fun r c -> if r = c then diagonal[r] else "0")
+            outputs.Add(textOutput "P" (jagged pCells) rational)
+            outputs.Add(textOutput "D" (jagged dCells) rational)
+            if request.ShowSteps && n * n <= EigenSteps.cellLimit then
+                // AP and PD, each column in the field of its λ.
+                let products =
+                    spaces |> Array.collect (fun (value, _, basis) ->
+                        match value, basis with
+                        | RationalValue lambda, RationalBasis b ->
+                            Array.init (b.GetLength 1) (fun j ->
+                                Array.init n (fun i ->
+                                    let mutable sum = Rational.Zero
+                                    for k in 0 .. n - 1 do sum <- Rational.Add(sum, Rational.Multiply(x[i,k], b[k,j]))
+                                    string sum),
+                                Array.init n (fun i -> string (Rational.Multiply(lambda, b[i,j]))))
+                        | RadicalValue lambda, RadicalBasis b ->
+                            Array.init (b.GetLength 1) (fun j ->
+                                Array.init n (fun i ->
+                                    let mutable sum = Radical.ofRational lambda.D Rational.Zero
+                                    for k in 0 .. n - 1 do sum <- Radical.add sum (Radical.multiply (Radical.ofRational lambda.D x[i,k]) b[k,j])
+                                    Radical.format sum),
+                                Array.init n (fun i -> Radical.format (Radical.multiply lambda b[i,j])))
+                        | _ -> invalidOp "Internal check failed: a basis in the wrong field.")
+                let ap = Array2D.init n n (fun r c -> (fst products[c])[r])
+                let pd = Array2D.init n n (fun r c -> (snd products[c])[r])
+                assertion (ap = pd) "AP = PD"
+                EigenSteps.diagonalization tail pCells dCells ap pd
+        let steps, allWarnings =
+            if not request.ShowSteps then [||], warnings.ToArray()
+            else
+                // The head: det(λI − A), then its factorization.
+                let head = EigenSteps.textTrace true token
+                EigenSteps.characteristic head x spectrum.Polynomial
+                let factors = EigenSteps.textTrace true token
+                let roots = [ for v, m in spectrum.Values do match v with RationalValue r -> yield r, m | _ -> () ]
+                // Each quadratic factor once, from the first of its pair: λ² − 2aλ + (a² − d·b²).
+                let quadratics =
+                    [ for i, (v, m) in Array.indexed spectrum.Values do
+                        match v with
+                        | RadicalValue q ->
+                            let conjugate = valueText (RadicalValue (Radical.conjugate q))
+                            if not (spectrum.Values[.. i - 1] |> Array.exists (fun (w, _) -> valueText w = conjugate)) then
+                                let two = Rational.Create(2I, BigInteger.One)
+                                let norm = Rational.Subtract(Rational.Multiply(q.A, q.A),
+                                                             Rational.Multiply(Rational.Multiply(q.B, q.B), Rational.Create(q.D, BigInteger.One)))
+                                yield [| Rational.One; Rational.Subtract(Rational.Zero, Rational.Multiply(two, q.A)); norm |], Radical.formatPair q, m
+                        | RationalValue _ -> () ]
+                let unsplit = [ for u in spectrum.Unresolved -> u.Factor, u.Multiplicity ]
+                EigenSteps.factorization factors spectrum.Polynomial roots quadratics unsplit
+                EigenSteps.assemble (Array.append head.Steps factors.Steps) result.SpaceSteps tail.Steps
+                                    (Seq.concat [ warnings :> seq<string>; head.Warnings; factors.Warnings; result.StepWarnings; tail.Warnings ])
+        CalculationResult(outputs.ToArray(), steps, status, Nullable(), allWarnings)
+
+    let exactEigen request token = exactEigenWith Poly.bitLimit floatEigenvalues request token
 
     let run (request: CalculationRequest) (token: CancellationToken) =
         match request.Operation, request.Mode with
@@ -509,7 +744,9 @@ module internal Eigen =
             orderCheck x
             let coefficients, _, _ = exactCharacteristic token x
             let text = coefficients |> Array.map (fun c -> c.ToString())
-            CalculationResult([| polynomialOutput text text |], [||], "", Nullable(), [||])
+            let trace = EigenSteps.textTrace request.ShowSteps token
+            if request.ShowSteps then EigenSteps.characteristic trace x coefficients
+            CalculationResult([| polynomialOutput text text |], trace.Steps, "", Nullable(), trace.Warnings)
         | "char-poly", ArithmeticMode.Float ->
             let x = Expression.readFloat "A" token request.A
             orderCheck x
@@ -529,7 +766,12 @@ module internal Eigen =
                     [| "Floating-point characteristic polynomial coefficients are unreliable for large or ill-conditioned matrices." |]
                 else [||]
             let reported = if Double.IsFinite residual then Nullable(residual) else Nullable()
-            CalculationResult([| polynomialOutput cells display |], [||], "", reported, warnings)
+            let trace = EigenSteps.textTrace request.ShowSteps token
+            if request.ShowSteps then
+                let n = x.GetLength 0
+                let tr = Seq.sum (seq { for i in 0 .. n - 1 -> x[i,i] })
+                EigenSteps.characteristicFloat trace (Limits.display request.Precision) x c tr (DenseMatrix.OfArray(x).Determinant())
+            CalculationResult([| polynomialOutput cells display |], trace.Steps, "", reported, Array.append warnings trace.Warnings)
         | "eigen", ArithmeticMode.Exact -> exactEigen request token
         // Floating-point eigen is exactly as in v0.5.0 (D8).
         | "eigen", _ -> Numeric.run request token

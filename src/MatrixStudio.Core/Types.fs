@@ -64,6 +64,19 @@ type StepKind =
     /// Cramer's rule: Reading "determinant" (A and Value = det(A)), "column" (A_Column, A with column Column
     /// replaced by b, and Value = det(A_Column)) or "solution" (x_i = det(A_i)/det(A)) (v0.5.0).
     | ReplaceColumn = 8
+    /// det(λI − A) (v0.6.0): Reading "matrix" (the snapshot λI − A), "term" (a₁ⱼ·C₁ⱼ with Column j: Element the
+    /// entry, Minor and Value coefficient lists, Terminal the 2 × 2 minor p, q, r, s for n = 3), "polynomial"
+    /// (Value: the coefficients of p(λ)), "trace" / "determinant" (Value: tr(A) = −c₁ / det(A) = (−1)ⁿcₙ, Column
+    /// n), "factored" (Value: p(λ); Terminal: each factor's coefficients followed by its multiplicity).
+    | CharPolyTerm = 9
+    /// Division by λ − r (v0.6.0): Value (and Factor) r, Minor the dividend's coefficients, Element the quotient's;
+    /// the snapshot is the table of coefficients, products and sums.
+    | SyntheticDivision = 10
+    /// The roots of a quadratic factor (v0.6.0): Minor its coefficients 1, b, c; Value Δ = b² − 4c; Element the
+    /// pair, "(1±√5)/2".
+    | QuadraticRoots = 11
+    /// Diagonalization (v0.6.0): Reading "P", "D", "AP" or "PD" (AP = PD), the matrix as the snapshot.
+    | Diagonalize = 12
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.
@@ -102,7 +115,9 @@ type CalculationStep internal (description: string, snapshot: ResultMatrix, kind
     [<JsonIgnore>]
     member _.SplitColumn = split
     /// ReadBasis: what is read — "pivot-columns", "nonzero-rows", "free-variable", "zero-space", "integer",
-    /// "independent", "dependent", "in-span", "not-in-span", "extend-basis", "coordinates", "change-of-basis".
+    /// "independent", "dependent", "in-span", "not-in-span", "extend-basis", "coordinates", "change-of-basis";
+    /// v0.6.0 eigenspaces (Space "E1" …, FreeIndex the number of λ): "shift" (A − λI, Value λ), "rref", "conjugate"
+    /// (the conjugate of the eigenspace numbered FreeIndex).
     /// ReplaceColumn: "determinant", "column" or "solution". Null otherwise.
     [<JsonIgnore>]
     member _.Reading = detail.Reading

@@ -1,0 +1,223 @@
+namespace MatrixStudio.Core
+
+open System
+open System.Numerics
+open System.Threading
+
+/// The shown steps of char-poly and exact eigen (v0.6.0 stage 4, report 2.5). Their snapshots hold text cells
+/// (the entries λ − aᵢᵢ of λI − A, radicals), so they are recorded on a trace of strings; the structured fields of
+/// the new kinds hold cells and coefficient lists ("1 -4 3", highest power first), from which LatexFormat and the
+/// GUI write the formulas. Descriptions are for TXT reports only.
+module internal EigenSteps =
+    /// The step limits of Trace (Types.fs), shared by every part of one calculation.
+    let cellLimit = 256
+    let snapshotLimit = 150
+    let limitWarning = "Step limit reached (256 cells per snapshot, 150 snapshots)."
+
+    /// Text cells recorded as they are: a trace for snapshots that are not one field's numbers.
+    let private textField : Field<string> =
+        let none _ _ : string = raise (InvalidOperationException("Internal check failed: arithmetic on step text."))
+        { Zero = "0"; One = "1"; Add = none; Subtract = none; Multiply = none; Divide = none
+          Score = (fun _ -> 0.0); Format = id; Pretty = id }
+
+    let textTrace enabled (token: CancellationToken) = Trace(textField, enabled, token)
+
+    let private detail reading = { StepDetail.Empty with Reading = reading }
+
+    /// "1 -4 3": the coefficients as cells, highest power first (the structured value of a polynomial).
+    let coefficientsText (p: Rational[]) = p |> Array.map string |> String.concat " "
+
+    /// A polynomial in λ as Core text: "λ^3-6λ^2+11λ-6", "-λ+1/2", "(1/2)λ^2-λ", "0". A non-constant term's
+    /// fraction coefficient is in parentheses, so "(1/2)λ" never reads as 1/(2λ).
+    let polynomialText (p: Rational[]) =
+        let d = p.Length - 1
+        let terms =
+            [ for i in 0 .. d do
+                let c = p[i]
+                if not c.IsZero then
+                    let power = d - i
+                    let negative = c.Numerator.Sign < 0
+                    let magnitude = if negative then Rational.Subtract(Rational.Zero, c) else c
+                    let coefficient =
+                        if power = 0 then string magnitude
+                        elif magnitude.Numerator.IsOne && magnitude.Denominator.IsOne then ""
+                        elif magnitude.Denominator.IsOne then string magnitude
+                        else $"({magnitude})"
+                    let variable = if power = 0 then "" elif power = 1 then "λ" else $"λ^{power}"
+                    yield negative, coefficient + variable ]
+        match terms with
+        | [] -> "0"
+        | (negative, first) :: rest ->
+            (if negative then "-" else "") + first
+            + (rest |> List.map (fun (n, t) -> (if n then "-" else "+") + t) |> String.concat "")
+
+    /// "(λ-2)^2(λ^2-4λ+2)", "λ^2(λ-1)": monic factors with their multiplicities; λ itself without parentheses.
+    let factoredText (factors: (Rational[] * int) list) =
+        factors
+        |> List.map (fun (q, m) ->
+            let isLambda = q.Length = 2 && q[1].IsZero
+            let body = if isLambda then "λ" else $"({polynomialText q})"
+            if m = 1 then body else $"{body}^{m}")
+        |> String.concat ""
+
+    /// λI − A as text cells: λ − aᵢᵢ on the diagonal ("λ-2", "λ+1/2", "λ"), −aᵢⱼ elsewhere.
+    let shiftCells (x: Rational[,]) =
+        let n = x.GetLength 0
+        Array2D.init n n (fun i j -> polynomialText (Poly.entry x i j))
+
+    /// λI − A in floating point, with the display precision.
+    let shiftCellsFloat (display: double -> string) (x: double[,]) =
+        let n = x.GetLength 0
+        Array2D.init n n (fun i j ->
+            let a = x[i,j] + 0.0
+            if i <> j then display (-a + 0.0)
+            elif a = 0.0 then "λ"
+            elif a > 0.0 then "λ-" + display a
+            else "λ+" + display (-a))
+
+    let private row (cells: string[]) = Array2D.init 1 cells.Length (fun _ j -> cells[j])
+
+    let private one (cell: string) = Array2D.create 1 1 cell
+
+    /// det of the submatrix of λI − A on the given rows and columns, by cofactor expansion (orders 1 to 3 only).
+    let rec private minorDeterminant (x: Rational[,]) (rows: int list) (columns: int list) =
+        match rows with
+        | [] -> [| Rational.One |]
+        | r :: rest ->
+            columns |> List.mapi (fun k c ->
+                let term = Poly.multiply (Poly.entry x r c) (minorDeterminant x rest (List.filter ((<>) c) columns))
+                if k % 2 = 0 then term else Poly.scale (Rational.Create(BigInteger.MinusOne, BigInteger.One)) term)
+            |> List.fold Poly.add [| Rational.Zero |]
+
+    /// The steps of det(λI − A) (decision D4): the snapshot λI − A; for n = 2 and 3 the cofactor expansion along
+    /// the first row with every minor written out (a 2 × 2 minor as p·s − q·r), for n = 4 one level (four 3 × 3
+    /// minors given as polynomials); then p(λ) and the two checks tr(A) = −c₁ and det(A) = (−1)ⁿcₙ.
+    let characteristic (trace: Trace<string>) (x: Rational[,]) (coefficients: Rational[]) =
+        let n = x.GetLength 0
+        let cells = shiftCells x
+        trace.RecordDetail("λI − A", cells, StepKind.CharPolyTerm, 0, 0, null, 0, detail "matrix")
+        if n >= 2 && n <= 4 then
+            let rest = [ 1 .. n - 1 ]
+            for j in 0 .. n - 1 do
+                if trace.CanRecord then
+                    let columns = [ 0 .. n - 1 ] |> List.filter ((<>) j)
+                    let element = Poly.entry x 0 j
+                    let minor = minorDeterminant x rest columns
+                    let sign = if j % 2 = 0 then BigInteger.One else BigInteger.MinusOne
+                    let term = Poly.scale (Rational.Create(sign, BigInteger.One)) (Poly.multiply element minor)
+                    let snapshot = Array2D.init (n - 1) (n - 1) (fun r c -> cells[r + 1, (List.item c columns)])
+                    let terminal = if n = 3 then [| snapshot[0,0]; snapshot[0,1]; snapshot[1,0]; snapshot[1,1] |] else null
+                    let signText = if sign.IsOne then "+" else "−"
+                    trace.RecordDetail(
+                        $"a1{j + 1}·C1{j + 1} = ({polynomialText element})·({signText}1)·({polynomialText minor}) = {polynomialText term}",
+                        snapshot, StepKind.CharPolyTerm, 1, j + 1, null, 0,
+                        { detail "term" with Element = polynomialText element; Minor = coefficientsText minor
+                                             Value = coefficientsText term; Depth = 1; Terminal = terminal })
+        trace.RecordDetail($"p(λ) = {polynomialText coefficients}", row (coefficients |> Array.map string), StepKind.CharPolyTerm,
+                           0, 0, null, 0, { detail "polynomial" with Value = coefficientsText coefficients })
+        let mutable tr = Rational.Zero
+        for i in 0 .. n - 1 do tr <- Rational.Add(tr, x[i,i])
+        let det = if n % 2 = 0 then coefficients[n] else Rational.Subtract(Rational.Zero, coefficients[n])
+        trace.RecordDetail($"tr(A) = {tr} = −c1", one (string tr), StepKind.CharPolyTerm, 0, 0, null, 0,
+                           { detail "trace" with Value = string tr })
+        trace.RecordDetail($"det(A) = {det} = (−1)^{n}·c{n}", one (string det), StepKind.CharPolyTerm, 0, n, null, 0,
+                           { detail "determinant" with Value = string det })
+
+    /// The floating-point steps: λI − A, p(λ) and the two checks (no expansion: its terms would be rounded).
+    let characteristicFloat (trace: Trace<string>) (display: double -> string) (x: double[,]) (coefficients: double[])
+                            (tr: double) (det: double) =
+        let n = x.GetLength 0
+        trace.RecordDetail("λI − A", shiftCellsFloat display x, StepKind.CharPolyTerm, 0, 0, null, 0, detail "matrix")
+        let cells = coefficients |> Array.map (fun c -> display (c + 0.0))
+        trace.RecordDetail($"""p(λ): {String.Join(" ", cells)}""", row cells, StepKind.CharPolyTerm, 0, 0, null, 0,
+                           { detail "polynomial" with Value = String.Join(" ", cells) })
+        trace.RecordDetail($"tr(A) = {display (tr + 0.0)} = −c1", one (display (tr + 0.0)), StepKind.CharPolyTerm, 0, 0, null, 0,
+                           { detail "trace" with Value = display (tr + 0.0) })
+        trace.RecordDetail($"det(A) = {display (det + 0.0)} = (−1)^{n}·c{n}", one (display (det + 0.0)), StepKind.CharPolyTerm,
+                           0, n, null, 0, { detail "determinant" with Value = display (det + 0.0) })
+
+    /// The factorization of p(λ): one synthetic division per rational root and per multiplicity (snapshot: the
+    /// coefficients, the products and the sums, whose last is the remainder 0), the roots of each quadratic factor
+    /// (Δ and the formula, its pair as "(1±√5)/2"), then p(λ) as a product.
+    let factorization (trace: Trace<string>) (p: Rational[]) (roots: (Rational * int) list)
+                      (quadratics: (Rational[] * string * int) list) (unsplit: (Rational[] * int) list) =
+        let mutable rest = p
+        for r, m in roots do
+            for _ in 1 .. m do
+                let d = rest.Length - 1
+                let sums = Array.create (d + 1) Rational.Zero
+                let products = Array.create (d + 1) Rational.Zero
+                sums[0] <- rest[0]
+                for k in 1 .. d do
+                    products[k] <- Rational.Multiply(r, sums[k - 1])
+                    sums[k] <- Rational.Add(rest[k], products[k])
+                if not sums[d].IsZero then raise (InvalidOperationException("Internal check failed: a root divides p(λ)."))
+                let quotient = sums[.. d - 1]
+                do
+                    let table = Array2D.init 3 (d + 1) (fun i k -> string (match i with 0 -> rest[k] | 1 -> products[k] | _ -> sums[k]))
+                    let linear = polynomialText [| Rational.One; Rational.Subtract(Rational.Zero, r) |]
+                    trace.RecordDetail($"λ = {r}: {polynomialText rest} = ({linear})({polynomialText quotient})", table,
+                                       StepKind.SyntheticDivision, 0, 0, string r, 0,
+                                       { detail "root" with Value = string r; Minor = coefficientsText rest; Element = coefficientsText quotient })
+                rest <- quotient
+        for q, pair, _ in quadratics do
+            let delta = Rational.Subtract(Rational.Multiply(q[1], q[1]), Rational.Multiply(Rational.Create(4I, BigInteger.One), q[2]))
+            trace.RecordDetail($"{polynomialText q} = 0: Δ = {delta}, λ = {pair}", row (q |> Array.map string), StepKind.QuadraticRoots,
+                               0, 0, null, 0, { detail "quadratic" with Minor = coefficientsText q; Value = string delta; Element = pair })
+        let factors =
+            [ for r, m in roots -> [| Rational.One; Rational.Subtract(Rational.Zero, r) |], m ]
+            @ [ for q, _, m in quadratics -> q, m ]
+            @ unsplit
+        let terminal = factors |> List.collect (fun (q, m) -> [ coefficientsText q; string m ]) |> Array.ofList
+        trace.RecordDetail($"p(λ) = {factoredText factors}", row (p |> Array.map string), StepKind.CharPolyTerm, 0, 0, null, 0,
+                           { detail "factored" with Value = coefficientsText p; Terminal = terminal })
+
+    /// P, D, AP and PD (AP = PD, checked column by column in each field before).
+    let diagonalization (trace: Trace<string>) (p: string[,]) (d: string[,]) (ap: string[,]) (pd: string[,]) =
+        trace.RecordDetail("P: the eigenvectors as columns, in the order of λ", p, StepKind.Diagonalize, 0, 0, null, 0, detail "P")
+        trace.RecordDetail("D: the eigenvalues in the same order", d, StepKind.Diagonalize, 0, 0, null, 0, detail "D")
+        trace.RecordDetail("AP", ap, StepKind.Diagonalize, 0, 0, null, 0, detail "AP")
+        trace.RecordDetail("PD = AP", pd, StepKind.Diagonalize, 0, 0, null, 0, detail "PD")
+
+    let private isReading (step: CalculationStep) =
+        step.Kind = StepKind.ReadBasis && step.Reading <> "shift" && step.Reading <> "rref"
+
+    let private isRref (step: CalculationStep) = step.Kind = StepKind.ReadBasis && step.Reading = "rref"
+
+    /// One calculation's steps from its parts, within 150 snapshots: the head (p(λ) and its factorization) and
+    /// the tail (P, D, AP, PD) whole; the eigenspaces share what is left in the order of λ, each at most
+    /// (left over)/(eigenspaces still to come), so a long elimination cannot crowd out the later ones, and what
+    /// one does not use goes to the next. An eigenspace that fits shows every row operation (its separate RREF
+    /// snapshot, the same as the last one, is dropped); one over its share keeps A − λI, the RREF and its reading
+    /// of the basis, then as many of these as fit. Any cut adds the step-limit warning.
+    let assemble (head: CalculationStep[]) (spaces: CalculationStep[][]) (tail: CalculationStep[]) (warnings: string seq) =
+        let mutable cut = false
+        let take (k: int) (steps: CalculationStep[]) =
+            if steps.Length > k then
+                cut <- true
+                steps[.. k - 1]
+            else steps
+        let head = take snapshotLimit head
+        let tail = take (snapshotLimit - head.Length) tail
+        let mutable left = snapshotLimit - head.Length - tail.Length
+        let shown =
+            spaces |> Array.mapi (fun i steps ->
+                let share = left / (spaces.Length - i)
+                let whole = steps |> Array.filter (isRref >> not)
+                // A trace that stopped at its own 150 snapshots did not show every row operation.
+                let complete = not (steps |> Array.exists isRref) || whole.Length < snapshotLimit
+                let kept =
+                    if whole.Length <= share && complete then whole
+                    else
+                        cut <- true
+                        let shift = steps |> Array.filter (fun s -> s.Reading = "shift" && s.Kind = StepKind.ReadBasis)
+                        let rref = steps |> Array.filter isRref
+                        let readings = steps |> Array.filter isReading
+                        Array.concat [ shift; rref; readings ] |> fun s -> if s.Length > share then s[.. share - 1] else s
+                left <- left - kept.Length
+                kept)
+        let all = Array.concat [ [| head |]; shown; [| tail |] ]
+        let messages = ResizeArray<string>()
+        for w in warnings do if not (messages.Contains w) then messages.Add w
+        if cut && not (messages.Contains limitWarning) then messages.Add limitWarning
+        Array.concat all, messages.ToArray()

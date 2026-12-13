@@ -54,6 +54,13 @@ type LatexFormat private () =
     static let fraction = Regex(@"^([+-]?)([0-9]+)/([+-]?)([0-9]+)$", options)
     static let periodic = Regex(@"^([+-]?)([0-9]+)\.([0-9]*)\(([0-9]+)\)$", options)
     static let complex = Regex($"^({number})([+-])({unsigned})i$", options)
+    // v0.6.0 radicals as Radical.format writes them: "(1+√5)/2", "2-√2", "-√3/3", "±i", "(1-i√3)/2", "2i√3".
+    static let root = @"([0-9]*)(?:√([0-9]+)|i(?:√([0-9]+))?)"
+    static let radicalParenthesized = Regex($@"^\((-?[0-9]+)([+\-±]){root}\)/([0-9]+)$", options)
+    static let radicalWithInteger = Regex($@"^(-?[0-9]+)([+\-±]){root}$", options)
+    static let radicalAlone = Regex($@"^([\-±]?){root}(?:/([0-9]+))?$", options)
+    // λ − c as Core writes the diagonal of λI − A: "λ", "λ-2", "λ+1/2", "λ-2.5".
+    static let linear = Regex(@"^λ(?:([+-])([^+\-].*))?$", options)
     static let operations = Collections.Generic.HashSet<string>(MatrixEngine.Operations, StringComparer.Ordinal)
 
     /// The LaTeX of each output name Core writes (besides "result", which has none), and the start of its comment
@@ -67,8 +74,12 @@ type LatexFormat private () =
                "λ", ("\\lambda", None)
                "P", ("P", None); "L", ("L", None); "U", ("U", None); "Q", ("Q", None); "R", ("R", None)
                "V", ("V", None); "A", ("A", None); "B", ("B", None)
-               // v0.6.0 characteristic polynomial (stage 1: its coefficients as a row; stage 4 writes the polynomial).
-               "p(λ)", ("p(\\lambda)", Some "p(\\lambda): coefficients of det(\\lambda I - A), highest power first, ")
+               // v0.6.0 characteristic polynomial and exact eigen (written as polynomials: see polynomialOutput).
+               "p(λ)", ("p(\\lambda)", Some "p(\\lambda) = det(\\lambda I - A), ")
+               "alg", ("\\operatorname{alg}", Some "\\operatorname{alg}: algebraic multiplicities, ")
+               "geo", ("\\operatorname{geo}", Some "\\operatorname{geo}: geometric multiplicities, ")
+               "λ≈", ("\\tilde{\\lambda}", Some "\\tilde{\\lambda}: approximate roots of the factors q_k, ")
+               "D", ("D", None)
                // v0.5.0 subspaces and bases (report section 3).
                "rank", ("\\operatorname{rank}(A)", None)
                "nullity", ("\\operatorname{nullity}(A)", None)
@@ -90,6 +101,9 @@ type LatexFormat private () =
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
+    /// v0.6.0: the eigenspace E1 … E32 ("E_{\lambda_{1}}") and the unsplit factor q1(λ) … ("q_{1}(\lambda)").
+    static let eigenspaceName = Regex(@"^E([1-9][0-9]?)$", RegexOptions.CultureInvariant)
+    static let factorName = Regex(@"^q([1-9][0-9]?)\(λ\)$", RegexOptions.CultureInvariant)
 
     static let version =
         let v = typeof<LatexFormat>.Assembly.GetName().Version
@@ -139,6 +153,46 @@ type LatexFormat private () =
             $"{sign}{imaginary}{unit}"
         else $"{real} {m.Groups[2].Value} {imaginary}{unit}"
 
+    /// "√5" → "\sqrt{5}", "2i" → "2i", "i√3" → "i\sqrt{3}" (groups: coefficient, d, m of i√m).
+    static let rootLatex (m: Match) (first: int) =
+        let coefficient = m.Groups[first].Value
+        let d, im = m.Groups[first + 1], m.Groups[first + 2]
+        if d.Success then $"{coefficient}\\sqrt{{{d.Value}}}"
+        elif im.Success then $"{coefficient}i\\sqrt{{{im.Value}}}"
+        else coefficient + "i"
+
+    static let signLatex (sign: string) = match sign with "±" -> "\\pm" | s -> s
+
+    /// A radical cell: "(1+√5)/2" → "\frac{1 + \sqrt{5}}{2}", "-√3/3" → "-\frac{\sqrt{3}}{3}", "±i" → "\pm i".
+    static let radicalLatex (text: string) =
+        let denominator (g: Group) = if g.Success && g.Value.TrimStart('0') = "" then raise (notANumber ())
+        let m = radicalParenthesized.Match text
+        if m.Success then
+            denominator m.Groups[6]
+            Some $"\\frac{{{m.Groups[1].Value} {signLatex m.Groups[2].Value} {rootLatex m 3}}}{{{m.Groups[6].Value}}}"
+        else
+            let m = radicalWithInteger.Match text
+            if m.Success then Some $"{m.Groups[1].Value} {signLatex m.Groups[2].Value} {rootLatex m 3}"
+            else
+                let m = radicalAlone.Match text
+                if not m.Success then None
+                else
+                    denominator m.Groups[5]
+                    let sign = match m.Groups[1].Value with "" -> "" | "-" -> "-" | _ -> "\\pm "
+                    let r = rootLatex m 2
+                    Some (if m.Groups[5].Success then $"{sign}\\frac{{{r}}}{{{m.Groups[5].Value}}}" else sign + r)
+
+    /// The LaTeX name of an eigenspace or an unsplit factor, if the output is one.
+    static let eigenName (output: string) =
+        if isNull output then None
+        else
+            let e = eigenspaceName.Match output
+            if e.Success then Some ($"E_{{\\lambda_{{{e.Groups[1].Value}}}}}", $"E_{{\\lambda_{{{e.Groups[1].Value}}}}}: eigenspace basis, ")
+            else
+                let q = factorName.Match output
+                if q.Success then Some ($"q_{{{q.Groups[1].Value}}}(\\lambda)", $"q_{{{q.Groups[1].Value}}}(\\lambda): a factor of p(\\lambda) left unsplit, ")
+                else None
+
     /// The LaTeX name of an output and the start of its comment line ("result": no name, "result: ").
     static let name (output: string) =
         if output = "result" then None, "result: "
@@ -151,7 +205,10 @@ type LatexFormat private () =
             elif not (isNull entryMatch) && entryMatch.Success then
                 let latex = $"{entryMatch.Groups[1].Value}_{{{entryMatch.Groups[2].Value},{entryMatch.Groups[3].Value}}}"
                 Some latex, latex + ": "
-            else raise (ArgumentException("The output name has no LaTeX form."))
+            else
+                match eigenName output with
+                | Some (latex, comment) -> Some latex, comment
+                | None -> raise (ArgumentException("The output name has no LaTeX form."))
 
     static let modeText (mode: ArithmeticMode) =
         match mode with
@@ -212,10 +269,49 @@ type LatexFormat private () =
             let environment = if parentheses then "pmatrix" else "bmatrix"
             $"\\begin{{{environment}}}\n{body}\n\\end{{{environment}}}"
 
+    /// Whether a coefficient cell is zero ("0", "-0", "0/5", "0.0E+00").
+    static let isZeroCell (cell: string) =
+        let m = fraction.Match cell
+        if m.Success then m.Groups[2].Value.TrimStart('0') = ""
+        else decimal.IsMatch cell && (Double.Parse(cell, Globalization.CultureInfo.InvariantCulture) = 0.0)
+
+    /// A polynomial in λ from its coefficient cells, highest power first: "\lambda^{3} - 6\lambda^{2} + 11\lambda
+    /// - 6"; a coefficient 1 is left out, a fraction is \frac, one with a space (an exponent) in \left( \right).
+    static let polynomialLatex (cells: string array) repeating =
+        if isNull cells || cells.Length = 0 then raise (ArgumentException("The step has no value."))
+        let d = cells.Length - 1
+        let terms =
+            [ for i in 0 .. d do
+                let cell = if isNull cells[i] then raise (notANumber ()) else cells[i].Trim()
+                if not (isZeroCell cell) then
+                    let power = d - i
+                    let negative = cell.StartsWith('-')
+                    let magnitude = LatexFormat.Cell((if negative || cell.StartsWith('+') then cell.Substring 1 else cell), repeating)
+                    if magnitude.StartsWith('-') then raise (notANumber ())
+                    let variable = match power with 0 -> "" | 1 -> "\\lambda" | k -> $"\\lambda^{{{k}}}"
+                    let coefficient =
+                        if power = 0 then magnitude
+                        elif magnitude = "1" then ""
+                        elif magnitude.Contains(' ') then $"\\left({magnitude}\\right)"
+                        else magnitude
+                    yield negative, coefficient + variable ]
+        match terms with
+        | [] -> "0"
+        | (negative, first) :: rest ->
+            (if negative then "-" else "") + first
+            + (rest |> List.map (fun (n, t) -> (if n then " - " else " + ") + t) |> String.concat "")
+
+    /// p(λ) and q1(λ) … are written as polynomials, not as a row of coefficients.
+    static let isPolynomialOutput (name: string) = name = "p(λ)" || (not (isNull name) && factorName.IsMatch name)
+
     /// The comment line naming an output, then its LaTeX ("L = \begin{bmatrix} … \end{bmatrix}"). Full: no shortening.
     static let outputLinesWith full operation (output: ResultMatrix) (o: LatexOptions) =
         ArgumentNullException.ThrowIfNull output
-        if isScalar operation output then
+        if isPolynomialOutput output.Name && not (isNull output.Display) && output.Display.Length = 1 && not (isNull output.Display[0]) then
+            let label, commentLabel = name output.Name
+            let degree = output.Display[0].Length - 1
+            [ "% " + commentLabel + $"degree {degree}"; $"{label.Value} = {polynomialLatex output.Display[0] o.RepeatingDecimals}" ]
+        elif isScalar operation output then
             let value = LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals)
             // A named scalar (rank, nullity) among other outputs: "\operatorname{rank}(A) = 2". A scalar result alone
             // stays the bare number.
@@ -297,7 +393,22 @@ type LatexFormat private () =
                 elif decimal.IsMatch shown then decimalLatex shown
                 else
                     let m = complex.Match shown
-                    if m.Success then complexLatex m else raise (notANumber ())
+                    if m.Success then complexLatex m
+                    else
+                        match radicalLatex shown with
+                        | Some latex -> latex
+                        | None ->
+                            // v0.6.0: "≈1.3247" (λ≈) and λ − c (the diagonal of λI − A).
+                            if shown.StartsWith('≈') && shown.Length > 1 && shown[1] <> '≈' then
+                                "\\approx " + LatexFormat.Cell(shown.Substring 1, false)
+                            else
+                                let m = linear.Match shown
+                                if not m.Success then raise (notANumber ())
+                                elif not m.Groups[1].Success then "\\lambda"
+                                else
+                                    let constant = LatexFormat.Cell(m.Groups[2].Value, repeating)
+                                    let constant = if constant.Contains(' ') then $"\\left({constant}\\right)" else constant
+                                    $"\\lambda {m.Groups[1].Value} {constant}"
 
     /// A matrix as one amsmath environment, shortened beyond options.MaxRows × options.MaxColumns: the first
     /// MaxColumns − 2 columns, \cdots, the last column; the first MaxRows − 2 rows, a row of \vdots, the last row;
@@ -337,7 +448,11 @@ type LatexFormat private () =
         | StepKind.ReadBasis
         | StepKind.CofactorCell
         | StepKind.CofactorTerm
-        | StepKind.ReplaceColumn -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.ReplaceColumn
+        | StepKind.CharPolyTerm
+        | StepKind.SyntheticDivision
+        | StepKind.QuadraticRoots
+        | StepKind.Diagonalize -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -348,7 +463,11 @@ type LatexFormat private () =
         | StepKind.ReadBasis
         | StepKind.CofactorCell
         | StepKind.CofactorTerm
-        | StepKind.ReplaceColumn -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.ReplaceColumn
+        | StepKind.CharPolyTerm
+        | StepKind.SyntheticDivision
+        | StepKind.QuadraticRoots
+        | StepKind.Diagonalize -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -366,8 +485,16 @@ type LatexFormat private () =
             values |> Array.map index |> String.concat ", "
         let space () =
             let found, entry = if isNull step.Space then false, (null, None) else outputNames.TryGetValue step.Space
-            if not found then raise (ArgumentException("Unknown step space."))
-            fst entry
+            if found then fst entry
+            else
+                match eigenName step.Space with
+                | Some (latex, _) when eigenspaceName.IsMatch step.Space -> latex
+                | _ -> raise (ArgumentException("Unknown step space."))
+        /// A coefficient list "1 -4 3" (a v0.6.0 structured value) as a polynomial in λ.
+        let polynomial (text: string) =
+            if isNull text then raise (ArgumentException("The step has no value."))
+            polynomialLatex (text.Split(' ')) repeating
+        let parenthesized (latex: string) = if latex.Contains(' ') || latex.StartsWith('-') then $"\\left({latex}\\right)" else latex
         /// x_{2} = 1, x_{4} = 0: the free variables, the one numbered FreeIndex set to 1, one formula each.
         let settings variable =
             let free = step.FreeColumns
@@ -421,6 +548,15 @@ type LatexFormat private () =
                 given @ [ Formula (string (k + 1)); Words "to"; Formula (string (k + n)); Words "are"
                           Formula $"\\mathbf{{e}}_{{1}}, \\ldots, \\mathbf{{e}}_{{{n}}}"; Words "; pivot columns"
                           Formula (numbers step.Pivots); Formula "\\Rightarrow"; added ]
+            | "shift" ->
+                let k = index step.FreeIndex
+                [ Formula (space ()); Words ":"; Formula $"A - \\lambda_{{{k}}} I"; Words ","
+                  Formula $"\\lambda_{{{k}}} = {cell step.Value}" ]
+            | "rref" ->
+                [ Formula (space ()); Words ":"; Formula $"\\operatorname{{RREF}}(A - \\lambda_{{{index step.FreeIndex}}} I)" ]
+            | "conjugate" ->
+                let other = $"E_{{\\lambda_{{{index step.FreeIndex}}}}}"
+                [ Formula (space ()); Formula $"= \\overline{{{other}}}"; Words "(conjugate entries)" ]
             | "coordinates" -> [ Words "Last column of the RREF"; Formula ("\\Rightarrow " + space ()) ]
             | "change-of-basis" ->
                 [ Formula "\\operatorname{RREF}([C \\mid B])"; Formula "= [I \\mid P]"; Formula ("\\Rightarrow " + space ()) ]
@@ -454,6 +590,54 @@ type LatexFormat private () =
                   Formula $"\\det(A_{{{i}}})"; Formula $"= {cell step.Value}" ]
             | "solution" ->
                 [ Formula "x_i = \\frac{\\det(A_i)}{\\det(A)}"; Words ","; Formula "\\det(A)"; Formula $"= {cell step.Value}" ]
+            | _ -> unknown ()
+        | StepKind.CharPolyTerm ->
+            match step.Reading with
+            | "matrix" -> [ Formula "\\lambda I - A" ]
+            | "term" ->
+                let j = index step.Column
+                let minor =
+                    match step.Terminal with
+                    | null -> $"\\left({polynomial step.Minor}\\right)"
+                    | [| p; q; r; s |] ->
+                        let v text = parenthesized (cell text)
+                        $"\\left({v p} \\cdot {v s} - {v q} \\cdot {v r}\\right)"
+                    | _ -> raise (ArgumentException("The step has no 2 x 2 minor."))
+                [ Formula $"a_{{1,{j}}} C_{{1,{j}}}"
+                  Formula $"= {parenthesized (cell step.Element)} \\cdot (-1)^{{1+{j}}} \\cdot {minor}"
+                  Formula $"= {polynomial step.Value}" ]
+            | "polynomial" -> [ Formula "p(\\lambda)"; Formula ("= " + polynomial step.Value) ]
+            | "trace" -> [ Formula "\\operatorname{tr}(A)"; Formula $"= {cell step.Value}"; Formula "= -c_{1}" ]
+            | "determinant" ->
+                let n = index step.Column
+                [ Formula "\\det(A)"; Formula $"= {cell step.Value}"; Formula $"= (-1)^{{{n}}} c_{{{n}}}" ]
+            | "factored" ->
+                let terminal = step.Terminal
+                if isNull terminal || terminal.Length = 0 || terminal.Length % 2 = 1 then raise (ArgumentException("The step has no factors."))
+                let factors =
+                    [ for k in 0 .. 2 .. terminal.Length - 2 ->
+                        let coefficients = terminal[k].Split(' ')
+                        let body = polynomialLatex coefficients repeating
+                        let body = if body = "\\lambda" then body else $"\\left({body}\\right)"
+                        let m = index (match Int32.TryParse(terminal[k + 1]) with | true, v -> v | _ -> 0)
+                        if m = "1" then body else $"{body}^{{{m}}}" ]
+                [ Formula "p(\\lambda)"; Formula ("= " + String.concat " " factors) ]
+            | _ -> unknown ()
+        | StepKind.SyntheticDivision ->
+            let r = if isNull step.Value then raise (ArgumentException("The step has no value.")) else step.Value.Trim()
+            let negated = if r.StartsWith('-') then r.Substring 1 else "-" + r
+            let divisor = polynomialLatex [| "1"; negated |] repeating
+            [ Formula $"\\lambda = {cell r}"; Words ":"; Formula (polynomial step.Minor)
+              Formula $"= \\left({divisor}\\right)\\left({polynomial step.Element}\\right)" ]
+        | StepKind.QuadraticRoots ->
+            [ Formula (polynomial step.Minor + " = 0"); Words ":"; Formula $"\\Delta = {cell step.Value}"; Formula "\\Rightarrow"
+              Formula $"\\lambda = {cell step.Element}" ]
+        | StepKind.Diagonalize ->
+            match step.Reading with
+            | "P" -> [ Formula "P"; Words ": the eigenvectors as columns" ]
+            | "D" -> [ Formula "D"; Words ": the eigenvalues in the same order" ]
+            | "AP" -> [ Formula "AP" ]
+            | "PD" -> [ Formula "PD"; Formula "= AP" ]
             | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
@@ -541,7 +725,8 @@ type LatexFormat private () =
                 // The v0.5.0 titles are running text with few break points: ragged right, so a long one breaks
                 // instead of running into the margin. The v0.4.0 titles stay exactly as they were.
                 match step.Kind with
-                | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn ->
+                | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
+                | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 display (matrixLatex cells options true step.SplitColumn))
