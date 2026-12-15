@@ -9,7 +9,29 @@ open System.Threading
 
 type ArithmeticMode = Float = 0 | Exact = 1
 
+/// The size limits of floating-point inputs, outputs and files. The GUI uses Default; the CLI passes larger ones
+/// (v0.7.0). The limits of exact mode (64 × 64, exact eigen 32), of char-poly and of the floating-point cofactors
+/// (64) are fixed and not part of this type.
+[<Sealed; AllowNullLiteral>]
+type SizeLimits(floatAxis: int, floatCells: int, subspaceAxis: int, fileBytes: int64) =
+    do
+        if floatAxis < 1 || floatCells < 1 || subspaceAxis < 1 || fileBytes < 1L then
+            raise (ArgumentOutOfRangeException(nameof floatAxis, "Size limits must be positive."))
+    static let standard = SizeLimits(2000, 1_000_000, 1000, 32L * 1024L * 1024L)
+    /// 2,000 rows or columns, 1,000,000 cells, 1,000 per axis for subspaces and extend-basis, files of 32 MiB.
+    static member Default = standard
+    /// The most rows, and the most columns, of a floating-point matrix.
+    member _.FloatAxis = floatAxis
+    /// The most cells of a floating-point matrix.
+    member _.FloatCells = floatCells
+    /// The most rows, and the most columns, of floating-point subspaces and extend-basis.
+    member _.SubspaceAxis = subspaceAxis
+    /// The most bytes of an input file.
+    member _.FileBytes = fileBytes
+
 type CalculationRequest() =
+    /// The floating-point size limits; exact mode has its own fixed ones.
+    member val Limits = SizeLimits.Default with get, set
     member val Operation = "add" with get, set
     member val A: string array array = [||] with get, set
     member val B: string array array = [||] with get, set
@@ -162,16 +184,17 @@ type CalculationResult internal (outputs: ResultMatrix array, steps: Calculation
 
 module internal Limits =
     let fail message = raise (ArgumentException(message))
-    let dimensions exact rows columns =
-        let axis = if exact then 64 else 2000
-        let cells = if exact then 4096L else 1_000_000L
+    /// Checks a size against the floating-point limits, or against the fixed ones of exact mode.
+    let dimensions (limits: SizeLimits) exact rows columns =
+        let axis = if exact then 64 else limits.FloatAxis
+        let cells = if exact then 4096L else int64 limits.FloatCells
         if rows < 1 || columns < 1 || rows > axis || columns > axis || int64 rows * int64 columns > cells then
             fail $"Dimensions exceed bounds ({axis} per axis, {cells} cells)."
 
-    let rectangular exact (data: string array array) =
+    let rectangular limits exact (data: string array array) =
         if isNull data || data.Length = 0 || isNull data[0] then fail "A non-empty matrix is required."
         let columns = data[0].Length
-        dimensions exact data.Length columns
+        dimensions limits exact data.Length columns
         if data |> Array.exists (fun row -> isNull row || row.Length <> columns) then fail "Matrix rows must have the same length."
         columns
 

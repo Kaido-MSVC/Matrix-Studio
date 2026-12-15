@@ -8,24 +8,26 @@ open System.Text.RegularExpressions
 
 [<AbstractClass; Sealed>]
 type MatrixFiles private () =
-    static let maxBytes = 32 * 1024 * 1024
+    static let standard = SizeLimits.Default
+    static let maxBytes = int standard.FileBytes
     static let utf8 = UTF8Encoding(false, true)
     static let jsonOptions = JsonSerializerOptions(WriteIndented = true)
     static let numeric = Regex(@"^[+-]?(?:[0-9]+/[+-]?[0-9]+|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)$", RegexOptions.NonBacktracking ||| RegexOptions.CultureInvariant)
 
-    static let validate cells =
-        Limits.rectangular false cells |> ignore
+    static let validate limits cells =
+        Limits.rectangular limits false cells |> ignore
         for row in cells do
             for value in row do
                 if not (numeric.IsMatch(Limits.token value)) then Limits.fail "A matrix cell is not valid numeric data."
         cells
 
-    static let splitCells separator (line: string) =
+    static let splitCells (limits: SizeLimits) separator (line: string) =
+        let axis = limits.FloatAxis
         let fields =
             match separator with
-            | ',' | '\t' -> line.Split(separator, 2001)
-            | _ -> line.Split([|' '; '\t'|], 2001, StringSplitOptions.RemoveEmptyEntries)
-        if fields.Length > 2000 then Limits.fail "Too many columns."
+            | ',' | '\t' -> line.Split(separator, axis + 1)
+            | _ -> line.Split([|' '; '\t'|], axis + 1, StringSplitOptions.RemoveEmptyEntries)
+        if fields.Length > axis then Limits.fail "Too many columns."
         fields |> Array.map (fun field ->
             let text = field.Trim()
             let unquoted =
@@ -35,9 +37,9 @@ type MatrixFiles private () =
             else unquoted)
 
     /// Splits delimited text into rows with the v0.2.0 rules: the first non-blank line picks Tab, comma or
-    /// white space, blank lines are skipped, and the limits on rows, columns and cells apply.
-    static let readRows (text: string) (format: string) (split: char -> string -> string array) =
-        use reader = new StringReader(text)
+    /// white space, blank lines are skipped, and the limits on rows, columns and cells apply. Prescan.text counts
+    /// with the same rules: change both together.
+    static let readRows (limits: SizeLimits) (reader: TextReader) (format: string) (token: Threading.CancellationToken) (split: char -> string -> string array) =
         let mutable line = reader.ReadLine()
         let rows = ResizeArray<string array>()
         let mutable total = 0
@@ -48,16 +50,32 @@ type MatrixFiles private () =
             | "auto" -> '\000'
             | _ -> ' '
         while not (isNull line) do
+            token.ThrowIfCancellationRequested()
             if not (String.IsNullOrWhiteSpace line) then
-                if rows.Count >= 2000 then Limits.fail "Too many rows."
+                if rows.Count >= limits.FloatAxis then Limits.fail "Too many rows."
                 if delimiter = '\000' then
                     delimiter <- if line.Contains('\t') then '\t' elif line.Contains(',') then ',' else ' '
                 let row = split delimiter line
                 total <- total + row.Length
-                if total > 1_000_000 then Limits.fail "Too many matrix cells."
+                if total > limits.FloatCells then Limits.fail "Too many matrix cells."
                 rows.Add(row)
             line <- reader.ReadLine()
         rows.ToArray()
+
+    /// A JSON array of arrays of numbers or strings.
+    static let readJson (limits: SizeLimits) (root: JsonElement) =
+        let axis = limits.FloatAxis
+        if root.ValueKind <> JsonValueKind.Array || root.GetArrayLength() > axis then Limits.fail "Expected a JSON array of matrix rows."
+        let mutable total = 0
+        [| for row in root.EnumerateArray() do
+               if row.ValueKind <> JsonValueKind.Array || row.GetArrayLength() > axis then Limits.fail "Expected a JSON array of numeric cells."
+               total <- total + row.GetArrayLength()
+               if total > limits.FloatCells then Limits.fail "Too many matrix cells."
+               yield [| for cell in row.EnumerateArray() do
+                            match cell.ValueKind with
+                            | JsonValueKind.Number -> yield cell.GetRawText()
+                            | JsonValueKind.String -> yield cell.GetString()
+                            | _ -> Limits.fail "Expected a JSON number or numeric string." |] |]
 
     /// A pasted field: surrounding quotes and the leading ' that Format adds against formula injection removed.
     static let clipboardField (field: string) =
@@ -100,20 +118,9 @@ type MatrixFiles private () =
         match format.ToLowerInvariant() with
         | "json" ->
             use doc = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 4))
-            let root = doc.RootElement
-            if root.ValueKind <> JsonValueKind.Array || root.GetArrayLength() > 2000 then Limits.fail "Expected a JSON array of matrix rows."
-            let mutable total = 0
-            [| for row in root.EnumerateArray() do
-                   if row.ValueKind <> JsonValueKind.Array || row.GetArrayLength() > 2000 then Limits.fail "Expected a JSON array of numeric cells."
-                   total <- total + row.GetArrayLength()
-                   if total > 1_000_000 then Limits.fail "Too many matrix cells."
-                   yield [| for cell in row.EnumerateArray() do
-                                match cell.ValueKind with
-                                | JsonValueKind.Number -> yield cell.GetRawText()
-                                | JsonValueKind.String -> yield cell.GetString()
-                                | _ -> Limits.fail "Expected a JSON number or numeric string." |] |]
-            |> validate
-        | "csv" | "tsv" | "txt" | "auto" as kind -> readRows text kind splitCells |> validate
+            readJson standard doc.RootElement |> validate standard
+        | "csv" | "tsv" | "txt" | "auto" as kind ->
+            readRows standard (new StringReader(text)) kind Threading.CancellationToken.None (splitCells standard) |> validate standard
         | _ -> Limits.fail "Expected CSV, TSV, JSON or plain text."
 
     /// Clipboard text or a fill value for the GUI editor. Same layout rules as Parse(text, "auto"), but each cell
@@ -136,8 +143,8 @@ type MatrixFiles private () =
                 else
                     let whole = clipboardField line
                     if valid whole then [| whole |] else fields
-        let rows = readRows text "auto" split
-        Limits.rectangular false rows |> ignore
+        let rows = readRows standard (new StringReader(text)) "auto" Threading.CancellationToken.None split
+        Limits.rectangular standard false rows |> ignore
         rows |> Array.iteri (fun r row ->
             row |> Array.iteri (fun c cell -> if cell.Trim() <> "" then Expression.checkCell (r + 1) (c + 1) cell))
         rows
@@ -147,7 +154,7 @@ type MatrixFiles private () =
     /// round-trip double or the exact fraction. All cells are evaluated first: if any fails, nothing is returned
     /// and the ArgumentException (InnerException: ExpressionException with operand, row and column) describes it.
     static member ToNumericCells(cells: string array array, mode: ArithmeticMode, operand: string, token: Threading.CancellationToken) =
-        Limits.rectangular false cells |> ignore
+        Limits.rectangular standard false cells |> ignore
         let exact = mode = ArithmeticMode.Exact
         cells |> Array.mapi (fun r row ->
             token.ThrowIfCancellationRequested()
@@ -163,8 +170,67 @@ type MatrixFiles private () =
         let format = if ext = "" || ext = "txt" then "auto" else ext
         MatrixFiles.Parse(MatrixFiles.ReadText(path), format)
 
-    static member WriteText(path: string, text: string, overwrite: bool) =
-        if utf8.GetByteCount(text) > maxBytes then Limits.fail "Output exceeds 32 MiB."
+    /// Opens a matrix file and counts its rows and columns before any cell becomes a string. A size over the limits
+    /// fails with "A.csv: 5000 × 5000 exceeds the limit (2000 per axis)", then hint (which may be empty), then ".".
+    /// The numbers are parsed by Read on the result, line by line and with the same rules as Load(path).
+    static member Open(path: string, limits: SizeLimits, hint: string, token: Threading.CancellationToken) =
+        ArgumentNullException.ThrowIfNull limits
+        let name = Path.GetFileName path
+        let extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant()
+        let format = if extension = "" || extension = "txt" then "auto" else extension
+        let stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan)
+        try
+            if not (Array.contains format [| "auto"; "csv"; "tsv"; "json" |]) then Limits.fail "Expected CSV, TSV, JSON or plain text."
+            let start =
+                let mark = Array.zeroCreate<byte> 3
+                if stream.ReadAtLeast(mark.AsSpan(), 3, false) = 3 && mark[0] = 239uy && mark[1] = 187uy && mark[2] = 191uy then 3L else 0L
+            let reader () =
+                stream.Position <- start
+                new StreamReader(stream, utf8, false, 65536, true)
+            let size =
+                if format = "json" then
+                    stream.Position <- start
+                    Prescan.json stream token
+                else
+                    use text = reader ()
+                    Prescan.text text format token
+            let axis = int64 limits.FloatAxis
+            let refuse bound = Limits.fail $"{name}: {size.Rows} × {size.Columns} exceeds the limit ({bound}){hint}."
+            if size.Rows > axis || size.Columns > axis then refuse $"{axis} per axis"
+            if size.Cells > int64 limits.FloatCells then refuse $"{axis} per axis, {limits.FloatCells} cells"
+            // JsonDocument holds the whole file in one array.
+            let bytes = if format = "json" then min limits.FileBytes (int64 Array.MaxLength) else limits.FileBytes
+            if stream.Length > bytes then Limits.fail $"{name}: the file exceeds {bytes / 1048576L} MiB."
+            let parse (token: Threading.CancellationToken) =
+                if format = "json" then
+                    stream.Position <- start
+                    use doc = JsonDocument.Parse(stream, JsonDocumentOptions(MaxDepth = 4))
+                    readJson limits doc.RootElement |> validate limits
+                else
+                    use text = reader ()
+                    readRows limits text format token (splitCells limits) |> validate limits
+            new MatrixSource(stream, int size.Rows, int size.Columns, parse)
+        with _ ->
+            stream.Dispose()
+            reraise ()
+
+    /// As Load(path) with other limits: the size is checked before parsing (see Open).
+    static member Load(path: string, limits: SizeLimits) =
+        use source = MatrixFiles.Open(path, limits, "", Threading.CancellationToken.None)
+        source.Read(Threading.CancellationToken.None)
+
+    static member WriteText(path: string, text: string, overwrite: bool) = MatrixFiles.WriteText(path, text, overwrite, standard)
+
+    /// Writes the text as UTF-8; more than the limits' FileBytes is refused.
+    static member WriteText(path: string, text: string, overwrite: bool, limits: SizeLimits) =
+        ArgumentNullException.ThrowIfNull limits
+        if int64 (utf8.GetByteCount(text)) > limits.FileBytes then Limits.fail $"Output exceeds {limits.FileBytes / 1048576L} MiB."
+        MatrixFiles.WriteTo(path, overwrite, limits.FileBytes, fun writer -> writer.Write text)
+
+    /// Writes a file from a callback, without holding its text in memory. The file appears under its name only when
+    /// it is complete; a failure, or more than maxBytes bytes of UTF-8, leaves nothing behind.
+    static member WriteTo(path: string, overwrite: bool, maxBytes: int64, write: Action<TextWriter>) =
+        ArgumentNullException.ThrowIfNull write
         let destination = Path.GetFullPath(path)
         let directory = Path.GetDirectoryName(destination)
         let temporary = Path.Combine(directory, $".matrixstudio-{Guid.NewGuid():N}.tmp")
@@ -173,8 +239,10 @@ type MatrixFiles private () =
             do
                 use stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)
                 created <- true
-                let bytes = utf8.GetBytes(text)
-                stream.Write(bytes)
+                // Not disposed: after a failure there is nothing to flush, and the stream is closed either way.
+                let writer = new StreamWriter(new LimitedStream(stream, maxBytes), utf8, 65536)
+                write.Invoke writer
+                writer.Flush()
                 stream.Flush(true)
             File.Move(temporary, destination, overwrite)
             created <- false
@@ -182,8 +250,22 @@ type MatrixFiles private () =
             if created then File.Delete(temporary)
 
     static member Format(cells: string array array, format: string) =
+        use writer = new StringWriter()
+        MatrixFiles.FormatTo(writer, cells, format)
+        writer.ToString()
+
+    /// Writes the text of Format to a writer, cell by cell.
+    static member FormatTo(writer: TextWriter, cells: string array array, format: string) =
+        let writeRows (separator: string) (text: string -> string) =
+            cells |> Array.iteri (fun r row ->
+                if r > 0 then writer.Write Environment.NewLine
+                row |> Array.iteri (fun c cell ->
+                    if c > 0 then writer.Write separator
+                    writer.Write(text cell)))
         match format.ToLowerInvariant() with
-        | "json" -> JsonSerializer.Serialize(cells, jsonOptions)
+        | "json" ->
+            use stream = new TextWriterStream(writer)
+            JsonSerializer.Serialize(stream, cells, jsonOptions)
         | "csv" | "tsv" ->
             let separator = if format.Equals("csv", StringComparison.OrdinalIgnoreCase) then "," else "\t"
             // Anything but a plain decimal is quoted with a leading ' (also against formula injection). A cell
@@ -194,8 +276,8 @@ type MatrixFiles private () =
                 else
                     let clean = value.Replace("\r", " ").Replace("\n", " ").Replace("\"", "\"\"")
                     "\"'" + clean + "\""
-            cells |> Array.map (Array.map safe >> String.concat separator) |> String.concat Environment.NewLine
-        | "txt" -> cells |> Array.map (String.concat " ") |> String.concat Environment.NewLine
+            writeRows separator safe
+        | "txt" -> writeRows " " id
         // TEX never gets here: the GUI and the CLI hand it to LatexFormat first, so the message names it too.
         | _ -> Limits.fail "A matrix can be exported as CSV, TSV, JSON, TXT or TEX."
 
@@ -216,24 +298,37 @@ type MatrixFiles private () =
     /// As FormatReport; with repeating, a text report shows fractions as repeating decimals (ExactFormat.ToRepeating
     /// with the default limit). JSON is never changed, so its Cells and Display stay machine-readable fractions.
     static member FormatReport(result: CalculationResult, format: string, repeating: bool) =
+        use writer = new StringWriter()
+        MatrixFiles.FormatReportTo(writer, result, format, repeating)
+        writer.ToString()
+
+    /// Writes the text of FormatReport to a writer, matrix by matrix.
+    static member FormatReportTo(writer: TextWriter, result: CalculationResult, format: string, repeating: bool) =
+        let line (text: string) =
+            writer.Write text
+            writer.Write Environment.NewLine
+        let matrix (cells: string array array) =
+            MatrixFiles.FormatTo(writer, cells, "txt")
+            writer.Write Environment.NewLine
         let shown (cells: string array array) =
             if not repeating then cells
             else cells |> Array.map (Array.map (fun cell -> ExactFormat.ToRepeating(cell, ExactFormat.DefaultMaxDigits)))
-        if format.Equals("json", StringComparison.OrdinalIgnoreCase) then JsonSerializer.Serialize(result, jsonOptions)
+        if format.Equals("json", StringComparison.OrdinalIgnoreCase) then
+            use stream = new TextWriterStream(writer)
+            JsonSerializer.Serialize(stream, result, jsonOptions)
         elif format.Equals("txt", StringComparison.OrdinalIgnoreCase) then
-            let sb = StringBuilder()
-            if result.Status <> "" then sb.AppendLine(result.Status) |> ignore
-            if result.RelativeResidual.HasValue then sb.AppendLine($"Relative residual = {Limits.roundTrip result.RelativeResidual.Value}") |> ignore
-            for warning in result.Warnings do sb.AppendLine(warning) |> ignore
-            for matrix in result.Outputs do
-                sb.AppendLine(matrix.Name).AppendLine(MatrixFiles.Format(shown matrix.Display, "txt")) |> ignore
+            if result.Status <> "" then line result.Status
+            if result.RelativeResidual.HasValue then line $"Relative residual = {Limits.roundTrip result.RelativeResidual.Value}"
+            for warning in result.Warnings do line warning
+            for output in result.Outputs do
+                line output.Name
+                matrix (shown output.Display)
                 // v0.6.0: p(λ) and qₖ(λ) also as a polynomial (report 4.2); no older output has these names.
-                if MatrixFiles.IsPolynomialOutput matrix then
-                    sb.AppendLine($"{matrix.Name} = {ExactFormat.Polynomial((shown matrix.Display)[0], false)}") |> ignore
+                if MatrixFiles.IsPolynomialOutput output then
+                    line $"{output.Name} = {ExactFormat.Polynomial((shown output.Display)[0], false)}"
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
-                sb.AppendLine($"{idx+1}. {step.Description}") |> ignore
-                if MatrixFiles.ShowsSnapshot step then sb.AppendLine(MatrixFiles.Format(shown step.Snapshot.Display, "txt")) |> ignore
-            sb.ToString()
+                line $"{idx+1}. {step.Description}"
+                if MatrixFiles.ShowsSnapshot step then matrix (shown step.Snapshot.Display)
         // As above, a TEX report is written by LatexFormat.Report.
         else Limits.fail "A report can be exported as TXT, JSON or TEX."

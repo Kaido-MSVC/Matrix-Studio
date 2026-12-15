@@ -555,8 +555,8 @@ module internal Expression =
         | :? ArgumentException as plain -> raiseAt (plainError text plain.Message)
 
     /// Reads a rectangular matrix of inputs, checking for cancellation once per row.
-    let read exact (operand: string) (parse: string -> 'T) (token: CancellationToken) (data: string array array) =
-        let columns = Limits.rectangular exact data
+    let read limits exact (operand: string) (parse: string -> 'T) (token: CancellationToken) (data: string array array) =
+        let columns = Limits.rectangular limits exact data
         let result = Array2D.zeroCreate data.Length columns
         for r in 0 .. data.Length - 1 do
             token.ThrowIfCancellationRequested()
@@ -564,8 +564,9 @@ module internal Expression =
                 result[r, c] <- locate operand (r + 1) (c + 1) parse (data[r][c])
         result
 
-    let readFloat operand token data = read false operand parseFloat token data
-    let readExact operand token data = read true operand parseExact token data
+    let readFloat limits operand token data = read limits false operand parseFloat token data
+    /// The limits of exact mode are fixed (Limits.dimensions), so no SizeLimits are asked for.
+    let readExact operand token data = read SizeLimits.Default true operand parseExact token data
     let scalarFloat text = locate "Scalar" 0 0 parseFloat text
     let scalarExact text = locate "Scalar" 0 0 parseExact text
 

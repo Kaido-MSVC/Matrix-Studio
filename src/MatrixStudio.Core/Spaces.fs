@@ -64,12 +64,14 @@ module internal Spaces =
         for v in Seq.cast<double> x do m <- max m (abs v)
         m
 
-    /// Floating-point subspaces and extend-basis eliminate twice ([A | I] is twice as wide), so they stop at 1,000.
-    let private wideBounds (x: 'T[,]) =
-        if x.GetLength 0 > 1000 || x.GetLength 1 > 1000 then
-            Limits.fail "Dimensions exceed bounds (1000 per axis, 1000000 cells)."
+    /// Floating-point subspaces and extend-basis eliminate twice ([A | I] is twice as wide), so they have their own
+    /// limit (SizeLimits.SubspaceAxis, 1,000 by default).
+    let private wideBounds (limits: SizeLimits) (x: 'T[,]) =
+        let axis = limits.SubspaceAxis
+        if x.GetLength 0 > axis || x.GetLength 1 > axis then
+            Limits.fail $"Dimensions exceed bounds ({axis} per axis, {int64 axis * int64 axis} cells)."
 
-    let private calculate (kit: Kit<'T>) (operation: string) (a: Lazy<'T[,]>) (b: Lazy<'T[,]>) =
+    let private calculate (limits: SizeLimits) (kit: Kit<'T>)(operation: string) (a: Lazy<'T[,]>) (b: Lazy<'T[,]>) =
         let field = kit.Field
         let trace = kit.Trace
         let output name (x: 'T[,]) = Limits.output name field.Format field.Pretty (kit.Clean x)
@@ -125,7 +127,7 @@ module internal Spaces =
         match operation with
         | "subspaces" ->
             let x = a.Value
-            if not kit.Exact then wideBounds x
+            if not kit.Exact then wideBounds limits x
             let m, n = x.GetLength 0, x.GetLength 1
             let reduced, pivots = rref x n
             let rank = pivots.Length
@@ -232,7 +234,7 @@ module internal Spaces =
                 result "in-span" [| output "coefficients" particular |]
         | "extend-basis" ->
             let x = a.Value
-            if not kit.Exact then wideBounds x
+            if not kit.Exact then wideBounds limits x
             let n, k = x.GetLength 0, x.GetLength 1
             let augmented = Elimination.augment x (Elimination.identity field n)
             let _, pivots = rref augmented (k + n)
@@ -315,7 +317,7 @@ module internal Spaces =
                   Integer = request.IntegerBasis
                   Check = fun _ _ _ -> ()
                   Clean = id }
-            calculate kit request.Operation (lazy (Expression.readExact "A" token request.A)) (lazy (Expression.readExact "B" token request.B))
+            calculate request.Limits kit request.Operation (lazy (Expression.readExact "A" token request.A)) (lazy (Expression.readExact "B" token request.B))
         | ArithmeticMode.Float ->
             let format v =
                 if not (Double.IsFinite v) then Limits.fail "Arithmetic produced an out-of-range result."
@@ -339,5 +341,6 @@ module internal Spaces =
                   Integer = false
                   Check = svdCheck trace request.Tolerance token
                   Clean = Array2D.map (fun v -> v + 0.0) }
-            calculate kit request.Operation (lazy (Expression.readFloat "A" token request.A)) (lazy (Expression.readFloat "B" token request.B))
+            calculate request.Limits kit request.Operation
+                (lazy (Expression.readFloat request.Limits "A" token request.A)) (lazy (Expression.readFloat request.Limits "B" token request.B))
         | _ -> Limits.fail "Unknown arithmetic mode."

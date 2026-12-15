@@ -48,6 +48,7 @@ type MatrixEngine private () =
 
     static member Calculate(request: CalculationRequest, cancellationToken: CancellationToken) =
         ArgumentNullException.ThrowIfNull request
+        ArgumentNullException.ThrowIfNull request.Limits
         cancellationToken.ThrowIfCancellationRequested()
         if not (Array.contains request.Operation MatrixEngine.Operations) then Limits.fail "Unknown operation."
         if request.Precision < 1 || request.Precision > 17 then Limits.fail "Display precision must be between 1 and 17."

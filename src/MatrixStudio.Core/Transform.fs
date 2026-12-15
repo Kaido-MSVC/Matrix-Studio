@@ -203,7 +203,7 @@ type MatrixTransform private () =
     /// Parses text cells (plain numbers or floating-point expressions such as "cos(pi/6)") into a 2D transform.
     /// A bad cell raises an ArgumentException carrying an ExpressionException; plain-number errors keep their v0.2.0 text.
     static member Parse2D(cells: string array array) =
-        let rows = Expression.readFloat null System.Threading.CancellationToken.None cells
+        let rows = Expression.readFloat SizeLimits.Default null System.Threading.CancellationToken.None cells
         MatrixTransform.From2D rows
 
     static member Identity2D(homogeneous: bool) =
@@ -249,7 +249,7 @@ type MatrixTransform private () =
     /// Parses text cells (plain numbers or floating-point expressions such as "cos(pi/4)") into a 3D transform.
     /// A bad cell raises an ArgumentException carrying an ExpressionException, as Parse2D does.
     static member Parse3D(cells: string array array) =
-        let rows = Expression.readFloat null System.Threading.CancellationToken.None cells
+        let rows = Expression.readFloat SizeLimits.Default null System.Threading.CancellationToken.None cells
         MatrixTransform.From3D rows
 
     static member Identity3D(homogeneous: bool) =

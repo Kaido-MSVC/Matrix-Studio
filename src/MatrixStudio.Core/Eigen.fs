@@ -748,7 +748,7 @@ module internal Eigen =
             if request.ShowSteps then EigenSteps.characteristic trace x coefficients
             CalculationResult([| polynomialOutput text text |], trace.Steps, "", Nullable(), trace.Warnings)
         | "char-poly", ArithmeticMode.Float ->
-            let x = Expression.readFloat "A" token request.A
+            let x = Expression.readFloat request.Limits "A" token request.A
             orderCheck x
             let c = Poly.berkowitzFloat token x |> Array.map (fun v -> v + 0.0)
             let format v =

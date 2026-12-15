@@ -68,7 +68,7 @@ module internal Numeric =
         let rows, cols = request.Rows, request.Columns
         let checkSquare () = Limits.square rows cols
         let generate f = DenseMatrix.Create(rows, cols, Func<int,int,double>(f)) :> Matrix<double>
-        Limits.dimensions false rows cols
+        Limits.dimensions request.Limits false rows cols
         let rng = if request.Seed.HasValue then Random(request.Seed.Value) else Random.Shared
         let next () =
             let minValue, maxValue = request.Minimum, request.Maximum
@@ -82,7 +82,7 @@ module internal Numeric =
         | "identity" -> checkSquare (); generate (fun r c -> if r = c then 1.0 else 0.0)
         | "hilbert" -> generate (fun r c -> 1.0 / double (r + c + 1))
         | "diagonal" ->
-            let diagonal = Expression.readFloat "A" CancellationToken.None request.A |> DenseMatrix.OfArray |> vector
+            let diagonal = Expression.readFloat request.Limits "A" CancellationToken.None request.A |> DenseMatrix.OfArray |> vector
             if diagonal.Count <> min rows cols then Limits.fail "The input vector must match the diagonal length."
             generate (fun r c -> if r = c then diagonal[r] else 0.0)
         | "random" -> generate (fun _ _ -> next ())
@@ -119,8 +119,9 @@ module internal Numeric =
         let simple outputs = result "" None outputs
         let matrix value = simple [| output "result" value |]
         let scalar value = simple [| outputArray "result" (array2D [[value]]) |]
-        let a = lazy (Expression.readFloat "A" token request.A |> DenseMatrix.OfArray :> Matrix<double>)
-        let b = lazy (Expression.readFloat "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>)
+        let dimensions rows columns = Limits.dimensions request.Limits false rows columns
+        let a = lazy (Expression.readFloat request.Limits "A" token request.A |> DenseMatrix.OfArray :> Matrix<double>)
+        let b = lazy (Expression.readFloat request.Limits "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>)
         let square (value: Matrix<double>) = Limits.square value.RowCount value.ColumnCount
         let same (x: Matrix<double>) (y: Matrix<double>) =
             if x.RowCount <> y.RowCount || x.ColumnCount <> y.ColumnCount then Limits.fail "Matrix dimensions must match."
@@ -140,11 +141,11 @@ module internal Numeric =
                       relative (actual.SubMatrix(0, actual.RowCount, c, 1)) (expected.SubMatrix(0, expected.RowCount, c, 1)) }
             |> Seq.max
         let sizeOfSvd (x: Matrix<double>) =
-            Limits.dimensions false x.RowCount x.RowCount
-            Limits.dimensions false x.ColumnCount x.ColumnCount
+            dimensions x.RowCount x.RowCount
+            dimensions x.ColumnCount x.ColumnCount
         let fullQr (x: Matrix<double>) =
             let rows = x.RowCount
-            Limits.dimensions false rows rows
+            dimensions rows rows
             if rows >= x.ColumnCount then
                 let f = x.QR(QRMethod.Full)
                 f.Q, f.R
@@ -184,7 +185,7 @@ module internal Numeric =
             answer
         let multiply (x: Matrix<double>) (y: Matrix<double>) =
             if x.ColumnCount <> y.RowCount then Limits.fail "A columns must equal B rows."
-            Limits.dimensions false x.RowCount y.ColumnCount
+            dimensions x.RowCount y.ColumnCount
             if request.ShowSteps && x.RowCount * y.ColumnCount <= 256 then
                 let data = Array2D.zeroCreate x.RowCount y.ColumnCount
                 for r in 0 .. x.RowCount-1 do
@@ -198,7 +199,7 @@ module internal Numeric =
         let solveWithSvd leastSquares (x: Matrix<double>) (y: Matrix<double>) =
             if x.RowCount <> y.RowCount then Limits.fail "A and B must have the same number of rows."
             sizeOfSvd x
-            Limits.dimensions false x.ColumnCount y.ColumnCount
+            dimensions x.ColumnCount y.ColumnCount
             let xNorm, xScale = normalizeScale x
             let scales = Array.init y.ColumnCount (fun c ->
                 let scale = y.Column(c).InfinityNorm()
@@ -240,7 +241,7 @@ module internal Numeric =
         | "hadamard" -> same a.Value b.Value; a.Value.PointwiseMultiply(b.Value) |> matrix
         | "kronecker" ->
             let x, y = a.Value, b.Value
-            Limits.dimensions false (x.RowCount * y.RowCount) (x.ColumnCount * y.ColumnCount)
+            dimensions (x.RowCount * y.RowCount) (x.ColumnCount * y.ColumnCount)
             x.KroneckerProduct(y) |> matrix
         | "scale" -> a.Value.Multiply(Expression.scalarFloat request.Scalar) |> matrix
         | "divide" ->
@@ -368,7 +369,7 @@ module internal Numeric =
             | "vector-scale" -> vectorResult (x * Expression.scalarFloat request.Scalar)
             | "dot" -> sameLength (); x.DotProduct(y.Value) |> scalar
             | "outer" ->
-                Limits.dimensions false x.Count y.Value.Count
+                dimensions x.Count y.Value.Count
                 x.OuterProduct(y.Value) |> matrix
             | "cross" ->
                 let z = y.Value

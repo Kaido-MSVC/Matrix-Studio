@@ -16,6 +16,7 @@
     <Compile Include="Cofactors.fs" />
     <Compile Include="Eigen.fs" />
     <Compile Include="Engine.fs" />
+    <Compile Include="FileStreams.fs" />
     <Compile Include="MatrixFiles.fs" />
     <Compile Include="LatexFormat.fs" />
     <Compile Include="Transform.fs" />

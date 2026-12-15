@@ -33,6 +33,13 @@ let private help () =
     printfn "  repeating shows 7/3 as 2.(3) (up to 100 digits after the point, otherwise the fraction)."
     printfn "  CSV, TSV and JSON always keep fractions. Default: fraction."
     printfn "  --min N   --max N   --seed N   --steps   --report"
+    printfn "  --max-dim N   floating point: accept up to N rows, N columns and N x N cells (1 to 10000;"
+    printfn "  default 2000, so 2000 x 2000). The app stops at 2,000 per axis and 1,000,000 cells. Exact"
+    printfn "  mode, char-poly, cofactors and subspaces keep their own limits."
+    printfn "  --yes   start without asking. A floating-point calculation estimated at more than 60 seconds"
+    printfn "  or half of the available memory asks first; with --batch or redirected input it is not run"
+    printfn "  (exit code 2; the other jobs of a batch still run) unless --yes is given. --max-dim and"
+    printfn "  --yes always print the estimate. Sizes the app also takes never ask without --max-dim."
     printfn "  --format txt|csv|tsv|json|latex   --output PATH   --force"
     printfn "  latex writes an amsmath snippet (every output, named, e.g. L = ...); matrices over"
     printfn "  20 rows or 10 columns are shortened with \\cdots, \\vdots and \\ddots. Floating-point"
@@ -103,8 +110,8 @@ let private printError (error: exn) =
     | _ -> ()
 
 let private parseArguments (args: string array) =
-    let flags = set ["--steps"; "--report"; "--force"; "--latex-document"; "--integer-basis"]
-    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"; "--latex-env"; "--entry"; "--expand"]
+    let flags = set ["--steps"; "--report"; "--force"; "--latex-document"; "--integer-basis"; "--yes"]
+    let values = set ["--input"; "--a"; "--b"; "--mode"; "--precision"; "--tolerance"; "--scalar"; "--exponent"; "--rows"; "--columns"; "--min"; "--max"; "--seed"; "--format"; "--output"; "--batch"; "--exact-format"; "--latex-env"; "--entry"; "--expand"; "--max-dim"]
     let options = Dictionary<string,string>(StringComparer.Ordinal)
     let mutable index = 0
     while index < args.Length do
@@ -120,6 +127,22 @@ let private parseArguments (args: string array) =
             options.Add(key, args[index+1])
             index <- index + 2
     options
+
+/// The user did not agree to a large calculation, or nobody could be asked: exit code 2.
+exception private NotConfirmed
+
+/// The largest --max-dim, and its default. The default holds 2000 × 2000; the GUI keeps SizeLimits.Default.
+let private largestAxis, defaultAxis = 10_000, 2_000
+
+/// A file or an output of so many cells may take 64 bytes for each, and never less than 32 MiB.
+let private bytesFor (cells: int64) = max SizeLimits.Default.FileBytes (64L * cells)
+
+/// Whether memory ran out, also inside Math.NET's parallel loops.
+let private isOutOfMemory (error: exn) =
+    match error with
+    | :? OutOfMemoryException -> true
+    | :? AggregateException as several -> several.Flatten().InnerExceptions |> Seq.exists (fun e -> e :? OutOfMemoryException)
+    | _ -> false
 
 let private run (operation: string) (options: Dictionary<string,string>) (token: CancellationToken) =
     let get key fallback =
@@ -171,6 +194,39 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
     let minValue = realOption "--min" "0"
     let maxValue = realOption "--max" "1"
     let seed = if has "--seed" then Nullable(intOption "--seed" "0") else Nullable()
+    let axis = intOption "--max-dim" (string defaultAxis)
+    if axis < 1 || axis > largestAxis then invalidArg "--max-dim" $"Expected a size from 1 to {largestAxis}."
+    // Exact mode has its own limits in Core (64 × 64), so its files keep those of v0.6.0.
+    let limits =
+        if mode = ArithmeticMode.Exact then SizeLimits.Default
+        else SizeLimits(axis, axis * axis, SizeLimits.Default.SubspaceAxis, bytesFor (int64 axis * int64 axis))
+    let limitHint = if mode = ArithmeticMode.Exact || axis = largestAxis then "" else "; use --max-dim"
+    /// One estimate for all inputs of a calculation, and at most one question, before anything large is loaded.
+    let confirm (a: MatrixSource) (b: MatrixSource) =
+        let size (source: MatrixSource) = if isNull source then struct (0, 0) else struct (source.Rows, source.Columns)
+        if mode = ArithmeticMode.Float then
+            let dimensions = rows, columns
+            let problem = Estimate.sizeProblem operation dimensions (size a) (size b) limits
+            let loadable (source: MatrixSource) = isNull source || int64 source.Rows * int64 source.Columns <= int64 SizeLimits.Default.FloatCells
+            if not (isNull problem) then
+                // It fails whatever the numbers are. Files v0.6.0 could read are still read first, so that a bad
+                // cell is reported before the sizes; larger ones are not loaded for nothing.
+                if not (loadable a && loadable b) then raise (ArgumentException problem)
+            else
+                let known = not (has "--max-dim") && Estimate.isWithinDefaults operation dimensions (size a) (size b)
+                if not known || has "--yes" then
+                    let cost = Estimate.cost operation exponent dimensions (size a) (size b)
+                    let available = lazy (Estimate.availableBytes ())
+                    let large = Estimate.needsConsent cost available.Force
+                    if large || has "--max-dim" || has "--yes" then eprintfn "%s" (Estimate.describe cost (available.Force()))
+                    if large && not (has "--yes") then
+                        if has "--batch" || Console.IsInputRedirected then
+                            eprintfn "This calculation is large; add --yes to run it without asking."
+                            raise NotConfirmed
+                        eprintf "Continue? [y/N] "
+                        let answer = Console.ReadLine()
+                        token.ThrowIfCancellationRequested()
+                        if isNull answer || not (Array.contains (answer.Trim().ToLowerInvariant()) [| "y"; "yes" |]) then raise NotConfirmed
     // --entry I,J (minor) and --expand row:I | column:J (cofactor-expansion), 1-based; the range is Core's to check.
     let positive key (text: string) =
         match Int32.TryParse(text, NumberStyles.None, culture) with
@@ -219,8 +275,8 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
         if op <> "" && ((allInputs |> Array.exists (comparePath op)) || not (destinations.Add(Path.GetFullPath op))) then
             invalidArg "--output" "The output must differ from all inputs and other outputs."
     let mutable code = 0
-    let writeOutput path content =
-        if not (has "--force") then MatrixFiles.WriteText(path, content, false)
+    let writeOutput path maxBytes (write: TextWriter -> unit) =
+        if not (has "--force") then MatrixFiles.WriteTo(path, false, maxBytes, write)
         else
             // Hold Windows file handles without delete sharing so an alternate
             // path cannot replace any input while exporting a batch.
@@ -229,52 +285,77 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                 for input in allInputs |> Array.distinct do
                     if File.Exists input then
                         protectedInputs.Add(File.Open(input, FileMode.Open, FileAccess.Read, FileShare.Read))
-                MatrixFiles.WriteText(path, content, true)
+                MatrixFiles.WriteTo(path, true, maxBytes, write)
             finally
                 for stream in protectedInputs do stream.Dispose()
     for ap,bp,op in jobs do
         token.ThrowIfCancellationRequested()
         try
-            let load path =
-                if path = "" then [||]
-                else
-                    try MatrixFiles.Load(path)
+            let a, b =
+                // Both files are counted first, then the calculation is estimated once, and only then are they read.
+                let file (action: unit -> 'T) =
+                    try action ()
                     with :? ArgumentException as error -> raise (InvalidDataException(error.Message, error))
+                let scan path = if path = "" then null else file (fun () -> MatrixFiles.Open(path, limits, limitHint, token))
+                let read (source: MatrixSource) = if isNull source then [||] else file (fun () -> source.Read token)
+                use sourceA = scan ap
+                use sourceB = scan bp
+                confirm sourceA sourceB
+                read sourceA, read sourceB
             let request =
-                CalculationRequest(Operation = operation, Mode = mode, A = load ap, B = load bp, Precision = precision,
+                CalculationRequest(Operation = operation, Mode = mode, A = a, B = b, Limits = limits, Precision = precision,
                     Tolerance = tolerance, Scalar = scalar, Exponent = exponent, Rows = rows, Columns = columns,
                     Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps",
                     IntegerBasis = has "--integer-basis", MinorRow = minorRow, MinorColumn = minorColumn,
                     ExpandAlongColumn = alongColumn, ExpansionIndex = expansionIndex)
             let result = MatrixEngine.Calculate(request, token)
-            let content =
+            // What fails for this result fails here, before the status is printed; the text itself is streamed below.
+            let write: TextWriter -> unit =
                 if format = "latex" then
-                    if report then LatexFormat.Report(request, result, latex, token)
-                    elif has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
-                    else LatexFormat.Result(result, operation, mode, latex)
+                    let text =
+                        if report then LatexFormat.Report(request, result, latex, token)
+                        elif has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
+                        else LatexFormat.Result(result, operation, mode, latex)
+                    fun writer -> writer.Write text
                 elif report || result.Outputs.Length <> 1 then
                     // Without --report a result that is not one matrix is still written as a report (TXT or JSON).
                     if format = "csv" || format = "tsv" then
                         raise (InvalidOperationException(
                             $"This result has {result.Outputs.Length} output matrices; CSV and TSV hold one. Use --format txt, json or latex."))
-                    MatrixFiles.FormatReport(result, format, repeating)
+                    fun writer -> MatrixFiles.FormatReportTo(writer, result, format, repeating)
                 else
                     let item = result.Outputs[0]
                     let display =
                         if not repeating then item.Display
                         else item.Display |> Array.map (Array.map (fun cell -> ExactFormat.ToRepeating(cell, ExactFormat.DefaultMaxDigits)))
-                    let text = MatrixFiles.Format((if format = "txt" then display else item.Cells), format)
-                    // char-poly: the coefficients, then p(λ) as a polynomial (TXT only; v0.6.0).
-                    if format = "txt" && MatrixFiles.IsPolynomialOutput item then
-                        text + Environment.NewLine + $"{item.Name} = {ExactFormat.Polynomial(display[0], false)}"
-                    else text
+                    fun writer ->
+                        MatrixFiles.FormatTo(writer, (if format = "txt" then display else item.Cells), format)
+                        // char-poly: the coefficients, then p(λ) as a polynomial (TXT only; v0.6.0).
+                        if format = "txt" && MatrixFiles.IsPolynomialOutput item then
+                            writer.Write Environment.NewLine
+                            writer.Write $"{item.Name} = {ExactFormat.Polynomial(display[0], false)}"
             if not report then
                 if result.Status <> "" then eprintfn "%s" result.Status
                 for warning in result.Warnings do eprintfn "Warning: %s" warning
                 if result.RelativeResidual.HasValue then eprintfn "Relative residual = %.4g" result.RelativeResidual.Value
-            if op = "" then Console.WriteLine(content)
-            else writeOutput op content
+            if op = "" then
+                // Console.Out writes through after every call; a large result goes out in blocks instead.
+                use writer = new StreamWriter(Console.OpenStandardOutput(), UTF8Encoding(false), 65536)
+                write writer
+                writer.WriteLine()
+            else
+                // Reports hold Cells and Display, so each cell counts twice; A and B are in a LaTeX report too.
+                let cells (matrix: string array array) = matrix |> Array.sumBy (fun row -> int64 row.Length)
+                let written =
+                    cells a + cells b + 2L * (result.Outputs |> Array.sumBy (fun output -> cells output.Cells))
+                    + 2L * (result.Steps |> Array.sumBy (fun step -> cells step.Snapshot.Cells))
+                writeOutput op (max limits.FileBytes (bytesFor written)) write
         with
+        // As after any other error, the remaining jobs of a batch still run.
+        | NotConfirmed -> code <- max code 2
+        | e when isOutOfMemory e ->
+            eprintfn "There is not enough memory for this calculation."
+            code <- max code 4
         // InvalidDataException (bad file content) is not an IOException: list it, or it escapes as a crash.
         | :? IOException | :? InvalidDataException | :? UnauthorizedAccessException | :? JsonException | :? DecoderFallbackException as e ->
             eprintfn "%s" e.Message

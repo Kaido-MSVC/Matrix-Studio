@@ -326,7 +326,7 @@ module internal Cofactors =
         // + 0.0 turns a negative zero into 0 in every output (C, adj(A), terms, det(A_i), the solution), not only the cofactors.
         let output name (x: double[,]) = Limits.output name format pretty (Array2D.map (fun v -> v + 0.0) x)
         let scalar name (value: double) = output name (array2D [[value]])
-        let x = Expression.readFloat "A" token request.A |> DenseMatrix.OfArray :> Matrix<double>
+        let x = Expression.readFloat request.Limits "A" token request.A |> DenseMatrix.OfArray :> Matrix<double>
         let n = x.RowCount
         Limits.square n x.ColumnCount
         if n > 64 then Limits.fail "Dimensions exceed bounds (64 per axis, 4096 cells)."
@@ -393,7 +393,7 @@ module internal Cofactors =
                 expansionSteps trace field (fun m -> det (DenseMatrix.OfArray m)) (x.ToArray()) request.ExpandAlongColumn (k - 1) |> ignore
             result None [| scalar "det(A)" (Array.sum terms); output "terms" (Array2D.init n 1 (fun r _ -> terms[r])) |]
         | "cramer" ->
-            let b = Expression.readFloat "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>
+            let b = Expression.readFloat request.Limits "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>
             singleColumn (b.ToArray())
             if b.RowCount <> n then Limits.fail "A and B must have the same number of rows."
             if rank < n then singularCramer ()
