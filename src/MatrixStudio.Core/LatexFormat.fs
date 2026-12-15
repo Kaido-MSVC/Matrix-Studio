@@ -388,15 +388,30 @@ type LatexFormat private () =
     static let fullCells = 256
     static let fits (cells: string array array) = let r, c = size cells in r * c <= fullCells
 
-    /// A warning from Core in text mode: × becomes $\times$; anything else must be plain text.
+    /// The formulas in Core's warnings; λ≈ is written as the output of that name is.
+    static let warningFormulas =
+        dict [ "×", "\\times"
+               "(A + Aᵀ)/2", "(A + A^{\\mathsf{T}})/2"
+               "p(λ)", "p(\\lambda)"
+               "q(λ)", "q(\\lambda)"
+               "λ≈", "\\tilde{\\lambda}"
+               "λ", "\\lambda" ]
+    /// One of the formulas above, the longer ones first.
+    static let warningFormula =
+        let alternatives = warningFormulas.Keys |> Seq.sortByDescending _.Length |> Seq.map Regex.Escape |> String.concat "|"
+        Regex($"({alternatives})", options)
+
+    /// A warning from Core in text mode, with its formulas in $ $; anything else must be plain text.
     static let warningLatex (warning: string) =
         if isNull warning || warning.Length = 0 || warning.Length > 200 then
             raise (ArgumentException("The text has characters LaTeX output does not allow."))
-        // The symmetric part (v0.7.0) is the only other formula in a warning.
-        warning.Split("(A + Aᵀ)/2")
-        |> Array.map (fun text ->
-            text.Split('×') |> Array.map (fun part -> if part = "" then part else checkedText part 200) |> String.concat "$\\times$")
-        |> String.concat "$(A + A^{\\mathsf{T}})/2$"
+        // Split keeps the captured formulas, at the odd places.
+        warningFormula.Split warning
+        |> Array.mapi (fun i part ->
+            if i % 2 = 1 then "$" + warningFormulas[part] + "$"
+            elif part = "" then part
+            else checkedText part 200)
+        |> String.concat ""
 
     static let header operation (mode: ArithmeticMode) (detail: string) =
         "% Matrix Studio " + version + ": " + operation + detail + ", " + modeText mode

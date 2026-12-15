@@ -392,3 +392,34 @@ type EigenStepsTests() =
             for mode in [ ArithmeticMode.Exact; ArithmeticMode.Float ] do
                 let r = request "char-poly" mode true (parse text)
                 wellFormed (LatexFormat.Report(r, MatrixEngine.Calculate r, LatexOptions(), CancellationToken.None))
+
+    /// v0.6.0 refused the LaTeX report of a result whose warnings hold λ ("The text has characters LaTeX output does
+    /// not allow.").
+    [<TestMethod>]
+    member _.WarningsWithFormulas() =
+        // Two companion blocks of λ³ − 2: an unsplit factor that divides p(λ) twice.
+        let r = request "eigen" ArithmeticMode.Exact false (parse "0,0,2,0,0,0\n1,0,0,0,0,0\n0,1,0,0,0,0\n0,0,0,0,0,2\n0,0,0,1,0,0\n0,0,0,0,1,0")
+        let report = LatexFormat.Report(r, MatrixEngine.Calculate r, LatexOptions(), CancellationToken.None)
+        wellFormed report
+        StringAssert.Contains(report, "\\item Some factors $q(\\lambda)$ divide $p(\\lambda)$ more than once; $\\tilde{\\lambda}$ lists each of their roots once.\n")
+        // Every other warning of Core with a symbol; √, superscripts and a lone ≈ are in none of them.
+        let convert (warning: string) =
+            let result = CalculationResult([||], [||], "", Nullable(), [| warning |])
+            let text = LatexFormat.Report(r, result, LatexOptions(), CancellationToken.None)
+            wellFormed text
+            text.Split('\n') |> Array.find (fun line -> line.StartsWith "\\item ")
+        for warning, expected in
+            [ "Some approximations λ≈ could not be confirmed; treat them as rough estimates.",
+              "Some approximations $\\tilde{\\lambda}$ could not be confirmed; treat them as rough estimates."
+              "Some approximations λ≈ are shown with fewer digits: only those digits are proven.",
+              "Some approximations $\\tilde{\\lambda}$ are shown with fewer digits: only those digits are proven."
+              "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out.",
+              "Some roots of the factors $q(\\lambda)$ could not be approximated; $\\tilde{\\lambda}$ leaves them out."
+              "Cramer steps are available for matrices up to 16 × 16.", "Cramer steps are available for matrices up to 16 $\\times$ 16."
+              "A is not symmetric; the quadratic form uses (A + Aᵀ)/2.",
+              "A is not symmetric; the quadratic form uses $(A + A^{\\mathsf{T}})/2$."
+              "λ", "$\\lambda$" ] do
+            Assert.AreEqual("\\item " + expected, convert warning)
+        // Unknown characters are still refused, also next to a known formula.
+        for warning in [ "λ√2"; "λ²"; "≈ 1"; "a \\input{x}"; "λ $x$"; "50%"; "μ" ] do
+            Assert.ThrowsExactly<ArgumentException>(fun () -> convert warning |> ignore) |> ignore
