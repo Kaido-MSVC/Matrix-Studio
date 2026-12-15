@@ -18,7 +18,8 @@ param(
 #   - the step reports of v0.4.0 stage 6 (TXT and JSON, 15 cases, one TXT with repeating decimals), plus each
 #     case as a LaTeX report and as a LaTeX snippet;
 #   - floating-point LU (a matrix without and one with row swaps): TXT, JSON, LaTeX snippet and document, reports;
-#   - since v0.6.0: the v0.5.0 operations in both modes with steps (TXT, JSON, LaTeX) and floating-point eigen.
+#   - since v0.6.0: the v0.5.0 operations in both modes with steps (TXT, JSON, LaTeX) and floating-point eigen;
+#   - since v0.7.0: the v0.6.0 char-poly (both modes) and exact eigen, and power in both modes.
 # Each output is a file; the CLI's error stream and exit code go to <name>.stderr.txt. Run it once with the
 # baseline CLI, then with the new CLI and -Baseline pointing at the first directory.
 $ErrorActionPreference = 'Stop'
@@ -188,7 +189,46 @@ foreach ($name in 'eig-sym3', 'eig-rot2', 'eig-jordan2', 'eig-fib2', 'eig-rank1'
     Invoke-Case "eigen-float-$name-report.tex" ($common + @('--report', '--format', 'latex'))
 }
 Invoke-Case 'eigen-float-int-64.json' @('eigen', '--a', (Join-Path $inputs 'int-64.csv'), '--mode', 'float', '--format', 'json')
-# Exact eigen is refused by v0.5.0 and new in v0.6.0: not part of the baseline.
+# Exact eigen is refused by v0.5.0 and new in v0.6.0: not part of the v0.5.0 baseline (see section 5).
+
+# 5. v0.7.0: char-poly and exact eigen as v0.6.0 released them, and power in both modes. The baseline comes from the
+#    v0.6.0 Portable CLI. One matrix for each kind of eigenvalue: rational (5, 2, 2), quadratic radicals
+#    ((1±√5)/2), complex (±i), not diagonalizable, and an irreducible factor of degree 3 (λ³ - λ - 1).
+Write-Text 'eig-cubic3.csv' '0,0,1', '1,0,1', '0,1,0'
+$v060 = @(
+    @('rational', 'eig-rank1.csv'),
+    @('radical', 'eig-fib2.csv'),
+    @('complex', 'eig-rot2.csv'),
+    @('not-diagonalizable', 'eig-jordan2.csv'),
+    @('unfactored', 'eig-cubic3.csv')
+)
+foreach ($case in $v060) {
+    $name, $a = $case
+    foreach ($operation in 'char-poly', 'eigen') {
+        $common = @($operation, '--a', (Join-Path $inputs $a), '--mode', 'exact')
+        Invoke-Case "v060-$operation-$name-exact-steps.txt" ($common + @('--steps', '--format', 'txt'))
+        Invoke-Case "v060-$operation-$name-exact-steps.json" ($common + @('--steps', '--format', 'json'))
+        Invoke-Case "v060-$operation-$name-exact-steps.tex" ($common + @('--steps', '--format', 'latex'))
+        Invoke-Case "v060-$operation-$name-exact.txt" ($common + @('--format', 'txt'))
+        Invoke-Case "v060-$operation-$name-exact.tex" ($common + @('--format', 'latex'))
+        Invoke-Case "v060-$operation-$name-exact-document.tex" ($common + @('--format', 'latex', '--latex-document'))
+    }
+    $common = @('char-poly', '--a', (Join-Path $inputs $a), '--mode', 'float')
+    Invoke-Case "v060-char-poly-$name-float.txt" ($common + @('--format', 'txt'))
+    Invoke-Case "v060-char-poly-$name-float.json" ($common + @('--format', 'json'))
+    Invoke-Case "v060-char-poly-$name-float.tex" ($common + @('--format', 'latex'))
+}
+foreach ($case in @(@('positive', '5'), @('zero', '0'), @('negative', '-2'))) {
+    $name, $exponent = $case
+    foreach ($mode in 'exact', 'float') {
+        $common = @('power', '--a', (Join-Path $inputs 'inv3.csv'), '--mode', $mode, '--exponent', $exponent)
+        Invoke-Case "v060-power-$name-$mode.csv" ($common + @('--format', 'csv'))
+        Invoke-Case "v060-power-$name-$mode.txt" ($common + @('--format', 'txt'))
+        Invoke-Case "v060-power-$name-$mode.json" ($common + @('--format', 'json'))
+        Invoke-Case "v060-power-$name-$mode.tex" ($common + @('--format', 'latex'))
+        Invoke-Case "v060-power-$name-$mode-report.txt" ($common + @('--report', '--format', 'txt'))
+    }
+}
 
 $sums = Get-ChildItem -LiteralPath $outputs -File | Sort-Object Name |
     ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
