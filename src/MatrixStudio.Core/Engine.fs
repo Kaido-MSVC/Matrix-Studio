@@ -6,21 +6,22 @@ open System.Threading
 [<AbstractClass; Sealed>]
 type MatrixEngine private () =
     static let generators = [| "zeros"; "identity"; "ones"; "diagonal"; "random"; "symmetric"; "upper"; "lower"; "hilbert" |]
-    static let basic = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "pinv"; "determinant";
+    static let basic = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "matrix-exp"; "transpose"; "inverse"; "pinv"; "determinant";
                      "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
-    static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly"; "jordan" |]
-    // v0.7.0 decompositions the app does not show yet (its page and texts come in stage 6).
-    static let notInApp = [| "quadratic-form"; "min-poly"; "jordan" |]
+    static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly"; "jordan"; "power-formula" |]
+    // v0.7.0 operations the app does not show yet (their pages and texts come in stage 6).
+    static let notInApp = [| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp" |]
+    static let inApp operations = operations |> Array.filter (fun operation -> not (Array.contains operation notInApp))
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares"; "cramer" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
     static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
                      "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis";
-                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form"; "min-poly"; "jordan" |]
+                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp" |]
     // Operations without a floating-point mode (decision D12).
-    static let exactOnly = [| "min-poly"; "jordan" |]
+    static let exactOnly = [| "min-poly"; "jordan"; "power-formula" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]
@@ -28,10 +29,10 @@ type MatrixEngine private () =
     // cofactor expansion, Cramer's rule).
     static let scalarNames = set [ "rank"; "nullity"; "det(A)"; "signature" ]
     static let entryName = Text.RegularExpressions.Regex(@"^[MC]\[[0-9]{1,2},[0-9]{1,2}\]$", Text.RegularExpressions.RegexOptions.CultureInvariant)
-    static member BasicOperations = Array.copy basic
+    static member BasicOperations = inApp basic
     static member GeneratorOperations = Array.copy generators
     static member VectorOperations = Array.copy vectors
-    static member DecompositionOperations = decompositions |> Array.filter (fun operation -> not (Array.contains operation notInApp))
+    static member DecompositionOperations = inApp decompositions
     static member EquationOperations = Array.copy equations
     static member Operations = Array.concat [basic; generators; vectors; decompositions; equations]
     static member RequiresB(operation) = Array.contains operation binary
@@ -66,6 +67,7 @@ type MatrixEngine private () =
             if Array.contains request.Operation Spaces.operations then Spaces.run request cancellationToken
             elif Array.contains request.Operation Cofactors.operations then Cofactors.run request cancellationToken
             elif Array.contains request.Operation Eigen.operations then Eigen.run request cancellationToken
+            elif Array.contains request.Operation MatrixFunction.operations then MatrixFunction.run request cancellationToken
             elif Array.contains request.Operation QuadraticForm.operations then QuadraticForm.run request cancellationToken
             else
                 match request.Mode with

@@ -204,12 +204,14 @@ type QuadraticTests() =
 
     [<TestMethod>]
     member _.ModesOfTheOperations() =
-        // Only min-poly and jordan need exact mode; unknown names support nothing.
+        // Only min-poly, jordan and power-formula need exact mode; unknown names support nothing.
+        let exactOnly = [ "min-poly"; "jordan"; "power-formula" ]
         for operation in MatrixEngine.Operations do
-            Assert.AreEqual(operation <> "min-poly" && operation <> "jordan", MatrixEngine.SupportsFloat operation, operation)
+            Assert.AreEqual(not (List.contains operation exactOnly), MatrixEngine.SupportsFloat operation, operation)
         Assert.IsFalse(MatrixEngine.SupportsFloat "no-such-operation")
-        Assert.IsTrue(MatrixEngine.SupportsExact "quadratic-form")
-        Assert.IsFalse(MatrixEngine.RequiresB "quadratic-form")
-        // Not on the app's decomposition page before stage 6.
-        for operation in [ "quadratic-form"; "min-poly"; "jordan" ] do
+        // Not on the app's pages before stage 6.
+        for operation in "quadratic-form" :: "matrix-exp" :: exactOnly do
+            Assert.IsTrue(MatrixEngine.SupportsExact operation, operation)
+            Assert.IsFalse(MatrixEngine.RequiresB operation, operation)
+            CollectionAssert.DoesNotContain(MatrixEngine.BasicOperations, operation)
             CollectionAssert.DoesNotContain(MatrixEngine.DecompositionOperations, operation)

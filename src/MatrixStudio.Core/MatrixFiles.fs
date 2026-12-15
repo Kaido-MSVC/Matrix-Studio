@@ -289,12 +289,17 @@ type MatrixFiles private () =
         ArgumentNullException.ThrowIfNull step
         not (step.Snapshot.Display.Length = 0
              && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize
-                 || step.Kind = StepKind.MinimalExponent || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain))
+                 || step.Kind = StepKind.MinimalExponent || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain
+                 || step.Kind = StepKind.SpectralTerm))
 
     /// p(λ), q1(λ), q2(λ), … and m(λ) (v0.7.0): one row of polynomial coefficients, highest power first (v0.6.0).
     static member IsPolynomialOutput(output: ResultMatrix) =
         not (obj.ReferenceEquals(output, null)) && not (isNull output.Name) && not (isNull output.Display) && output.Display.Length = 1
         && (output.Name = "p(λ)" || output.Name = "m(λ)" || Text.RegularExpressions.Regex.IsMatch(output.Name, "^q[1-9][0-9]*\\(λ\\)$"))
+
+    /// The formula of A^k or e^A (v0.7.0): one cell of text, its terms in Factors (see ExactFormat.MatrixFunction).
+    static member IsFormulaOutput(output: ResultMatrix) =
+        not (obj.ReferenceEquals(output, null)) && (output.Name = "A^k" || output.Name = "e^A") && not (isNull output.Factors)
 
     /// As FormatReport; with repeating, a text report shows fractions as repeating decimals (ExactFormat.ToRepeating
     /// with the default limit). JSON is never changed, so its Cells and Display stay machine-readable fractions.
@@ -322,8 +327,12 @@ type MatrixFiles private () =
             if result.RelativeResidual.HasValue then line $"Relative residual = {Limits.roundTrip result.RelativeResidual.Value}"
             for warning in result.Warnings do line warning
             for output in result.Outputs do
-                line output.Name
-                matrix (shown output.Display)
+                // v0.7.0: the formula of power-formula or exact matrix-exp is one line, "A^k = …".
+                if MatrixFiles.IsFormulaOutput output then
+                    line $"{output.Name} = {ExactFormat.MatrixFunction(output.Name, output.Factors, repeating)}"
+                else
+                    line output.Name
+                    matrix (shown output.Display)
                 // v0.6.0: p(λ) and qₖ(λ) also as a polynomial (report 4.2); no older output has these names.
                 if MatrixFiles.IsPolynomialOutput output then
                     // v0.7.0: m(λ) also as a product of its factors.

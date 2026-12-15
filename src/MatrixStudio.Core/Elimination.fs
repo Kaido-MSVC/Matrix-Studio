@@ -428,6 +428,7 @@ module internal Elimination =
             let n = a.Value.GetLength 0
             Limits.square n (a.Value.GetLength 1)
             let rec power (factor: Rational[,]) exp (acc: Rational[,]) =
+                token.ThrowIfCancellationRequested()
                 if exp = 0L then acc
                 else
                     let next = if exp % 2L = 1L then multiply acc factor else acc

@@ -4,7 +4,7 @@ using Microsoft.FSharp.Core;
 
 namespace MatrixStudio.Cli.Tests;
 
-/// <summary>v0.7.0 stages 2 to 4: quadratic-form, min-poly, jordan, and refusing operations without a floating-point mode.</summary>
+/// <summary>v0.7.0 stages 2 to 5: quadratic-form, min-poly, jordan, power-formula, matrix-exp, and refusing operations without a floating-point mode.</summary>
 [TestClass]
 public sealed class QuadraticTests
 {
@@ -96,6 +96,42 @@ public sealed class QuadraticTests
             Assert.AreEqual(0, latex.Code, latex.Error);
             Assert.Contains("\\operatorname{blocks}", latex.Output);
             Assert.Contains("jordan (--mode exact only)", (await Run("--help")).Output);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task MatrixFunctions()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "2,1\n0,2\n");
+            var refused = await Run("power-formula", "--a", a);
+            Assert.AreEqual(4, refused.Code);
+            Assert.AreEqual("This operation requires exact mode.", refused.Error.Trim());
+            var power = await Run("power-formula", "--mode", "exact", "--a", a);
+            Assert.AreEqual(0, power.Code, power.Error);
+            Assert.StartsWith($"A^k = 2^k G1 + C(k,1) 2^(k-1) N1{Environment.NewLine}", power.Output);
+            // A formula is never a CSV matrix; the rational and the floating-point results are.
+            Assert.AreEqual(4, (await Run("matrix-exp", "--mode", "exact", "--a", a, "--format", "csv")).Code);
+            var approximate = await Run("matrix-exp", "--a", a, "--format", "csv", "--max-dim", "2000");
+            Assert.AreEqual(0, approximate.Code, approximate.Error);
+            Assert.Contains("Estimated: under 1 s", approximate.Error);
+            Assert.StartsWith("7.38905609893", approximate.Output);
+            File.WriteAllText(a, "0,2\n0,0\n");
+            var nilpotent = await Run("matrix-exp", "--mode", "exact", "--a", a, "--format", "csv");
+            Assert.AreEqual($"1,2{Environment.NewLine}0,1", nilpotent.Output.Trim());
+            // No exact form: both refuse.
+            File.WriteAllText(a, "0,0,2\n1,0,0\n0,1,0\n");
+            var formula = await Run("power-formula", "--mode", "exact", "--a", a);
+            Assert.AreEqual(4, formula.Code);
+            Assert.Contains("Use power with a fixed exponent.", formula.Error);
+            var exponential = await Run("matrix-exp", "--mode", "exact", "--a", a);
+            Assert.AreEqual(4, exponential.Code);
+            Assert.Contains("Use floating-point mode.", exponential.Error);
+            Assert.Contains("power-formula (--mode exact only)", (await Run("--help")).Output);
         }
         finally { folder.Delete(true); }
     }

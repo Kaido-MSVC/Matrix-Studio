@@ -325,9 +325,54 @@ module internal EigenSteps =
         // PD is the matrix AP of the step before: the text says so instead of showing it again.
         trace.RecordDetail("PD = AP (the matrix of the step before), so A = PDP^-1", none, StepKind.Diagonalize, 0, 0, null, 0, detail "PD")
 
+    /// One exact eigenvalue of A^k or e^A as text: G and N (null past 256 cells; N also when the largest block has the
+    /// size 1), and the number of the eigenvalue whose conjugates they are.
+    type SpectralValue =
+        { Number: int; Value: string; Multiplicity: int; Size: int; Conjugate: int option; Projection: string[,]; Nilpotent: string[,] }
+
+    let spectralValue (trace: Trace<string>) (v: SpectralValue) =
+        let i = v.Number
+        let orNone (m: string[,]) = if isNull m then none else m
+        let record text snapshot reading count =
+            trace.RecordDetail(text, orNone snapshot, StepKind.SpectralTerm, 0, 0, null, 0,
+                               { detail reading with FreeIndex = i; Value = v.Value; Count = count; Depth = v.Size })
+        match v.Conjugate with
+        | Some j ->
+            record $"λ{i} = {v.Value} is the conjugate of λ{j}: G{i} is the conjugate of G{j}" v.Projection "conjugate" j
+            if v.Size > 1 then record $"N{i} is the conjugate of N{j}" v.Nilpotent "conjugate-nilpotent" j
+        | None ->
+            let shifted = if v.Size = 1 then $"A − λ{i}I" else $"(A − λ{i}I)^{v.Size}"
+            record $"λ{i} = {v.Value} with alg = {v.Multiplicity} and largest block {v.Size}: G{i} = V(WᵀV)^-1 Wᵀ, V and W bases of the null spaces of {shifted} and its transpose"
+                   v.Projection "projection" v.Multiplicity
+            if v.Size > 1 then record $"N{i} = (A − λ{i}I)G{i}, N{i}^{v.Size} = 0" v.Nilpotent "nilpotent" v.Size
+
+    /// The rational matrices X and Y of a complex pair (numbers i and j) with the blocks size, and its term of e^A.
+    let spectralPair (trace: Trace<string>) i j size (term: string) (x: string[,]) (y: string[,]) =
+        let root = match (term.Split ' ')[3] with "1" -> "" | r -> r
+        let sum = if size = 1 then $"G{i}" elif size = 2 then $"G{i} + N{i}" else $"G{i} + N{i} + … + N{i}^{size - 1}/{size - 1}!"
+        let step text (snapshot: string[,]) reading =
+            trace.RecordDetail(text, (if isNull snapshot then none else snapshot), StepKind.SpectralTerm, 0, 0, null, 0,
+                               { detail reading with FreeIndex = i; Count = j; Depth = size; Terminal = [| term |] })
+        step $"λ{i} and λ{j} together in real numbers: {sum} = (X{i} + i{root}Y{i})/2; X{i}:" x "real"
+        step $"""Y{i}; the two terms add up to {ExactFormat.MatrixFunction("e^A", [| term |], false)}""" y "imaginary"
+
+    /// The check of the projections, then the formula (name "A^k" or "e^A").
+    let spectralFormula (trace: Trace<string>) name (terms: string[]) =
+        let record text (d: StepDetail) = trace.RecordDetail(text, none, StepKind.SpectralTerm, 0, 0, null, 0, d)
+        record "Check: the sum of all Gi is I, the sum of all λi Gi + Ni is A" (detail "check")
+        record $"{name} = {ExactFormat.MatrixFunction(name, terms, false)}" { detail "formula" with Element = name; Terminal = terms }
+
+    /// e^A of a nilpotent A: the powers A², A³, … that are not 0 (null: not shown), then the finite series; A^size = 0.
+    let nilpotentSeries (trace: Trace<string>) size (powers: string[,][]) =
+        let record text snapshot reading count =
+            trace.RecordDetail(text, snapshot, StepKind.SpectralTerm, 0, 0, null, 0, { detail reading with Count = count })
+        if not (isNull powers) then powers |> Array.iteri (fun k m -> record $"A^{k + 2}" m "power" (k + 2))
+        let terms = [ for j in 0 .. size - 1 -> match j with 0 -> "I" | 1 -> "A" | _ -> $"A^{j}/{j}!" ]
+        record $"""A^{size} = 0, so e^A = {String.concat " + " terms}""" none "series" size
+
     let private isReading (step: CalculationStep) =
         (step.Kind = StepKind.ReadBasis && step.Reading <> "shift" && step.Reading <> "rref")
-        || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain
+        || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain || step.Kind = StepKind.SpectralTerm
 
     let private isRref (step: CalculationStep) = step.Kind = StepKind.ReadBasis && step.Reading = "rref"
 

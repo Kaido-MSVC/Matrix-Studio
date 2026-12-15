@@ -15,6 +15,7 @@
     <Compile Include="Spaces.fs" />
     <Compile Include="Cofactors.fs" />
     <Compile Include="Eigen.fs" />
+    <Compile Include="MatrixFunction.fs" />
     <Compile Include="Quadratic.fs" />
     <Compile Include="Engine.fs" />
     <Compile Include="FileStreams.fs" />

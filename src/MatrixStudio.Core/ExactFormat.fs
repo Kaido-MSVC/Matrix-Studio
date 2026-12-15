@@ -100,6 +100,37 @@ type ExactFormat private () =
             else $"{body}^{pair[1]}")
         |> String.concat ""
 
+    /// The formula of A^k (name "A^k") or e^A (name "e^A") from its terms (ResultMatrix.Factors), one for each
+    /// eigenvalue or complex pair: "3^k G1 + C(k,1) 3^(k-1) N1", "e^2 (G1 + N1 + N1^2/2!) + G2",
+    /// "e^(1/2) (cos(√3/2) X1 - √3 sin(√3/2) Y1)" (v0.7.0). A term is "i λ s" (the number of the eigenvalue, its text
+    /// and its largest block: N^s = 0) or "i a b r" (e^A only: the pair a ± bi, and the root r taken out of Y, "1"
+    /// for none). With repeating, fractions show as repeating decimals.
+    static member MatrixFunction(name: string, terms: string array, repeating: bool) : string =
+        ArgumentNullException.ThrowIfNull(terms)
+        let shown (cell: string) = if repeating then ExactFormat.ToRepeating(cell, ExactFormat.DefaultMaxDigits) else cell
+        let grouped (cell: string) = if cell |> Seq.forall Char.IsAsciiDigit then cell else $"({cell})"
+        let nilpotent (i: string) j = if j = 1 then $"N{i}" else $"N{i}^{j}"
+        let exponential a = match a with "0" -> "" | "1" -> "e " | _ -> $"e^{grouped (shown a)} "
+        terms
+        |> Array.map (fun term ->
+            match name, term.Split(' ') with
+            | "A^k", [| i; value; size |] ->
+                let basis = grouped (shown value)
+                [ for j in 0 .. int size - 1 ->
+                    if j = 0 then $"{basis}^k G{i}" else $"C(k,{j}) {basis}^(k-{j}) {nilpotent i j}" ]
+                |> String.concat " + "
+            | "e^A", [| i; value; size |] ->
+                let sum = [ for j in 0 .. int size - 1 -> if j = 0 then $"G{i}" elif j = 1 then nilpotent i 1 else $"{nilpotent i j}/{j}!" ]
+                let text = String.concat " + " sum
+                if value = "0" || sum.Length = 1 then exponential value + text else $"{exponential value}({text})"
+            | "e^A", [| i; real; imaginary; root |] ->
+                let b = shown imaginary
+                let factor = if root = "1" then "" else root + " "
+                let text = $"cos({b}) X{i} - {factor}sin({b}) Y{i}"
+                if real = "0" then text else $"{exponential real}({text})"
+            | _ -> invalidArg (nameof terms) "Unknown term.")
+        |> String.concat " + "
+
     /// Writes an exact result cell ("7/3", "-1/3", "1/8", "5") as a decimal with the period in parentheses
     /// ("2.(3)", "-0.(3)", "0.125", "5"). Anything that is not an integer or a fraction comes back unchanged, and
     /// so does a fraction whose non-repeating part plus period would exceed maxDigits digits: compare the result

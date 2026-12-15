@@ -63,7 +63,9 @@ type ResultMatrix internal (name: string, cells: string array array, display: st
     member _.Display = display
     member _.CanReuse = canReuse
     /// m(λ) as a product (v0.7.0): each factor's coefficients ("1 -2") followed by its exponent, for
-    /// ExactFormat.Factored. Null for other outputs and for a single factor with the exponent 1. Not written to JSON.
+    /// ExactFormat.Factored. A^k and e^A (the formula of power-formula and exact matrix-exp): its terms, for
+    /// ExactFormat.MatrixFunction. Null for other outputs and for a single factor with the exponent 1. Not written to
+    /// JSON.
     [<JsonIgnore>]
     member _.Factors = if isNull factors then null else Array.copy factors
 
@@ -131,6 +133,14 @@ type StepKind =
     /// P Column; the snapshot v, Nᵢv, Nᵢ²v, … as columns (none past 256 cells, n × n); Factor the number the chain was
     /// multiplied by for integer entries, or null.
     | JordanChain = 16
+    /// A^k and e^A by spectral projections (v0.7.0). FreeIndex i numbers the eigenvalue λᵢ; snapshots only up to 256
+    /// cells. Reading "projection" (the snapshot Gᵢ; Value λᵢ, Count its multiplicity, Depth its largest block s),
+    /// "nilpotent" (the snapshot Nᵢ = (A − λᵢI)Gᵢ; Count s), "conjugate" and "conjugate-nilpotent" (the snapshot Gᵢ or
+    /// Nᵢ, the conjugate of the one numbered Count; Value λᵢ), "real" and "imaginary" (the snapshot Xᵢ or Yᵢ of the
+    /// complex pair λᵢ and number Count; Terminal its one term, see ExactFormat.MatrixFunction; Depth s), "check"
+    /// (ΣGᵢ = I and Σ(λᵢGᵢ + Nᵢ) = A) or "formula" (Element "A^k" or "e^A", Terminal its terms). For a nilpotent A
+    /// "power" (the snapshot A^Count) and "series" (e^A = I + A + … with A^Count = 0).
+    | SpectralTerm = 17
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

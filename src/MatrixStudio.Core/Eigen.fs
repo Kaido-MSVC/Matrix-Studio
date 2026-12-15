@@ -19,7 +19,7 @@ module internal Eigen =
     let cayleyHamiltonOrder = 32
 
     /// Asserts what the algorithms guarantee; a failure is a bug, never a result.
-    let private assertion holds what = if not holds then raise (InvalidOperationException($"Internal check failed: {what}."))
+    let assertion holds what = if not holds then raise (InvalidOperationException($"Internal check failed: {what}."))
 
     let private orderCheck (x: 'T[,]) =
         Limits.square (x.GetLength 0) (x.GetLength 1)
@@ -359,7 +359,7 @@ module internal Eigen =
         | RationalBasis b -> b.GetLength 1
         | RadicalBasis b -> b.GetLength 1
 
-    let private cellTexts basis =
+    let cellTexts basis =
         match basis with
         | RationalBasis b -> Array2D.map string b
         | RadicalBasis b -> Array2D.map Radical.format b
@@ -473,7 +473,7 @@ module internal Eigen =
                 u.Roots |> Array.forall (fun z -> abs z.Imaginary <= 1e-12 * (1.0 + abs z.Real)))
 
     /// The quadratic with the roots a ± b√d: λ² − 2aλ + (a² − d·b²).
-    let private quadraticOf (q: Quadratic) =
+    let quadraticOf (q: Quadratic) =
         let two = Rational.Create(2I, BigInteger.One)
         let norm = Rational.Subtract(Rational.Multiply(q.A, q.A),
                                      Rational.Multiply(Rational.Multiply(q.B, q.B), Rational.Create(q.D, BigInteger.One)))
@@ -481,7 +481,7 @@ module internal Eigen =
 
     /// The factors of p(λ) with their multiplicities: the rational roots, the quadratic factors (each with its pair of
     /// roots as text) and the unsplit ones.
-    let private factorLists (spectrum: Spectrum) =
+    let factorLists (spectrum: Spectrum) =
         let roots = [ for v, m in spectrum.Values do match v with RationalValue r -> yield r, m | _ -> () ]
         // Each quadratic factor once, from the first of its pair.
         let quadratics =
@@ -502,7 +502,7 @@ module internal Eigen =
             $"≈{format (z.Real + 0.0)}{sign}{format z.Imaginary}i"
 
     /// The index before i of the conjugate of the i-th exact eigenvalue, when it comes first; None otherwise.
-    let private conjugateOf (spectrum: Spectrum) i =
+    let conjugateOf (spectrum: Spectrum) i =
         match fst spectrum.Values[i] with
         | RadicalValue q ->
             let conjugate = valueText (RadicalValue (Radical.conjugate q))
@@ -511,7 +511,7 @@ module internal Eigen =
 
     /// Array.Parallel.init whose exceptions come out as themselves, not wrapped in an AggregateException: cancellation
     /// first, else the first one in order (for example the 16,384-bit message).
-    let private parallelInit count (f: int -> 'T) =
+    let parallelInit count (f: int -> 'T) =
         try Array.Parallel.init count f
         with :? AggregateException as e ->
             let inner = e.Flatten().InnerExceptions
@@ -823,7 +823,7 @@ module internal Eigen =
         ranks.ToArray(), powers.ToArray()
 
     /// REF or RREF of an integer matrix over ℚ, and its pivots.
-    let private eliminateInteger (token: CancellationToken) reduced (m: BigInteger[,]) =
+    let eliminateInteger (token: CancellationToken) reduced (m: BigInteger[,]) =
         let m = Array2D.map (fun v -> Rational.Create(v, BigInteger.One)) m
         let reduced, pivots, _ = Elimination.eliminate Elimination.rationalField (Trace(Elimination.rationalField, false, token)) false token reduced (m.GetLength 1) m
         reduced, pivots
@@ -837,7 +837,7 @@ module internal Eigen =
 
     /// q(A) for a factor q of p with its multiplicity, from the integer matrix L·A: the rank sequence of q(A), the
     /// last power (up to a factor) and Lᵈ·q(A).
-    let private factorRanks (token: CancellationToken) (la: BigInteger[,]) l (q: Rational[]) multiplicity =
+    let factorRanks (token: CancellationToken) (la: BigInteger[,]) l (q: Rational[]) multiplicity =
         let value = Poly.valueAt token la (scaledFactor l q)
         let rank m = (snd (eliminateInteger token false m)).Length
         let target = la.GetLength 0 - multiplicity * (q.Length - 1)

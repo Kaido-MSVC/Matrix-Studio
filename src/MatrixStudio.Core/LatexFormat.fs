@@ -105,13 +105,19 @@ type LatexFormat private () =
                "m(λ)", ("m(\\lambda)", Some "m(\\lambda): minimal polynomial, ")
                // v0.7.0 Jordan form; J is written with its blocks ruled off (see jordanLatex).
                "J", ("J", None)
-               "blocks", ("\\operatorname{blocks}", Some "\\operatorname{blocks}: Jordan block sizes, one row for each eigenvalue, ") ]
+               "blocks", ("\\operatorname{blocks}", Some "\\operatorname{blocks}: Jordan block sizes, one row for each eigenvalue, ")
+               // v0.7.0 matrix functions, written as formulas (see functionLatex); G1, N1, X1 and Y1 … are matched by
+               // spectralName below.
+               "A^k", ("A^{k}", None)
+               "e^A", ("e^{A}", None) ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
     /// v0.6.0: the eigenspace E1 … E32 ("E_{\lambda_{1}}") and the unsplit factor q1(λ) … ("q_{1}(\lambda)").
     static let eigenspaceName = Regex(@"^E([1-9][0-9]?)$", RegexOptions.CultureInvariant)
     static let factorName = Regex(@"^q([1-9][0-9]?)\(λ\)$", RegexOptions.CultureInvariant)
+    /// v0.7.0: the matrices of the formulas of A^k and e^A.
+    static let spectralName = Regex(@"^([GNXY])([1-9][0-9]?)$", RegexOptions.CultureInvariant)
 
     static let version =
         let v = typeof<LatexFormat>.Assembly.GetName().Version
@@ -199,7 +205,18 @@ type LatexFormat private () =
             else
                 let q = factorName.Match output
                 if q.Success then Some ($"q_{{{q.Groups[1].Value}}}(\\lambda)", $"q_{{{q.Groups[1].Value}}}(\\lambda): a factor of p(\\lambda) left unsplit, ")
-                else None
+                else
+                    let m = spectralName.Match output
+                    if not m.Success then None
+                    else
+                        let i = m.Groups[2].Value
+                        let latex = $"{m.Groups[1].Value}_{{{i}}}"
+                        let meaning =
+                            match m.Groups[1].Value with
+                            | "G" -> $"projection onto the generalized eigenspace of \\lambda_{{{i}}}"
+                            | "N" -> $"nilpotent part (A - \\lambda_{{{i}}} I) G_{{{i}}}"
+                            | _ -> $"for the complex pair of \\lambda_{{{i}}}"
+                        Some (latex, $"{latex}: {meaning}, ")
 
     /// The LaTeX name of an output and the start of its comment line ("result": no name, "result: ").
     static let name (output: string) =
@@ -368,6 +385,40 @@ type LatexFormat private () =
             | true, m when m > 1 -> $"{body}^{{{m}}}"
             | _ -> raise (ArgumentException("A step row must be at least 1.")) ]
 
+    /// The formula of A^k or e^A from its terms (see ExactFormat.MatrixFunction), in pieces a line can break between:
+    /// "3^{k} G_{1}", "{} + \binom{k}{1} 3^{k-1} N_{1}"; "e^{2}(G_{1}", "{} + N_{1})", "{} + e^{…}(\cos(…) X_{2}", ….
+    static let functionLatex (name: string) (terms: string array) repeating =
+        if isNull terms || terms.Length = 0 then raise (ArgumentException("The step has no value."))
+        let count (text: string) =
+            match Int32.TryParse(text, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture) with
+            | true, v when v >= 1 && v <= 64 -> v
+            | _ -> raise (ArgumentException("A step row must be at least 1."))
+        let cell text = LatexFormat.Cell(text, repeating)
+        let nilpotent i j = if j = 1 then $"N_{{{i}}}" else $"N_{{{i}}}^{{{j}}}"
+        let exponential (a: string) = match a with "0" -> "" | "1" -> "e" | _ -> $"e^{{{cell a}}}"
+        let pieces (term: string) =
+            match name, term.Split(' ') with
+            | "A^k", [| i; value; size |] ->
+                let i, size = count i, count size
+                let basis = if value |> Seq.forall Char.IsAsciiDigit then cell value else $"\\left({cell value}\\right)"
+                [ for j in 0 .. size - 1 ->
+                    if j = 0 then $"{basis}^{{k}} G_{{{i}}}" else $"\\binom{{k}}{{{j}}} {basis}^{{k-{j}}} {nilpotent i j}" ]
+            | "e^A", [| i; value; size |] ->
+                let i, size = count i, count size
+                let group = value <> "0" && size > 1
+                [ for j in 0 .. size - 1 ->
+                    let matrix = if j = 0 then $"G_{{{i}}}" elif j = 1 then nilpotent i 1 else $"\\frac{{1}}{{{j}!}} {nilpotent i j}"
+                    let before = if j > 0 then "" elif group then exponential value + " (" elif value = "0" then "" else exponential value + " "
+                    before + matrix + (if group && j = size - 1 then ")" else "") ]
+            | "e^A", [| i; real; imaginary; root |] ->
+                let i, b = count i, $"\\left({cell imaginary}\\right)"
+                let factor = if root = "1" then "" else cell root + " "
+                let before, after = if real = "0" then "", "" else exponential real + " (", ")"
+                [ $"{before}\\cos{b} X_{{{i}}}"; $"{{}} - {factor}\\sin{b} Y_{{{i}}}{after}" ]
+            | _ -> raise (ArgumentException("Unknown step reading."))
+        terms |> List.ofArray |> List.collect pieces
+        |> List.mapi (fun k piece -> if k = 0 || piece.StartsWith "{} -" then piece else "{} + " + piece)
+
     /// p(λ), q1(λ) … and m(λ) are written as polynomials, not as a row of coefficients.
     static let isPolynomialOutput (name: string) = name = "p(λ)" || name = "m(λ)" || (not (isNull name) && factorName.IsMatch name)
 
@@ -382,6 +433,15 @@ type LatexFormat private () =
             let label, _ = name output.Name
             let counts = output.Display[0] |> Array.map (fun cell -> LatexFormat.Cell(cell, false)) |> String.concat ", "
             [ "% inertia: positive, negative and zero coefficients"; $"{label.Value} = ({counts})" ]
+        elif MatrixFiles.IsFormulaOutput output then
+            let label, _ = name output.Name
+            // Three terms a line, aligned at the left.
+            let lines = functionLatex output.Name output.Factors o.RepeatingDecimals |> List.chunkBySize 3 |> List.map (String.concat " ")
+            let body =
+                match lines with
+                | [ line ] -> $"{label.Value} = {line}"
+                | _ -> $"\\begin{{aligned}}\n{label.Value} = {{}} & " + String.Join(" \\\\\n & ", lines) + "\n\\end{aligned}"
+            [ "% " + label.Value + ": formula"; body ]
         elif isScalar operation output then
             let value = LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals)
             // A named scalar (rank, nullity) among other outputs: "\operatorname{rank}(A) = 2". A scalar result alone
@@ -439,7 +499,9 @@ type LatexFormat private () =
                "p(λ)", "p(\\lambda)"
                "q(λ)", "q(\\lambda)"
                "λ≈", "\\tilde{\\lambda}"
-               "λ", "\\lambda" ]
+               "λ", "\\lambda"
+               "k ≥", "k \\geq"
+               "0^0 = 1", "0^{0} = 1" ]
     /// One of the formulas above, the longer ones first.
     static let warningFormula =
         let alternatives = warningFormulas.Keys |> Seq.sortByDescending _.Length |> Seq.map Regex.Escape |> String.concat "|"
@@ -470,7 +532,8 @@ type LatexFormat private () =
     /// Whether a document stretches its rows: a v0.6.0 operation (char-poly, eigen) with a matrix holding \frac or
     /// \sqrt (exact eigenvalues and eigenvectors). Floating-point eigen writes decimals and never does.
     static let stretches (operation: string) (parts: (string * string) list) =
-        (operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan")
+        (operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan"
+         || operation = "power-formula" || operation = "matrix-exp")
         && parts |> List.exists (fun (_, body) -> (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\sqrt")))
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
@@ -561,7 +624,8 @@ type LatexFormat private () =
         | StepKind.Congruence
         | StepKind.MinimalExponent
         | StepKind.JordanRanks
-        | StepKind.JordanChain -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.JordanChain
+        | StepKind.SpectralTerm -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -580,7 +644,8 @@ type LatexFormat private () =
         | StepKind.Congruence
         | StepKind.MinimalExponent
         | StepKind.JordanRanks
-        | StepKind.JordanChain -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.JordanChain
+        | StepKind.SpectralTerm -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -872,6 +937,58 @@ type LatexFormat private () =
                 if isNull step.Factor then [] else [ Words "(the chain times"; Formula (cell step.Factor); Words "for integer entries)" ]
             [ Words "Chain"; Formula (index step.Row); Words "of"; Formula $"\\lambda_{{{i}}}"; Words ", length"; Formula (index k); Words ":" ]
             @ conditions @ [ Words ";"; Formula (String.concat ", " vectors) ] @ place @ factor
+        | StepKind.SpectralTerm ->
+            let indexed (letter: string) i = $"{letter}_{{{index i}}}"
+            let lambda i = indexed "\\lambda" i
+            let value () = Formula $"{lambda step.FreeIndex} = {cell step.Value}"
+            let formula name =
+                match functionLatex name step.Terminal repeating with
+                | first :: rest -> Formula first :: List.map Formula rest
+                | [] -> unknown ()
+            /// "G_{1}", "{} + N_{1}", "{} + \frac{1}{2!} N_{1}^{2}", …; the middle of a long sum is left out.
+            let series zero one size =
+                let term j = match j with 0 -> zero | 1 -> "{} + " + one | _ -> $"{{}} + \\frac{{1}}{{{j}!}} {one}^{{{j}}}"
+                (if size <= 4 then List.init size term else [ term 0; term 1; "{} + \\cdots"; term (size - 1) ]) |> List.map Formula
+            match step.Reading with
+            | "projection" ->
+                let i = step.FreeIndex
+                let g = indexed "G" i
+                let shifted matrix =
+                    let difference = $"{matrix} - {lambda i} I"
+                    Formula (if step.Depth = 1 then difference else $"({difference})^{{{index step.Depth}}}")
+                [ value (); Words "with"; Formula $"\\operatorname{{alg}} = {index step.Count}"; Words "and largest block"; Formula (index step.Depth); Words ":"
+                  Formula $"{g} = V (W^{{\\mathsf{{T}}}} V)^{{-1}} W^{{\\mathsf{{T}}}}"; Words ", with bases"; Formula "V"; Words "and"; Formula "W"
+                  Words "of the null spaces of"; shifted "A"; Words "and"; shifted "A^{\\mathsf{T}}" ]
+            | "nilpotent" ->
+                let i = step.FreeIndex
+                let g, n = indexed "G" i, indexed "N" i
+                [ Formula $"{n} = (A - {lambda i} I) {g}"; Words ","; Formula $"{n}^{{{index step.Count}}} = 0" ]
+            | "conjugate" | "conjugate-nilpotent" ->
+                let letter = if step.Reading = "conjugate" then "G" else "N"
+                (if letter = "G" then [ value (); Words "is the conjugate of"; Formula (lambda step.Count); Words ":" ] else [])
+                @ [ Formula (indexed letter step.FreeIndex); Formula $"= \\overline{{{indexed letter step.Count}}}" ]
+            | "real" | "imaginary" ->
+                let i = step.FreeIndex
+                let xName, yName = indexed "X" i, indexed "Y" i
+                if step.Reading = "imaginary" then [ Formula yName; Words "; the two terms add up to" ] @ formula "e^A"
+                else
+                    let root =
+                        match step.Terminal with
+                        | [| term |] when term.Split(' ').Length = 4 -> (match (term.Split ' ')[3] with "1" -> "" | r -> cell r + " ")
+                        | _ -> raise (ArgumentException("The step has no value."))
+                    [ Formula (lambda i); Words "and"; Formula (lambda step.Count); Words "together in real numbers:" ]
+                    @ series (indexed "G" i) (indexed "N" i) step.Depth
+                    @ [ Formula $"= \\frac{{1}}{{2}} ({xName} + i {root}{yName})"; Words ";"; Formula xName; Words ":" ]
+            | "check" ->
+                [ Words "Check:"; Formula "\\sum_{i} G_{i} = I"; Words ","; Formula "\\sum_{i} (\\lambda_{i} G_{i} + N_{i}) = A" ]
+            | "formula" ->
+                match step.Element with
+                | "A^k" | "e^A" -> Formula (fst outputNames[step.Element] + " =") :: formula step.Element
+                | _ -> unknown ()
+            | "power" -> [ Formula $"A^{{{index step.Count}}}" ]
+            | "series" ->
+                [ Formula $"A^{{{index step.Count}}} = 0"; Words ", so"; Formula "e^{A} =" ] @ series "I" "A" step.Count
+            | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -960,7 +1077,8 @@ type LatexFormat private () =
                 match step.Kind with
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
-                | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain ->
+                | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain
+                | StepKind.SpectralTerm ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if MatrixFiles.ShowsSnapshot step then

@@ -28,15 +28,15 @@ module internal Numeric =
         let provider = LinearAlgebraControl.Provider :> ILinearAlgebraProvider<double>
         provider.LUSolveFactored(r.ColumnCount, packed, nb, Array.init nb id, (r :?> DenseMatrix).Values)
 
-    /// Inverse of a nonsingular square matrix from Math.NET's LU (PA = LU): A⁻¹ solves L·U·X = P, done as blocked
-    /// forward and back substitution. The update of each block row is a matrix product (Math.NET's parallel,
-    /// cache-blocked multiply) and only the small diagonal blocks are solved row by row. Matrix.Inverse() solves
-    /// all n columns at once instead, which is slow once the matrix outgrows the cache (6.5 s against 1.0 s at 1000).
-    let blockedInverse (token: CancellationToken) (a: Matrix<double>) =
+    /// Solves A·X = B for a nonsingular square A of order n and a B with n columns, from Math.NET's LU (PA = LU):
+    /// L·U·X = P·B, done as blocked forward and back substitution in x, which holds B and then X. The update of each
+    /// block row is a matrix product (Math.NET's parallel, cache-blocked multiply) and only the small diagonal blocks
+    /// are solved row by row. Math.NET solves all n columns at once instead, which is slow once the matrix outgrows
+    /// the cache (the inverse: 6.5 s against 1.0 s at 1000).
+    let blockedSolve (token: CancellationToken) (a: Matrix<double>) (x: DenseMatrix) =
         let n = a.RowCount
         let lu = a.LU()
         let lower, upper = lu.L, lu.U
-        let x = DenseMatrix.CreateIdentity n
         x.PermuteRows(lu.P)
         let starts = [| 0 .. leafOrder .. n - 1 |]
         for start in starts do
@@ -55,6 +55,9 @@ module internal Numeric =
             x.SetSubMatrix(start, 0, r)
             token.ThrowIfCancellationRequested()
         x :> Matrix<double>
+
+    /// Inverse of a nonsingular square matrix: A·X = I.
+    let blockedInverse token (a: Matrix<double>) = blockedSolve token a (DenseMatrix.CreateIdentity a.RowCount)
 
     let maxAbs (a: Matrix<double>) =
         a.Enumerate() |> Seq.fold (fun current value -> max current (abs value)) 0.0
