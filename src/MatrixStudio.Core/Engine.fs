@@ -10,29 +10,35 @@ type MatrixEngine private () =
                      "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
-    static let decompositions = [| "lu"; "qr"; "cholesky"; "svd"; "eigen"; "char-poly" |]
+    static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly" |]
+    // v0.7.0 decompositions the app does not show yet (its page and texts come in stage 6).
+    static let notInApp = [| "quadratic-form" |]
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares"; "cramer" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
     static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
                      "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis";
-                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen" |]
+                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form" |]
+    // Operations without a floating-point mode (decision D12); min-poly will be the first.
+    static let exactOnly: string array = [||]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]
     // Outputs that are scalars by name, for results that mix scalars and matrices (v0.5.0: subspaces, minors,
     // cofactor expansion, Cramer's rule).
-    static let scalarNames = set [ "rank"; "nullity"; "det(A)" ]
+    static let scalarNames = set [ "rank"; "nullity"; "det(A)"; "signature" ]
     static let entryName = Text.RegularExpressions.Regex(@"^[MC]\[[0-9]{1,2},[0-9]{1,2}\]$", Text.RegularExpressions.RegexOptions.CultureInvariant)
     static member BasicOperations = Array.copy basic
     static member GeneratorOperations = Array.copy generators
     static member VectorOperations = Array.copy vectors
-    static member DecompositionOperations = Array.copy decompositions
+    static member DecompositionOperations = decompositions |> Array.filter (fun operation -> not (Array.contains operation notInApp))
     static member EquationOperations = Array.copy equations
     static member Operations = Array.concat [basic; generators; vectors; decompositions; equations]
     static member RequiresB(operation) = Array.contains operation binary
     static member RequiresA(operation) = operation = "diagonal" || not (Array.contains operation generators)
     static member SupportsExact(operation) = Array.contains operation exact
+    /// Whether an operation has a floating-point mode; the others need exact mode (v0.7.0). False for unknown names.
+    static member SupportsFloat(operation) = Array.contains operation MatrixEngine.Operations && not (Array.contains operation exactOnly)
 
     /// Whether an output of a result is a scalar, shown and written as a number alone: a 1 × 1 output that is the
     /// "result" of a scalar operation (trace, determinant, rank, norms, condition, dot, length, angle) or carries a
@@ -51,6 +57,8 @@ type MatrixEngine private () =
         ArgumentNullException.ThrowIfNull request.Limits
         cancellationToken.ThrowIfCancellationRequested()
         if not (Array.contains request.Operation MatrixEngine.Operations) then Limits.fail "Unknown operation."
+        if request.Mode = ArithmeticMode.Float && not (MatrixEngine.SupportsFloat request.Operation) then
+            Limits.fail "This operation requires exact mode."
         if request.Precision < 1 || request.Precision > 17 then Limits.fail "Display precision must be between 1 and 17."
         if not (Double.IsFinite request.Tolerance) || request.Tolerance < 1e-16 || request.Tolerance > 0.1 then
             Limits.fail "Relative tolerance must be from 1e-16 to 0.1."
@@ -58,6 +66,7 @@ type MatrixEngine private () =
             if Array.contains request.Operation Spaces.operations then Spaces.run request cancellationToken
             elif Array.contains request.Operation Cofactors.operations then Cofactors.run request cancellationToken
             elif Array.contains request.Operation Eigen.operations then Eigen.run request cancellationToken
+            elif Array.contains request.Operation QuadraticForm.operations then QuadraticForm.run request cancellationToken
             else
                 match request.Mode with
                 | ArithmeticMode.Exact -> Elimination.exact request cancellationToken

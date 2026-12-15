@@ -81,7 +81,7 @@ foreach ($n in $Order) {
     Write-Input $b $n 1 (20261216 + $n)
     foreach ($name in $Operation) {
         # Several outputs need JSON, which also is the largest file; one output is written as CSV.
-        $format = if ($name -in 'lu', 'qr', 'svd', 'eigen', 'subspaces') { 'json' } else { 'csv' }
+        $format = if ($name -in 'lu', 'qr', 'svd', 'eigen', 'quadratic-form', 'subspaces') { 'json' } else { 'csv' }
         # Every run overwrites the same file (hundreds of MiB each at 2000).
         $output = Join-Path $destination "output.$format"
         $arguments = @($name, '--mode', 'float', '--a', $a, '--format', $format, '--output', $output, '--force', '--max-dim', "$([Math]::Max($n, 2000))")

@@ -8,6 +8,42 @@ open System.Text
 /// Display forms for exact (fraction) results. Shared by the GUI and the CLI; results themselves stay fractions.
 [<AbstractClass; Sealed>]
 type ExactFormat private () =
+    /// A sum of cells times terms: "2y_1^2 - (3/2)y_2^2". Zero cells are left out, as are coefficients 1 and -1.
+    static let combination (minus: string) (cells: string array) (term: int -> string) =
+        let terms =
+            [ for i in 0 .. cells.Length - 1 do
+                let cell = cells[i].Trim()
+                if cell <> "0" then
+                    let negative = cell.StartsWith '-'
+                    let magnitude = if negative then cell.Substring 1 else cell
+                    let coefficient = if magnitude = "1" then "" elif magnitude.Contains '/' then $"({magnitude})" else magnitude
+                    yield negative, coefficient + term (i + 1) ]
+        match terms with
+        | [] -> "0"
+        | (negative, first) :: rest ->
+            (if negative then minus else "") + first
+            + (rest |> List.map (fun (n, t) -> (if n then $" {minus} " else " + ") + t) |> String.concat "")
+
+    /// The standard form of a quadratic form from its exact coefficients d₁ … dₙ (the cells of D of quadratic-form,
+    /// fractions or repeating decimals): "2y_1^2 + (3/2)y_2^2", or with unicode "2y₁² + (3/2)y₂²" (v0.7.0).
+    static member StandardForm(coefficients: string array, unicode: bool) : string =
+        ArgumentNullException.ThrowIfNull(coefficients)
+        let subscript (n: int) = n.ToString(CultureInfo.InvariantCulture) |> String.map (fun c -> "₀₁₂₃₄₅₆₇₈₉"[int c - int '0'])
+        if unicode then combination "−" coefficients (fun i -> $"y{subscript i}²")
+        else combination "-" coefficients (fun i -> $"y_{i}^2")
+
+    /// "x_1 + (1/2)x_2" from exact coefficients.
+    static member internal LinearForm(coefficients: string array) : string = combination "-" coefficients (fun i -> $"x_{i}")
+
+    /// The normal form of the same coefficients: n₊ squares with +, then n₋ with −: "z_1^2 + z_2^2 - z_3^2".
+    static member internal NormalForm(coefficients: string array) : string =
+        combination "-" (ExactFormat.NormalSigns coefficients) (fun i -> $"z_{i}^2")
+
+    /// The coefficients "1", "-1" of the normal form, positive ones first; zeros are left out.
+    static member internal NormalSigns(coefficients: string array) : string array =
+        let negative, positive = coefficients |> Array.filter (fun c -> c <> "0") |> Array.partition (fun c -> c.StartsWith '-')
+        Array.append (Array.create positive.Length "1") (Array.create negative.Length "-1")
+
     /// Digits after the point (non-repeating part plus period) beyond which a fraction keeps its fraction form.
     static member DefaultMaxDigits = 100
 

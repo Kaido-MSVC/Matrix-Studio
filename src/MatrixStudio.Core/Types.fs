@@ -99,6 +99,12 @@ type StepKind =
     | QuadraticRoots = 11
     /// Diagonalization (v0.6.0): Reading "P", "D", "AP" or "PD" (AP = PD), the matrix as the snapshot.
     | Diagonalize = 12
+    /// Diagonalizing a quadratic form by congruence (v0.7.0). Count is 1 when S = (A + Aᵀ)/2 stands for A. Reading
+    /// "minors" (the snapshot A or S; Terminal Δ₁…Δₙ; Value "positive-definite", "negative-definite" or
+    /// "undecided"), "swap" (rows and columns Row ↔ Column), "add" (Column added to Row), "eliminate" (Factor ×
+    /// Column subtracted from Row) or "standard-form" (the snapshot P with x = Py; Element the coefficients
+    /// "d₁ d₂ …" of q; Terminal the rows of P⁻¹, so y = P⁻¹x).
+    | Congruence = 13
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

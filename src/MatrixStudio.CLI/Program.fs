@@ -86,6 +86,16 @@ let private help () =
     printfn "  without eigenvectors. The status is diagonalizable, diagonalizable-complex (over C only) or"
     printfn "  not-diagonalizable. --integer-basis scales each eigenvector to integers."
     printfn "  Floating-point eigen is unchanged: λ and V, any size."
+    printfn "Quadratic forms"
+    printfn "  quadratic-form studies q(x) = x^T A x for a square A; a non-symmetric A is replaced by"
+    printfn "  (A + A^T)/2, with a warning. The status is positive-definite, positive-semidefinite,"
+    printfn "  negative-definite, negative-semidefinite, indefinite or zero (A = 0). Writes inertia (the"
+    printfn "  numbers of positive, negative and zero coefficients) and signature (positive - negative)."
+    printfn "  --mode exact, up to 64 x 64: also the leading principal minors Δ, the coefficients D of the"
+    printfn "  standard form q = d_1 y_1^2 + ... + d_n y_n^2 and P with x = P y (P^T A P = diag(D)); TXT adds"
+    printfn "  the line q = ... . The normal form has the signs of D only: z_i = sqrt(|d_i|) y_i."
+    printfn "  Floating point: also the eigenvalues λ; |λ| up to --tolerance times the largest |λ| counts as"
+    printfn "  zero, so a semidefinite result depends on it (use exact mode for a proven one). No steps."
     printfn "Exit codes 0 success, 2 usage, 3 input/output, 4 calculation, 130 cancellation."
 
 /// Columns a character takes in a console: 2 for East Asian wide and full-width forms.
@@ -144,7 +154,8 @@ let private isOutOfMemory (error: exn) =
     | :? AggregateException as several -> several.Flatten().InnerExceptions |> Seq.exists (fun e -> e :? OutOfMemoryException)
     | _ -> false
 
-let private run (operation: string) (options: Dictionary<string,string>) (token: CancellationToken) =
+/// run with the operations that have a floating-point mode; tests pass their own rule.
+let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictionary<string,string>) (token: CancellationToken) =
     let get key fallback =
         match options.TryGetValue key with
         | true, v -> v
@@ -275,6 +286,11 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
         if op <> "" && ((allInputs |> Array.exists (comparePath op)) || not (destinations.Add(Path.GetFullPath op))) then
             invalidArg "--output" "The output must differ from all inputs and other outputs."
     let mutable code = 0
+    // Refused before any file is opened, so a large one is neither counted nor asked about (v0.7.0).
+    let refused = mode = ArithmeticMode.Float && not (supportsFloat operation)
+    if refused then
+        eprintfn "This operation requires exact mode."
+        code <- 4
     let writeOutput path maxBytes (write: TextWriter -> unit) =
         if not (has "--force") then MatrixFiles.WriteTo(path, false, maxBytes, write)
         else
@@ -288,7 +304,7 @@ let private run (operation: string) (options: Dictionary<string,string>) (token:
                 MatrixFiles.WriteTo(path, true, maxBytes, write)
             finally
                 for stream in protectedInputs do stream.Dispose()
-    for ap,bp,op in jobs do
+    for ap,bp,op in (if refused then [||] else jobs) do
         token.ThrowIfCancellationRequested()
         try
             let a, b =
@@ -376,7 +392,7 @@ let main args =
         | [||] | [|"--help"|] -> help (); 0
         | [|"--version"|] -> printfn "%s" title; 0
         | _ when args.Length = 2 && args[1] = "--help" && Array.contains args[0] MatrixEngine.Operations -> help (); 0
-        | _ when Array.contains args[0] MatrixEngine.Operations -> run args[0] (parseArguments args[1..]) cancel.Token
+        | _ when Array.contains args[0] MatrixEngine.Operations -> runWith MatrixEngine.SupportsFloat args[0] (parseArguments args[1..]) cancel.Token
         | _ -> invalidArg "operation" "Unknown operation. Run --help for usage."
     with
     | :? OperationCanceledException -> 130

@@ -326,6 +326,9 @@ type MatrixFiles private () =
                 // v0.6.0: p(λ) and qₖ(λ) also as a polynomial (report 4.2); no older output has these names.
                 if MatrixFiles.IsPolynomialOutput output then
                     line $"{output.Name} = {ExactFormat.Polynomial((shown output.Display)[0], false)}"
+                // v0.7.0: the standard form after D of quadratic-form, the only result with an inertia.
+                if output.Name = "D" && result.Outputs |> Array.exists (fun other -> other.Name = "inertia") then
+                    line $"q = {ExactFormat.StandardForm(shown output.Display |> Array.map Array.head, false)}, x = Py"
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
                 line $"{idx+1}. {step.Description}"

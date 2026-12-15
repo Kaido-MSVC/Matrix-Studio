@@ -97,7 +97,11 @@ type LatexFormat private () =
                "adj(A)", ("\\operatorname{adj}(A)", None)
                "det(A)", ("\\det(A)", None)
                "det(A_i)", ("D", Some "D: det(A_1), ..., det(A_n), ")
-               "terms", ("t", Some "t: terms a_{ij} C_{ij} of the expansion, ") ]
+               "terms", ("t", Some "t: terms a_{ij} C_{ij} of the expansion, ")
+               // v0.7.0 quadratic forms; inertia is written as a tuple (see outputLinesWith).
+               "inertia", ("(n_+, n_-, n_0)", Some "inertia, ")
+               "signature", ("n_+ - n_-", None)
+               "Δ", ("\\Delta", Some "\\Delta: leading principal minors, ") ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
@@ -301,6 +305,25 @@ type LatexFormat private () =
             (if negative then "-" else "") + first
             + (rest |> List.map (fun (n, t) -> (if n then " - " else " + ") + t) |> String.concat "")
 
+    /// A sum of cells times terms (1-based), in pieces a line can break between: "2y_1^{2}", "{} - \frac{3}{2}y_2^{2}".
+    /// Zero cells are left out, as are coefficients 1 and -1; no term at all is "0".
+    static let combinationLatex (cells: string array) (term: int -> string) repeating =
+        let terms =
+            [ for i in 0 .. cells.Length - 1 do
+                let cell = if isNull cells[i] then raise (notANumber ()) else cells[i].Trim()
+                if not (isZeroCell cell) then
+                    let negative = cell.StartsWith('-')
+                    let magnitude = LatexFormat.Cell((if negative then cell.Substring 1 else cell), repeating)
+                    if magnitude.StartsWith('-') then raise (notANumber ())
+                    yield negative, (if magnitude = "1" then "" else magnitude) + term (i + 1) ]
+        match terms with
+        | [] -> [ "0" ]
+        | (negative, first) :: rest ->
+            ((if negative then "-" else "") + first) :: (rest |> List.map (fun (n, t) -> (if n then "{} - " else "{} + ") + t))
+
+    /// "y_1", "y_{12}".
+    static let indexed (letter: string) (i: int) = if i < 10 then $"{letter}_{i}" else $"{letter}_{{{i}}}"
+
     /// p(λ) and q1(λ) … are written as polynomials, not as a row of coefficients.
     static let isPolynomialOutput (name: string) = name = "p(λ)" || (not (isNull name) && factorName.IsMatch name)
 
@@ -311,6 +334,10 @@ type LatexFormat private () =
             let label, commentLabel = name output.Name
             let degree = output.Display[0].Length - 1
             [ "% " + commentLabel + $"degree {degree}"; $"{label.Value} = {polynomialLatex output.Display[0] o.RepeatingDecimals}" ]
+        elif output.Name = "inertia" && not (isNull output.Display) && output.Display.Length = 1 && not (isNull output.Display[0]) then
+            let label, _ = name output.Name
+            let counts = output.Display[0] |> Array.map (fun cell -> LatexFormat.Cell(cell, false)) |> String.concat ", "
+            [ "% inertia: positive, negative and zero coefficients"; $"{label.Value} = ({counts})" ]
         elif isScalar operation output then
             let value = LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals)
             // A named scalar (rank, nullity) among other outputs: "\operatorname{rank}(A) = 2". A scalar result alone
@@ -320,6 +347,10 @@ type LatexFormat private () =
             | None, _ -> [ "% scalar"; value ]
         else
             let label, commentLabel = name output.Name
+            // D of quadratic-form is the column d_1 ... d_n, not a diagonal matrix.
+            let commentLabel =
+                if operation = "quadratic-form" && output.Name = "D" then "D: coefficients d_i of q = d_1 y_1^2 + ... + d_n y_n^2 (x = Py), "
+                else commentLabel
             let shape = if full then (let r, c = size output.Display in $"{r} x {c}") else dimensions output.Display o
             let comment = "% " + commentLabel + shape
             let body = matrixLatex output.Display o full 0
@@ -334,10 +365,20 @@ type LatexFormat private () =
             raise (ArgumentException("The text has characters LaTeX output does not allow."))
         text
 
-    /// "R_1", "R_{12}".
-    static let rowName (row: int) =
-        if row < 1 then raise (ArgumentException("A step row must be at least 1."))
-        if row < 10 then $"R_{row}" else $"R_{{{row}}}"
+    /// "R_1", "C_{12}".
+    static let lineName (letter: string) (index: int) =
+        if index < 1 then raise (ArgumentException("A step row must be at least 1."))
+        indexed letter index
+    static let rowName (row: int) = lineName "R" row
+
+    /// "R_3 \leftarrow R_3 - 2R_1", from the multiple as LaTeX. A negative multiple turns the minus into a plus.
+    static let subtraction (target: string) (source: string) (value: string) =
+        let sign, magnitude = if value.StartsWith('-') then "+", value.Substring 1 else "-", value
+        let multiple =
+            if magnitude = "1" then ""
+            elif magnitude.Contains(' ') then $"\\left({magnitude}\\right) "
+            else magnitude
+        $"{target} \\leftarrow {target} {sign} {multiple}{source}"
 
     /// A number after an operator: in \left( \right) when it is negative or has a space (an exponent, a complex value).
     static let operand (latex: string) =
@@ -351,7 +392,11 @@ type LatexFormat private () =
     static let warningLatex (warning: string) =
         if isNull warning || warning.Length = 0 || warning.Length > 200 then
             raise (ArgumentException("The text has characters LaTeX output does not allow."))
-        warning.Split('×') |> Array.map (fun part -> if part = "" then part else checkedText part 200) |> String.concat "$\\times$"
+        // The symmetric part (v0.7.0) is the only other formula in a warning.
+        warning.Split("(A + Aᵀ)/2")
+        |> Array.map (fun text ->
+            text.Split('×') |> Array.map (fun part -> if part = "" then part else checkedText part 200) |> String.concat "$\\times$")
+        |> String.concat "$(A + A^{\\mathsf{T}})/2$"
 
     static let header operation (mode: ArithmeticMode) (detail: string) =
         "% Matrix Studio " + version + ": " + operation + detail + ", " + modeText mode
@@ -366,7 +411,7 @@ type LatexFormat private () =
     /// Whether a document stretches its rows: a v0.6.0 operation (char-poly, eigen) with a matrix holding \frac or
     /// \sqrt (exact eigenvalues and eigenvectors). Floating-point eigen writes decimals and never does.
     static let stretches (operation: string) (parts: (string * string) list) =
-        (operation = "eigen" || operation = "char-poly")
+        (operation = "eigen" || operation = "char-poly" || operation = "quadratic-form")
         && parts |> List.exists (fun (_, body) -> body.Contains("matrix}") && (body.Contains("\\frac") || body.Contains("\\sqrt")))
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
@@ -442,15 +487,7 @@ type LatexFormat private () =
         | StepKind.Text -> LatexFormat.StepText step.Description
         | StepKind.SwapRows -> rowName step.Row + " \\leftrightarrow " + rowName step.SourceRow
         | StepKind.DivideRow -> rowName step.Row + " \\div " + operand (factor ())
-        | StepKind.SubtractRowMultiple ->
-            let value = factor ()
-            let sign, magnitude = if value.StartsWith('-') then "+", value.Substring 1 else "-", value
-            let multiple =
-                if magnitude = "1" then ""
-                elif magnitude.Contains(' ') then $"\\left({magnitude}\\right) "
-                else magnitude
-            let target = rowName step.Row
-            $"{target} \\leftarrow {target} {sign} {multiple}{rowName step.SourceRow}"
+        | StepKind.SubtractRowMultiple -> subtraction (rowName step.Row) (rowName step.SourceRow) (factor ())
         | StepKind.ProductCell ->
             if step.Row < 1 || step.Column < 1 then raise (ArgumentException("A step row must be at least 1."))
             $"c_{{{step.Row},{step.Column}}} \\leftarrow \\sum_{{k}} a_{{{step.Row},k}} b_{{k,{step.Column}}}"
@@ -461,7 +498,8 @@ type LatexFormat private () =
         | StepKind.CharPolyTerm
         | StepKind.SyntheticDivision
         | StepKind.QuadraticRoots
-        | StepKind.Diagonalize -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.Diagonalize
+        | StepKind.Congruence -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -476,7 +514,8 @@ type LatexFormat private () =
         | StepKind.CharPolyTerm
         | StepKind.SyntheticDivision
         | StepKind.QuadraticRoots
-        | StepKind.Diagonalize -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.Diagonalize
+        | StepKind.Congruence -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -649,6 +688,46 @@ type LatexFormat private () =
             | "AP" -> [ Words "Check:"; Formula "AP" ]
             | "PD" -> [ Formula "PD"; Formula "= AP"; Words "(the matrix of the step before), so"; Formula "A = PDP^{-1}" ]
             | _ -> unknown ()
+        | StepKind.Congruence ->
+            let symmetrized = step.Count = 1
+            match step.Reading with
+            | "minors" ->
+                let minors = step.Terminal
+                if isNull minors || minors.Length = 0 then raise (ArgumentException("The step has no value."))
+                let head = if symmetrized then [ Formula "S = (A + A^{\\mathsf{T}})/2"; Words ", leading principal minors" ] else [ Words "Leading principal minors" ]
+                let verdict =
+                    match step.Value with
+                    | "positive-definite" -> "; all positive, so positive definite (Sylvester)"
+                    | "negative-definite" -> "; alternating signs from minus, so negative definite (Sylvester)"
+                    | "undecided" -> "; neither positive nor negative definite, the congruence decides"
+                    | _ -> raise (ArgumentException("The step has no value."))
+                let last = minors.Length - 1
+                let list = [ for i, v in Array.indexed minors -> Formula (indexed "\\Delta" (i + 1) + " = " + cell v + (if i < last then "," else "")) ]
+                head @ list @ [ Words verdict ]
+            | "swap" ->
+                let pair letter = Formula $"{lineName letter step.Row} \\leftrightarrow {lineName letter step.Column}"
+                [ pair "R"; Words ","; pair "C" ]
+            | "add" ->
+                let pair letter =
+                    let target = lineName letter step.Row
+                    Formula $"{target} \\leftarrow {target} + {lineName letter step.Column}"
+                [ pair "R"; Words ","; pair "C" ]
+            | "eliminate" ->
+                let pair letter = Formula (subtraction (lineName letter step.Row) (lineName letter step.Column) (cell step.Factor))
+                [ pair "R"; Words ","; pair "C" ]
+            | "standard-form" ->
+                if isNull step.Element || isNull step.Terminal then raise (ArgumentException("The step has no value."))
+                let coefficients = step.Element.Split(' ')
+                let equation left pieces = Formula (left + " = " + List.head pieces) :: (List.tail pieces |> List.map Formula)
+                let squares (letter: string) (cells: string array) = combinationLatex cells (fun i -> indexed letter i + "^{2}") repeating
+                let forms =
+                    [ for i, row in Array.indexed step.Terminal do
+                        yield! Words (if i = 0 then "with" else ",") :: equation (indexed "y" (i + 1)) (combinationLatex (row.Split(' ')) (indexed "x") repeating) ]
+                let middle = if symmetrized then "S" else "A"
+                [ Formula $"P^{{\\mathsf{{T}}}} {middle} P = D"; Words "for"; Formula "x = Py"; Words ":" ]
+                @ equation "q" (squares "y" coefficients) @ forms
+                @ (Words "; normal form" :: (squares "z" (ExactFormat.NormalSigns coefficients) |> List.map Formula))
+            | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -736,13 +815,15 @@ type LatexFormat private () =
                 // instead of running into the margin. The v0.4.0 titles stay exactly as they were.
                 match step.Kind with
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
-                | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize ->
+                | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
+                | StepKind.Congruence ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if MatrixFiles.ShowsSnapshot step then
                     // A term of the expansion of det(λI − A) shows its submatrix by name: M_{1,j} = [ … ].
                     let label =
                         if step.Kind = StepKind.CharPolyTerm && step.Reading = "term" && step.Column >= 1 then $"M_{{1,{step.Column}}} = "
+                        elif step.Kind = StepKind.Congruence && step.Reading = "standard-form" then "P = "
                         else ""
                     display (label + matrixLatex cells options true step.SplitColumn))
         line ""

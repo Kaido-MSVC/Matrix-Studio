@@ -30,7 +30,9 @@ let private singularValues = { Points = likeLu 2.1 15.5; Arrays = 4.0 }
 let private fullSvd = { Points = likeLu 13.0 92.0; Arrays = 9.0 }
 let private qr = { Points = likeLu 2.0 8.5; Arrays = 4.0 }
 let private eigen = { Points = likeLu 13.4 110.0; Arrays = 9.0 }
-let private elimination = { Points = likeLu 7.5 59.0; Arrays = 2.0 }
+/// Evd of a symmetric matrix and the residual (quadratic-form, v0.7.0 stage 2).
+let private symmetricEigen = { Points = likeLu 4.2 30.2; Arrays = 8.0 }
+let private elimination ={ Points = likeLu 7.5 59.0; Arrays = 2.0 }
 
 /// Piecewise n³: between two measured orders the factor t/n³ is interpolated, because the time grows faster than n³.
 let private secondsAt (table: Measured) n =
@@ -89,7 +91,7 @@ let sizeProblem (operation: string) (rows: int, columns: int) (a: struct (int * 
         | "add" | "subtract" | "hadamard" -> [ same ]
         | "multiply" -> [ n <> p, "A columns must equal B rows."; bounds m q ]
         | "kronecker" -> [ bounds (m * p) (n * q) ]
-        | "power" | "inverse" | "trace" | "determinant" | "lu" | "cholesky" | "eigen" -> [ square ]
+        | "power" | "inverse" | "trace" | "determinant" | "lu" | "cholesky" | "eigen" | "quadratic-form" -> [ square ]
         | "char-poly" -> [ square; n > 64L, "The characteristic polynomial supports at most 64 × 64 matrices." ]
         | "minor" | "cofactor-matrix" | "adjugate" | "cofactor-expansion" -> [ square; at64 ]
         | "cramer" -> [ square; at64; oneColumn; sameRows ]
@@ -149,6 +151,7 @@ let cost (operation: string) (exponent: int) (rows: int, columns: int) (a: struc
         | "qr" -> m * m + m * n, [ qr, cube m m n ]
         | "orthogonalize" -> m * shorter, [ qr, cube m m n ]
         | "eigen" -> n * n, [ eigen, n ]
+        | "quadratic-form" -> n, [ symmetricEigen, n ]
         | "ref" | "rref" | "gaussian" | "gauss-jordan" -> m * n, [ elimination, thin ]
         | "null-space" | "independence" | "span" | "basis" | "coordinates" -> m * n, [ elimination, thin; singularValues, thin ]
         | "change-of-basis" -> n * n, [ elimination, n; elimination, n; elimination, n; singularValues, n; singularValues, n ]

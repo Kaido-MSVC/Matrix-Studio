@@ -236,6 +236,9 @@ public sealed class LimitsTests
         Assert.IsTrue(Cost("inverse", 2000).Seconds is > 35.7 and < 45);
         Assert.IsTrue(Cost("inverse", 4000).Seconds is > 298 and < 340);
         Assert.IsTrue(Cost("determinant", 3000).Seconds > 8.0 * 27 / 8);
+        // Stage 2, end to end: 5.5 s and 198 MiB at 1,000, 34.8 s and 678 MiB at 2,000.
+        Assert.IsTrue(Cost("quadratic-form", 1000) is { Seconds: > 4.5 and < 6.5, Bytes: > 180.0 * (1 << 20) and < 260.0 * (1 << 20) });
+        Assert.IsTrue(Cost("quadratic-form", 2000) is { Seconds: > 31 and < 39, Bytes: > 600.0 * (1 << 20) and < 760.0 * (1 << 20) });
         double previous = 0;
         for (int n = 250; n <= 10_000; n += 250)
         {
