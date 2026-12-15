@@ -4,7 +4,7 @@ using Microsoft.FSharp.Core;
 
 namespace MatrixStudio.Cli.Tests;
 
-/// <summary>v0.7.0 stages 2 and 3: quadratic-form, min-poly, and refusing operations without a floating-point mode.</summary>
+/// <summary>v0.7.0 stages 2 to 4: quadratic-form, min-poly, jordan, and refusing operations without a floating-point mode.</summary>
 [TestClass]
 public sealed class QuadraticTests
 {
@@ -72,6 +72,30 @@ public sealed class QuadraticTests
             Assert.Contains("m(λ) = λ^2 - 4λ + 4 = (λ - 2)^2", exact.Output);
             Assert.Contains("the exponent of f1 in m(λ) is 2", exact.Output);
             Assert.Contains("min-poly (--mode exact only)", (await Run("--help")).Output);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task JordanNeedsExactMode()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "1/2,1/3\n0,1/2\n");
+            var refused = await Run("jordan", "--mode", "float", "--a", a);
+            Assert.AreEqual(4, refused.Code);
+            Assert.AreEqual("This operation requires exact mode.", refused.Error.Trim());
+            var exact = await Run("jordan", "--mode", "exact", "--a", a, "--integer-basis", "--steps");
+            Assert.AreEqual(0, exact.Code, exact.Error);
+            Assert.StartsWith("not-diagonalizable", exact.Output);
+            Assert.Contains($"P{Environment.NewLine}1 0{Environment.NewLine}0 3{Environment.NewLine}", exact.Output);
+            Assert.Contains("(the chain times 3 for integer entries)", exact.Output);
+            var latex = await Run("jordan", "--mode", "exact", "--a", a, "--report", "--format", "latex");
+            Assert.AreEqual(0, latex.Code, latex.Error);
+            Assert.Contains("\\operatorname{blocks}", latex.Output);
+            Assert.Contains("jordan (--mode exact only)", (await Run("--help")).Output);
         }
         finally { folder.Delete(true); }
     }

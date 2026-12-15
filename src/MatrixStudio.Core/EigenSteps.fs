@@ -220,6 +220,103 @@ module internal EigenSteps =
                            { detail "minimal" with Value = coefficientsText m; Terminal = factorsText factors
                                                    Count = (if repeated.IsEmpty then 1 else 0) })
 
+    /// One exact eigenvalue of the Jordan form as text. Shift is N = A − λI (null: not shown), Columns its columns of P
+    /// (null past 256 cells), FirstColumn the first of them (1-based), Factors the number each chain was multiplied
+    /// by (null: none), Conjugate the number of the eigenvalue whose conjugate chains these are.
+    type JordanValue =
+        { Number: int; Value: string; IsZero: bool; Multiplicity: int; Shift: string[,]; Ranks: int[]; Sizes: int list
+          Conjugate: int option; FirstColumn: int; Columns: string[,]; Factors: string[] }
+
+    let private sizesText (sizes: int list) = sizes |> List.map string |> String.concat ", "
+
+    /// k, the rank of the k-th power, the blocks of size ≥ k and the blocks of size k (without sizes: the first two).
+    let private rankTable (ranks: int[]) (sizes: int list option) =
+        let count holds = sizes |> Option.defaultValue [] |> List.filter holds |> List.length
+        Array2D.init (if sizes.IsSome then 4 else 2) ranks.Length (fun row c ->
+            let k = c + 1
+            string (match row with 0 -> k | 1 -> ranks[c] | 2 -> count (fun s -> s >= k) | _ -> count ((=) k)))
+
+    /// "v, N1v, N1^2v" (up to 4 vectors), "v, N1v, ..., N1^7v".
+    let private chainText (name: string) length =
+        let vector k = if k = 0 then "v" elif k = 1 then $"{name}v" else $"{name}^{k}v"
+        (if length <= 4 then [ for k in 0 .. length - 1 -> vector k ] else [ vector 0; vector 1; "..."; vector (length - 1) ])
+        |> String.concat ", "
+
+    /// N = A − λI, its rank sequence with the block sizes, then each chain; for a conjugate one step.
+    let jordanValue (trace: Trace<string>) n (j: JordanValue) =
+        let i = j.Number
+        let sizes = Array.ofList j.Sizes
+        let orNone (m: string[,]) = if isNull m then none else m
+        match j.Conjugate with
+        | Some other ->
+            trace.RecordDetail($"λ{i} = {j.Value} is the conjugate of λ{other}: the same blocks {sizesText j.Sizes} and the conjugate chains, columns {j.FirstColumn} to {j.FirstColumn + j.Multiplicity - 1} of P",
+                               orNone j.Columns, StepKind.JordanRanks, 0, j.FirstColumn, null, 0,
+                               { detail "conjugate" with FreeIndex = i; Value = j.Value; Count = other; Pivots = sizes
+                                                         Depth = j.FirstColumn + j.Multiplicity - 1 })
+        | None ->
+            let name = $"N{i}"
+            let definition = if j.IsZero then $"{name} = A − λ{i}I = A" else $"{name} = A − λ{i}I"
+            trace.RecordDetail($"λ{i} = {j.Value} with alg = {j.Multiplicity}: {definition}", orNone j.Shift, StepKind.JordanRanks, 0, 0, null, 0,
+                               { detail "shift" with FreeIndex = i; Value = j.Value; Count = j.Multiplicity; Depth = (if j.IsZero then 1 else 0) })
+            let last = j.Ranks.Length
+            trace.RecordDetail($"k, rank {name}^k, blocks of size ≥ k, blocks of size k: {n} − {j.Multiplicity} = {n - j.Multiplicity} is reached at k = {last}; block sizes {sizesText j.Sizes}",
+                               rankTable j.Ranks (Some j.Sizes), StepKind.JordanRanks, 0, 0, null, 0,
+                               { detail "ranks" with FreeIndex = i; Value = string (n - j.Multiplicity); Count = last; Pivots = sizes
+                                                     Terminal = [| string n; string j.Multiplicity |] })
+            let mutable column = j.FirstColumn
+            sizes |> Array.iteri (fun c length ->
+                let first = column
+                let power k = if k = 1 then name else $"{name}^{k}"
+                let conditions = if length = 1 then $"{name}v = 0" else $"{power length}v = 0, {power (length - 1)}v ≠ 0"
+                let factor = if isNull j.Factors[c] then "" else $" (the chain times {j.Factors[c]} for integer entries)"
+                let place = if length = 1 then $"column {first} of P" else $"columns {first} to {first + length - 1} of P in the reverse order"
+                // In P the chain runs from N^(k−1)v to v.
+                let snapshot =
+                    if isNull j.Columns then none
+                    else
+                        let offset = first - j.FirstColumn
+                        Array2D.init n length (fun r k -> j.Columns[r, offset + length - 1 - k])
+                trace.RecordDetail($"Chain {c + 1} of λ{i}, length {length}: {conditions}; {chainText name length}: {place}{factor}", snapshot,
+                                   StepKind.JordanChain, c + 1, first, j.Factors[c], 0,
+                                   { detail "chain" with FreeIndex = i; Count = length })
+                column <- first + length)
+
+    /// An unsplit factor q with its multiplicity: q(A) and its rank sequence, from which every root of q gets the same
+    /// block sizes; sizes is None when q may factor further, since its roots can then differ.
+    let jordanFactor (trace: Trace<string>) n number (q: Rational[]) multiplicity (value: string[,]) (ranks: int[]) (sizes: int list option) =
+        let name = $"q{number}"
+        let degree = q.Length - 1
+        let shown = not (isNull value)
+        let conclusion =
+            if multiplicity = 1 then "once, so each of its roots has one block, of size 1"
+            elif shown then $"{multiplicity} times; {name}(A):"
+            else $"{multiplicity} times"
+        trace.RecordDetail($"{name}(λ) = {polynomialText q} divides p(λ) {conclusion}", (if shown then value else none), StepKind.JordanRanks, 0, 0, null, 0,
+                           { detail "factor" with FreeIndex = number; Minor = coefficientsText q; Count = multiplicity })
+        if multiplicity > 1 then
+            let last = ranks.Length
+            let target = n - multiplicity * degree
+            let rows, conclusion =
+                match sizes with
+                | Some sizes -> ", blocks of size ≥ k, blocks of size k (for each root)", $"block sizes {sizesText sizes} for each root"
+                | None -> "", $"{name} may factor further, so its roots can have different blocks"
+            trace.RecordDetail($"k, rank {name}(A)^k{rows}: {n} − {multiplicity}·{degree} = {target} is reached at k = {last}; {conclusion}",
+                               rankTable ranks sizes, StepKind.JordanRanks, 0, 0, null, 0,
+                               { detail "factor-ranks" with FreeIndex = number; Value = string target; Count = last
+                                                            Pivots = Array.ofList (defaultArg sizes []); Depth = (if sizes.IsNone then 1 else 0)
+                                                            Terminal = [| string n; string multiplicity; string degree |] })
+
+    /// P, J, AP, then PJ = AP as text (checked column by column in each field before).
+    let jordanForm (trace: Trace<string>) (p: string[,]) (j: string[,]) (ap: string[,]) =
+        trace.RecordDetail("P: the chains as columns, in the order of λ", p, StepKind.Diagonalize, 0, 0, null, 0, detail "chains")
+        trace.RecordDetail("J: the Jordan blocks in the same order", j, StepKind.Diagonalize, 0, 0, null, 0, detail "J")
+        trace.RecordDetail("AP", ap, StepKind.Diagonalize, 0, 0, null, 0, detail "AP")
+        trace.RecordDetail("PJ = AP (the matrix of the step before), so A = PJP^-1", none, StepKind.Diagonalize, 0, 0, null, 0, detail "PJ")
+
+    let jordanApproximate (trace: Trace<string>) (j: string[,]) =
+        trace.RecordDetail("J: the Jordan blocks in the order of λ; the block sizes are exact, the eigenvalues marked ≈ are not", j,
+                           StepKind.Diagonalize, 0, 0, null, 0, detail "J-approximate")
+
     /// P, D, AP, then PD = AP as text (checked column by column in each field before).
     let diagonalization (trace: Trace<string>) (p: string[,]) (d: string[,]) (ap: string[,]) =
         trace.RecordDetail("P: the eigenvectors as columns, in the order of λ", p, StepKind.Diagonalize, 0, 0, null, 0, detail "P")
@@ -229,7 +326,8 @@ module internal EigenSteps =
         trace.RecordDetail("PD = AP (the matrix of the step before), so A = PDP^-1", none, StepKind.Diagonalize, 0, 0, null, 0, detail "PD")
 
     let private isReading (step: CalculationStep) =
-        step.Kind = StepKind.ReadBasis && step.Reading <> "shift" && step.Reading <> "rref"
+        (step.Kind = StepKind.ReadBasis && step.Reading <> "shift" && step.Reading <> "rref")
+        || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain
 
     let private isRref (step: CalculationStep) = step.Kind = StepKind.ReadBasis && step.Reading = "rref"
 
@@ -238,7 +336,8 @@ module internal EigenSteps =
     /// (left over)/(eigenspaces still to come), so a long elimination cannot crowd out the later ones, and what
     /// one does not use goes to the next. An eigenspace that fits shows every row operation (its separate RREF
     /// snapshot, the same as the last one, is dropped); one over its share keeps A − λI, the RREF and its reading
-    /// of the basis, then as many of these as fit. Any cut adds the step-limit warning.
+    /// of the basis, then as many of these as fit. Any cut adds the step-limit warning. The Jordan steps of an
+    /// eigenvalue or a factor share in the same way, and one over its share keeps its first steps.
     let assemble (head: CalculationStep[]) (spaces: CalculationStep[][]) (tail: CalculationStep[]) (warnings: string seq) =
         let mutable cut = false
         let take (k: int) (steps: CalculationStep[]) =

@@ -289,7 +289,7 @@ type MatrixFiles private () =
         ArgumentNullException.ThrowIfNull step
         not (step.Snapshot.Display.Length = 0
              && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize
-                 || step.Kind = StepKind.MinimalExponent))
+                 || step.Kind = StepKind.MinimalExponent || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain))
 
     /// p(λ), q1(λ), q2(λ), … and m(λ) (v0.7.0): one row of polynomial coefficients, highest power first (v0.6.0).
     static member IsPolynomialOutput(output: ResultMatrix) =

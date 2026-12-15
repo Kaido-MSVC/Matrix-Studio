@@ -102,7 +102,10 @@ type LatexFormat private () =
                "inertia", ("(n_+, n_-, n_0)", Some "inertia, ")
                "signature", ("n_+ - n_-", None)
                "Δ", ("\\Delta", Some "\\Delta: leading principal minors, ")
-               "m(λ)", ("m(\\lambda)", Some "m(\\lambda): minimal polynomial, ") ]
+               "m(λ)", ("m(\\lambda)", Some "m(\\lambda): minimal polynomial, ")
+               // v0.7.0 Jordan form; J is written with its blocks ruled off (see jordanLatex).
+               "J", ("J", None)
+               "blocks", ("\\operatorname{blocks}", Some "\\operatorname{blocks}: Jordan block sizes, one row for each eigenvalue, ") ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
@@ -245,10 +248,8 @@ type LatexFormat private () =
         let rows, columns = size cells
         if full then rows, columns else min rows o.MaxRows, min columns o.MaxColumns
 
-    /// A matrix as LaTeX. Full writes every cell; otherwise a matrix beyond MaxRows × MaxColumns is shortened (see
-    /// LatexFormat.Matrix). A full matrix with 0 < split < columns is written as an array with a bar after column
-    /// split, inside \left[ \right] (or parentheses for pmatrix): an augmented matrix [A | B].
-    static let matrixLatex (cells: string array array) (o: LatexOptions) full split =
+    /// The rows and columns shown (None: the dots in place of those left out) and the lines "a & b & c" of a matrix.
+    static let matrixLines (cells: string array array) (o: LatexOptions) full =
         let rows, columns = size cells
         let pick count limit =
             if full || count <= limit then [| for i in 0 .. count - 1 -> Some i |]
@@ -264,6 +265,37 @@ type LatexFormat private () =
                     | None, Some _ -> "\\vdots"
                     | None, None -> "\\ddots")
                 |> String.concat " & ")
+        rowPicks, columnPicks, lines
+
+    /// J of the Jordan form with rules between its blocks: a block ends where the entry right of the diagonal is 0. A
+    /// diagonal J is a plain matrix, and no rule is drawn next to the dots of a shortened one.
+    static let jordanLatex (cells: string array array) (o: LatexOptions) full =
+        let n, columns = size cells
+        if n <> columns then raise (ArgumentException("A square matrix is required."))
+        let rowPicks, columnPicks, lines = matrixLines cells o full
+        let ends i = cells[i][i + 1] = "0"
+        let parentheses = o.Environment = LatexEnvironment.PMatrix
+        if Seq.forall ends (seq { 0 .. n - 2 }) then
+            let environment = if parentheses then "pmatrix" else "bmatrix"
+            $"\\begin{{{environment}}}\n" + String.Join(" \\\\\n", lines) + $"\n\\end{{{environment}}}"
+        else
+            /// Whether a rule follows the k-th row or column shown.
+            let rule (picks: int option array) k =
+                k + 1 < picks.Length && (match picks[k], picks[k + 1] with Some i, Some _ -> ends i | _ -> false)
+            let spec = columnPicks |> Array.mapi (fun k _ -> if rule columnPicks k then "c|" else "c") |> String.concat ""
+            let body =
+                lines |> Array.mapi (fun k line ->
+                    line + (if k = lines.Length - 1 then "" elif rule rowPicks k then " \\\\ \\hline\n" else " \\\\\n"))
+                |> String.concat ""
+            let left, right = if parentheses then "\\left(", "\\right)" else "\\left[", "\\right]"
+            $"{left}\\begin{{array}}{{{spec}}}\n{body}\n\\end{{array}}{right}"
+
+    /// A matrix as LaTeX. Full writes every cell; otherwise a matrix beyond MaxRows × MaxColumns is shortened (see
+    /// LatexFormat.Matrix). A full matrix with 0 < split < columns is written as an array with a bar after column
+    /// split, inside \left[ \right] (or parentheses for pmatrix): an augmented matrix [A | B].
+    static let matrixLatex (cells: string array array) (o: LatexOptions) full split =
+        let _, columns = size cells
+        let _, _, lines = matrixLines cells o full
         let body = String.Join(" \\\\\n", lines)
         let parentheses = o.Environment = LatexEnvironment.PMatrix
         if full && split > 0 && split < columns then
@@ -365,7 +397,7 @@ type LatexFormat private () =
                 else commentLabel
             let shape = if full then (let r, c = size output.Display in $"{r} x {c}") else dimensions output.Display o
             let comment = "% " + commentLabel + shape
-            let body = matrixLatex output.Display o full 0
+            let body = if output.Name = "J" then jordanLatex output.Display o full else matrixLatex output.Display o full 0
             [ comment; (match label with Some l -> $"{l} = {body}" | None -> body) ]
 
     static let outputLines operation output o = outputLinesWith false operation output o
@@ -438,8 +470,8 @@ type LatexFormat private () =
     /// Whether a document stretches its rows: a v0.6.0 operation (char-poly, eigen) with a matrix holding \frac or
     /// \sqrt (exact eigenvalues and eigenvectors). Floating-point eigen writes decimals and never does.
     static let stretches (operation: string) (parts: (string * string) list) =
-        (operation = "eigen" || operation = "char-poly" || operation = "quadratic-form")
-        && parts |> List.exists (fun (_, body) -> body.Contains("matrix}") && (body.Contains("\\frac") || body.Contains("\\sqrt")))
+        (operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan")
+        && parts |> List.exists (fun (_, body) -> (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\sqrt")))
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
     /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
@@ -527,7 +559,9 @@ type LatexFormat private () =
         | StepKind.QuadraticRoots
         | StepKind.Diagonalize
         | StepKind.Congruence
-        | StepKind.MinimalExponent -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.MinimalExponent
+        | StepKind.JordanRanks
+        | StepKind.JordanChain -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -544,7 +578,9 @@ type LatexFormat private () =
         | StepKind.QuadraticRoots
         | StepKind.Diagonalize
         | StepKind.Congruence
-        | StepKind.MinimalExponent -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.MinimalExponent
+        | StepKind.JordanRanks
+        | StepKind.JordanChain -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -706,6 +742,12 @@ type LatexFormat private () =
             | "D" -> [ Formula "D"; Words ": the eigenvalues in the same order" ]
             | "AP" -> [ Words "Check:"; Formula "AP" ]
             | "PD" -> [ Formula "PD"; Formula "= AP"; Words "(the matrix of the step before), so"; Formula "A = PDP^{-1}" ]
+            | "chains" -> [ Formula "P"; Words ": the chains as columns, in the order of"; Formula "\\lambda" ]
+            | "J" -> [ Formula "J"; Words ": the Jordan blocks in the same order" ]
+            | "J-approximate" ->
+                [ Formula "J"; Words ": the Jordan blocks in the order of"; Formula "\\lambda"
+                  Words "; the block sizes are exact, the eigenvalues marked"; Formula "\\approx"; Words "are not" ]
+            | "PJ" -> [ Formula "PJ"; Formula "= AP"; Words "(the matrix of the step before), so"; Formula "A = PJP^{-1}" ]
             | _ -> unknown ()
         | StepKind.Congruence ->
             let symmetrized = step.Count = 1
@@ -776,6 +818,60 @@ type LatexFormat private () =
                 let reason = if step.Count = 1 then [ Words "No factor of"; Formula "p(\\lambda)"; Words "is repeated, so"; Formula "m(\\lambda) = p(\\lambda)" ] else [ Formula "m(\\lambda)" ]
                 reason @ product @ [ Formula ("= " + polynomial step.Value); Words "; check:"; Formula "m(A) = 0" ]
             | _ -> unknown ()
+        | StepKind.JordanRanks ->
+            let i = index step.FreeIndex
+            let lambda, shifted, factor = $"\\lambda_{{{i}}}", $"N_{{{i}}}", $"q_{{{i}}}"
+            let reached () = [ Words "is reached at"; Formula $"k = {index step.Count}" ]
+            match step.Reading with
+            | "shift" ->
+                let definition = Formula $"{shifted} = A - {lambda} I" :: (if step.Depth = 1 then [ Formula "= A" ] else [])
+                [ Formula $"{lambda} = {cell step.Value}"; Words "with"; Formula $"\\operatorname{{alg}} = {index step.Count}"; Words ":" ] @ definition
+            | "ranks" ->
+                let n, multiplicity =
+                    match step.Terminal with
+                    | [| n; m |] -> cell n, cell m
+                    | _ -> raise (ArgumentException("The step has no value."))
+                [ Formula "k"; Words ","; Formula $"\\operatorname{{rank}} {shifted}^{{k}}"; Words ", blocks of size"; Formula "\\geq k"
+                  Words ", blocks of size"; Formula "k"; Words ":"; Formula $"{n} - {multiplicity} = {cell step.Value}" ]
+                @ reached () @ [ Words "; block sizes"; Formula (numbers step.Pivots) ]
+            | "conjugate" ->
+                [ Formula $"{lambda} = {cell step.Value}"; Words "is the conjugate of"; Formula $"\\lambda_{{{index step.Count}}}"
+                  Words ": the same blocks"; Formula (numbers step.Pivots); Words "and the conjugate chains, columns"; Formula (index step.Column)
+                  Words "to"; Formula (index step.Depth); Words "of"; Formula "P" ]
+            | "factor" ->
+                let q = [ Formula $"{factor}(\\lambda) = {polynomial step.Minor}"; Words "divides"; Formula "p(\\lambda)" ]
+                if step.Count = 1 then q @ [ Words "once, so each of its roots has one block, of size 1" ]
+                else
+                    q @ [ Formula (index step.Count); Words "times" ]
+                    @ (if step.Snapshot.Display.Length > 0 then [ Words ";"; Formula $"{factor}(A)"; Words ":" ] else [])
+            | "factor-ranks" ->
+                let n, multiplicity, degree =
+                    match step.Terminal with
+                    | [| n; m; d |] -> cell n, cell m, cell d
+                    | _ -> raise (ArgumentException("The step has no value."))
+                let known = step.Depth = 0
+                [ Formula "k"; Words ","; Formula $"\\operatorname{{rank}} {factor}(A)^{{k}}" ]
+                @ (if known then [ Words ", blocks of size"; Formula "\\geq k"; Words ", blocks of size"; Formula "k"; Words "(for each root)" ] else [])
+                @ [ Words ":"; Formula $"{n} - {multiplicity} \\cdot {degree} = {cell step.Value}" ] @ reached ()
+                @ (if known then [ Words "; block sizes"; Formula (numbers step.Pivots); Words "for each root" ]
+                   else [ Words ";"; Formula factor; Words "may factor further, so its roots can have different blocks" ])
+            | _ -> unknown ()
+        | StepKind.JordanChain ->
+            if step.Reading <> "chain" then unknown ()
+            let i, k = index step.FreeIndex, step.Count
+            let shifted = $"N_{{{i}}}"
+            let vector j = match j with 0 -> "v" | 1 -> $"{shifted} v" | _ -> $"{shifted}^{{{j}}} v"
+            let conditions =
+                if k = 1 then [ Formula (vector 1 + " = 0") ] else [ Formula (vector k + " = 0"); Words ","; Formula (vector (k - 1) + " \\neq 0") ]
+            let vectors = if k <= 4 then List.init k vector else [ vector 0; vector 1; "\\ldots"; vector (k - 1) ]
+            let first = index step.Column
+            let place =
+                if k = 1 then [ Words ": column"; Formula first; Words "of"; Formula "P" ]
+                else [ Words ": columns"; Formula first; Words "to"; Formula (string (step.Column + k - 1)); Words "of"; Formula "P"; Words "in the reverse order" ]
+            let factor =
+                if isNull step.Factor then [] else [ Words "(the chain times"; Formula (cell step.Factor); Words "for integer entries)" ]
+            [ Words "Chain"; Formula (index step.Row); Words "of"; Formula $"\\lambda_{{{i}}}"; Words ", length"; Formula (index k); Words ":" ]
+            @ conditions @ [ Words ";"; Formula (String.concat ", " vectors) ] @ place @ factor
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -864,7 +960,7 @@ type LatexFormat private () =
                 match step.Kind with
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
-                | StepKind.Congruence | StepKind.MinimalExponent ->
+                | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if MatrixFiles.ShowsSnapshot step then
@@ -873,7 +969,8 @@ type LatexFormat private () =
                         if step.Kind = StepKind.CharPolyTerm && step.Reading = "term" && step.Column >= 1 then $"M_{{1,{step.Column}}} = "
                         elif step.Kind = StepKind.Congruence && step.Reading = "standard-form" then "P = "
                         else ""
-                    display (label + matrixLatex cells options true step.SplitColumn))
+                    let isJordan = step.Kind = StepKind.Diagonalize && (step.Reading = "J" || step.Reading = "J-approximate")
+                    display (label + (if isJordan then jordanLatex cells options true else matrixLatex cells options true step.SplitColumn)))
         line ""
         line "\\subsection*{Result}"
         let status = statusText result

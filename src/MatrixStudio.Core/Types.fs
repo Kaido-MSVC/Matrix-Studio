@@ -102,7 +102,8 @@ type StepKind =
     /// The roots of a quadratic factor (v0.6.0): Minor its coefficients 1, b, c; Value Δ = b² − 4c; Element the
     /// pair, "(1±√5)/2".
     | QuadraticRoots = 11
-    /// Diagonalization (v0.6.0): Reading "P", "D", "AP" or "PD" (AP = PD), the matrix as the snapshot.
+    /// Diagonalization (v0.6.0): Reading "P", "D", "AP" or "PD" (AP = PD), the matrix as the snapshot. Jordan form
+    /// (v0.7.0): "chains" (P), "J", "J-approximate" (J with approximate eigenvalues, without P), "AP", "PJ" (AP = PJ).
     | Diagonalize = 12
     /// Diagonalizing a quadratic form by congruence (v0.7.0). Count is 1 when S = (A + Aᵀ)/2 stands for A. Reading
     /// "minors" (the snapshot A or S; Terminal Δ₁…Δₙ; Value "positive-definite", "negative-definite" or
@@ -117,6 +118,19 @@ type StepKind =
     /// exponent), "krylov" (Terminal what f gives in m(λ), as for "factored"; Count the dimension of the null space)
     /// or "minimal" (Value the coefficients of m(λ), Terminal its factors, Count 1 when p(λ) has no repeated one).
     | MinimalExponent = 14
+    /// The Jordan blocks of one eigenvalue or of the roots of one unsplit factor (v0.7.0). FreeIndex numbers the
+    /// eigenvalue λᵢ (Nᵢ = A − λᵢI) or the factor qᵢ. Reading "shift" (Value λᵢ, Count its multiplicity; the snapshot
+    /// Nᵢ, none when λᵢ = 0 or past 256 cells), "ranks" (the snapshot: k, rank Nᵢ^k, the blocks of size ≥ k and of
+    /// size k; Value the rank to reach, Count the last k, Terminal n and the multiplicity, Pivots the block sizes),
+    /// "conjugate" (Value λᵢ, Count the number of its conjugate; the snapshot its columns of P), "factor" (Minor the
+    /// coefficients of q, Count its multiplicity; the snapshot q(A), none when the multiplicity is 1 or past 256
+    /// cells) or "factor-ranks" (as "ranks" for q(A), Terminal n, the multiplicity and the degree, the blocks those of
+    /// each root; Depth 1 when q may factor further: only k and the rank, no block sizes).
+    | JordanRanks = 15
+    /// One Jordan chain (v0.7.0), Reading "chain": chain Row of λᵢ (FreeIndex i), its length Count, its first column in
+    /// P Column; the snapshot v, Nᵢv, Nᵢ²v, … as columns (none past 256 cells, n × n); Factor the number the chain was
+    /// multiplied by for integer entries, or null.
+    | JordanChain = 16
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

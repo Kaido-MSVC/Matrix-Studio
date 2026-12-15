@@ -9,7 +9,7 @@ open MathNet.Numerics.LinearAlgebra.Double
 /// both modes. Stage 2: the eigenvalues (spectrum). Stage 3: exact eigen (eigenspaces, multiplicities,
 /// diagonalization). Floating-point eigen stays in Numeric.run, unchanged (D8).
 module internal Eigen =
-    let operations = [| "char-poly"; "eigen"; "min-poly" |]
+    let operations = [| "char-poly"; "eigen"; "min-poly"; "jordan" |]
 
     /// The largest char-poly order in both modes (decision D4).
     let charPolyOrder = 64
@@ -458,6 +458,8 @@ module internal Eigen =
         | RadicalValue q -> q.D.Sign > 0
 
     let private fromApproximations = "Whether every eigenvalue is real was decided from approximations."
+    let private unresolvedValues = "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors."
+    let private missingRoots = "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out."
 
     /// Whether every eigenvalue of x is real; a warning is added when only the approximations could tell.
     let private allReal (token: CancellationToken) (x: Rational[,]) (spectrum: Spectrum) (warnings: ResizeArray<string>) =
@@ -470,21 +472,25 @@ module internal Eigen =
                 if not (warnings.Contains fromApproximations) then warnings.Add fromApproximations
                 u.Roots |> Array.forall (fun z -> abs z.Imaginary <= 1e-12 * (1.0 + abs z.Real)))
 
+    /// The quadratic with the roots a ± b√d: λ² − 2aλ + (a² − d·b²).
+    let private quadraticOf (q: Quadratic) =
+        let two = Rational.Create(2I, BigInteger.One)
+        let norm = Rational.Subtract(Rational.Multiply(q.A, q.A),
+                                     Rational.Multiply(Rational.Multiply(q.B, q.B), Rational.Create(q.D, BigInteger.One)))
+        [| Rational.One; Rational.Subtract(Rational.Zero, Rational.Multiply(two, q.A)); norm |]
+
     /// The factors of p(λ) with their multiplicities: the rational roots, the quadratic factors (each with its pair of
     /// roots as text) and the unsplit ones.
     let private factorLists (spectrum: Spectrum) =
         let roots = [ for v, m in spectrum.Values do match v with RationalValue r -> yield r, m | _ -> () ]
-        // Each quadratic factor once, from the first of its pair: λ² − 2aλ + (a² − d·b²).
+        // Each quadratic factor once, from the first of its pair.
         let quadratics =
             [ for i, (v, m) in Array.indexed spectrum.Values do
                 match v with
                 | RadicalValue q ->
                     let conjugate = valueText (RadicalValue (Radical.conjugate q))
                     if not (spectrum.Values[.. i - 1] |> Array.exists (fun (w, _) -> valueText w = conjugate)) then
-                        let two = Rational.Create(2I, BigInteger.One)
-                        let norm = Rational.Subtract(Rational.Multiply(q.A, q.A),
-                                                     Rational.Multiply(Rational.Multiply(q.B, q.B), Rational.Create(q.D, BigInteger.One)))
-                        yield [| Rational.One; Rational.Subtract(Rational.Zero, Rational.Multiply(two, q.A)); norm |], Radical.formatPair q, m
+                        yield quadraticOf q, Radical.formatPair q, m
                 | RationalValue _ -> () ]
         roots, quadratics, [ for u in spectrum.Unresolved -> u.Factor, u.Multiplicity ]
 
@@ -494,6 +500,24 @@ module internal Eigen =
         else
             let sign = if z.Imaginary >= 0.0 then "+" else ""
             $"≈{format (z.Real + 0.0)}{sign}{format z.Imaginary}i"
+
+    /// The index before i of the conjugate of the i-th exact eigenvalue, when it comes first; None otherwise.
+    let private conjugateOf (spectrum: Spectrum) i =
+        match fst spectrum.Values[i] with
+        | RadicalValue q ->
+            let conjugate = valueText (RadicalValue (Radical.conjugate q))
+            spectrum.Values[.. i - 1] |> Array.tryFindIndex (fun (v, _) -> valueText v = conjugate)
+        | RationalValue _ -> None
+
+    /// Array.Parallel.init whose exceptions come out as themselves, not wrapped in an AggregateException: cancellation
+    /// first, else the first one in order (for example the 16,384-bit message).
+    let private parallelInit count (f: int -> 'T) =
+        try Array.Parallel.init count f
+        with :? AggregateException as e ->
+            let inner = e.Flatten().InnerExceptions
+            let first = inner |> Seq.tryFind (fun x -> x :? OperationCanceledException) |> Option.defaultValue inner[0]
+            Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw()
+            [||]
 
     /// Exact eigen of a square rational matrix up to 32 × 32 (decisions D1, D7, D11). Outputs: p(λ); λ, alg, geo
     /// and E1 … Ek (eigenspaces in the order of λ) for the exact eigenvalues; q1(λ) … and λ≈ for the unsplit factors;
@@ -520,20 +544,12 @@ module internal Eigen =
         let spectrum = spectrumWith Poly.bitLimit approximate token x
         // Eigenspaces in the order of λ, computed in parallel (they are independent), each with its own trace; the
         // conjugate of an irrational λ takes the conjugate basis (A is rational) instead of a second elimination.
-        // An exception in one of them comes out as itself, not wrapped in an AggregateException: cancellation
-        // first, else the first one in the order of λ (for example the 16,384-bit message).
-        let conjugateOf i =
-            match fst spectrum.Values[i] with
-            | RadicalValue q ->
-                let conjugate = valueText (RadicalValue (Radical.conjugate q))
-                spectrum.Values[.. i - 1] |> Array.tryFindIndex (fun (v, _) -> valueText v = conjugate)
-            | RationalValue _ -> None
+        let conjugateOf = conjugateOf spectrum
         let tooLarge (r: Rational) = r.Numerator.GetBitLength() > spaceLimit || r.Denominator.GetBitLength() > spaceLimit
         let checkBits (cells: seq<Rational>) =
             if cells |> Seq.exists tooLarge then Limits.fail "An intermediate fraction exceeds 16,384 bits."
         let own =
-            try
-                Array.Parallel.init spectrum.Values.Length (fun i ->
+            parallelInit spectrum.Values.Length (fun i ->
                     token.ThrowIfCancellationRequested()
                     let number = i + 1
                     let value = fst spectrum.Values[i]
@@ -563,11 +579,6 @@ module internal Eigen =
                         let basis, scaled, readings = eigenspace field trace eliminate scale showSteps integerBasis number (valueText value) m
                         checkBits (seq { for v in Seq.cast<Quadratic> basis do yield v.A; yield v.B })
                         Some (RadicalBasis scaled, Array.append trace.Steps readings.Steps, Array.append trace.Warnings readings.Warnings))
-            with :? AggregateException as e ->
-                let inner = e.Flatten().InnerExceptions
-                let first = inner |> Seq.tryFind (fun x -> x :? OperationCanceledException) |> Option.defaultValue inner[0]
-                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw()
-                [||]
         token.ThrowIfCancellationRequested()
         let bases = Array.zeroCreate<Basis> spectrum.Values.Length
         let spaceSteps = Array.zeroCreate<CalculationStep[]> spectrum.Values.Length
@@ -616,7 +627,7 @@ module internal Eigen =
         // Real or not matters only for a diagonalizable A (diagonalizable over ℝ or only over ℂ).
         let allReal = diagonalizable && allReal token x spectrum warnings
         if spectrum.Unresolved.Length > 0 then
-            warnings.Insert(0, "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors.")
+            warnings.Insert(0, unresolvedValues)
             if diagonalizable then warnings.Add "P and D are not shown: some eigenvalues have no exact form."
             if spectrum.Unresolved |> Array.exists (fun u -> u.Multiplicity > 1) then
                 warnings.Add "Some factors q(λ) divide p(λ) more than once; λ≈ lists each of their roots once."
@@ -646,6 +657,16 @@ module internal Eigen =
                 let imaginary = show (abs z.Imaginary)
                 $"""≈{real}{(if z.Imaginary >= 0.0 then "+" else "-")}{imaginary}i"""
         text, dropped
+
+    /// The cells and the display texts of approximations with their proven bounds, and the warnings about them.
+    let private approximationTexts precision (warnings: ResizeArray<string>) (roots: (Complex * float)[]) =
+        let cells = roots |> Array.map (fun (z, e) -> fst (provenText 17 true z e))
+        let shown = roots |> Array.map (fun (z, e) -> provenText precision false z e)
+        if roots |> Array.exists (fun (_, e) -> not (Double.IsFinite e)) then
+            warnings.Add "Some approximations λ≈ could not be confirmed; treat them as rough estimates."
+        elif shown |> Array.exists snd then
+            warnings.Add "Some approximations λ≈ are shown with fewer digits: only those digits are proven."
+        cells, Array.map fst shown
 
     /// exactEigen with the eigenspace bit limit and the source of approximations (see decomposeWith).
     let exactEigenWith spaceLimit approximate (request: CalculationRequest) (token: CancellationToken) =
@@ -683,15 +704,10 @@ module internal Eigen =
                 spectrum.Unresolved |> Array.collect (fun u -> Array.zip u.Roots u.Errors)
                 |> Array.sortWith (fun (a, _) (b, _) -> compareApproximations a b)
             if roots.Length > 0 then
-                let cells = roots |> Array.map (fun (z, e) -> fst (provenText 17 true z e))
-                let shown = roots |> Array.map (fun (z, e) -> provenText request.Precision false z e)
-                outputs.Add(ResultMatrix("λ≈", column cells, column (Array.map fst shown), false))
-                if roots |> Array.exists (fun (_, e) -> not (Double.IsFinite e)) then
-                    warnings.Add "Some approximations λ≈ could not be confirmed; treat them as rough estimates."
-                elif shown |> Array.exists snd then
-                    warnings.Add "Some approximations λ≈ are shown with fewer digits: only those digits are proven."
+                let cells, shown = approximationTexts request.Precision warnings roots
+                outputs.Add(ResultMatrix("λ≈", column cells, column shown, false))
             if spectrum.Unresolved |> Array.exists (fun u -> u.Roots.Length <> u.Factor.Length - 1) then
-                warnings.Add "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out."
+                warnings.Add missingRoots
         let tail = EigenSteps.textTrace request.ShowSteps token
         if diagonalizable && spectrum.Unresolved.Length = 0 then
             // P: the eigenspace bases side by side in the order of λ; D: each λ repeated alg times. AP = PD holds
@@ -790,6 +806,44 @@ module internal Eigen =
             [ for s, e in Poly.squareFreeParts limit token found -> s, e ]
         with Poly.TooLarge -> Limits.fail "An intermediate fraction exceeds 16,384 bits."
 
+    /// The rank sequence of M: the ranks of M, M², …, up to the first equal to target, where the null space has its
+    /// full dimension (at most most powers), and those powers (up to a factor when multiply leaves one out).
+    let private rankSequence (token: CancellationToken) (rank: 'T[,] -> int) (multiply: 'T[,] -> 'T[,]) most target (first: 'T[,]) =
+        let ranks = ResizeArray<int>()
+        let powers = ResizeArray<'T[,]>()
+        let rec grow m =
+            token.ThrowIfCancellationRequested()
+            let r = rank m
+            assertion (r >= target && ranks.Count < most && (ranks.Count = 0 || r < ranks[ranks.Count - 1]))
+                "the ranks of f(A)^k fall to n - a deg f"
+            ranks.Add r
+            powers.Add m
+            if r <> target then grow (multiply m)
+        grow first
+        ranks.ToArray(), powers.ToArray()
+
+    /// REF or RREF of an integer matrix over ℚ, and its pivots.
+    let private eliminateInteger (token: CancellationToken) reduced (m: BigInteger[,]) =
+        let m = Array2D.map (fun v -> Rational.Create(v, BigInteger.One)) m
+        let reduced, pivots, _ = Elimination.eliminate Elimination.rationalField (Trace(Elimination.rationalField, false, token)) false token reduced (m.GetLength 1) m
+        reduced, pivots
+
+    /// Lᵈ·q(μ/L) for a monic factor q of p, the factor of the characteristic polynomial of L·A: integer coefficients.
+    let private scaledFactor (l: BigInteger) (q: Rational[]) =
+        q |> Array.mapi (fun k c ->
+            let v = Rational.Create(c.Numerator * BigInteger.Pow(l, k), c.Denominator)
+            assertion v.Denominator.IsOne "an integer factor of the characteristic polynomial of L·A"
+            v.Numerator)
+
+    /// q(A) for a factor q of p with its multiplicity, from the integer matrix L·A: the rank sequence of q(A), the
+    /// last power (up to a factor) and Lᵈ·q(A).
+    let private factorRanks (token: CancellationToken) (la: BigInteger[,]) l (q: Rational[]) multiplicity =
+        let value = Poly.valueAt token la (scaledFactor l q)
+        let rank m = (snd (eliminateInteger token false m)).Length
+        let target = la.GetLength 0 - multiplicity * (q.Length - 1)
+        let ranks, powers = rankSequence token rank (fun m -> Poly.primitiveProduct m value) multiplicity target value
+        ranks, Array.last powers, value
+
     /// The minimal polynomial m(λ), its factors with their exponents, and how each repeated factor of p(λ) was decided.
     type Minimal =
         { Spectrum: Spectrum; Polynomial: Rational[]; Factors: (Rational[] * int) list; Repeated: EigenSteps.Repeated list }
@@ -803,43 +857,21 @@ module internal Eigen =
         let n = x.GetLength 0
         let spectrum = spectrum token x
         let la, l = Poly.toInteger x
-        let power k = BigInteger.Pow(l, k)
-        /// Lᵈ·q(μ/L) for a monic factor q of p: integer coefficients.
-        let scaled (q: Rational[]) =
-            q |> Array.mapi (fun k c ->
-                let v = Rational.Create(c.Numerator * power k, c.Denominator)
-                assertion v.Denominator.IsOne "an integer factor of the characteristic polynomial of L·A"
-                v.Numerator)
-        let field = Elimination.rationalField
+        let scaled = scaledFactor l
         let decide (q: Rational[], multiplicity, irreducible) =
             if multiplicity = 1 then [ scaled q, 1 ], None
             else
-                let degree = q.Length - 1
-                let target = n - multiplicity * degree
-                let value = Poly.valueAt token la (scaled q)
-                let eliminate reduced (m: BigInteger[,]) =
-                    let m = Array2D.map (fun v -> Rational.Create(v, BigInteger.One)) m
-                    let reduced, pivots, _ = Elimination.eliminate field (Trace(field, false, token)) false token reduced n m
-                    reduced, pivots
-                let ranks = ResizeArray<int>()
-                let rec grow (m: BigInteger[,]) =
-                    token.ThrowIfCancellationRequested()
-                    let rank = (snd (eliminate false m)).Length
-                    assertion (rank >= target && ranks.Count < multiplicity && (ranks.Count = 0 || rank < ranks[ranks.Count - 1]))
-                        "the ranks of f(A)^k fall to n - a deg f"
-                    ranks.Add rank
-                    if rank = target then m else grow (Poly.primitiveProduct m value)
-                let last = grow value
+                let ranks, last, value = factorRanks token la l q multiplicity
                 let factors, split =
-                    if irreducible && not alwaysKrylov then [ scaled q, ranks.Count ], None
+                    if irreducible && not alwaysKrylov then [ scaled q, ranks.Length ], None
                     else
-                        let reduced, pivots = eliminate true last
-                        let parts = krylov limit token la (snd (Elimination.solutions field reduced pivots n 0))
-                        assertion (List.max (List.map snd parts) = ranks.Count) "the largest exponent is the number of ranks"
+                        let reduced, pivots = eliminateInteger token true last
+                        let parts = krylov limit token la (snd (Elimination.solutions Elimination.rationalField reduced pivots n 0))
+                        assertion (List.max (List.map snd parts) = ranks.Length) "the largest exponent is the number of ranks"
                         parts, Some [ for s, e in parts -> unscale s l, e ]
                 let repeated: EigenSteps.Repeated =
-                    { Factor = q; Multiplicity = multiplicity; Ranks = ranks.ToArray(); Split = split
-                      Value = Array2D.map (fun v -> Rational.Create(v, power degree)) value }
+                    { Factor = q; Multiplicity = multiplicity; Ranks = ranks; Split = split
+                      Value = Array2D.map (fun v -> Rational.Create(v, BigInteger.Pow(l, q.Length - 1))) value }
                 factors, Some repeated
         let roots, quadratics, _ = factorLists spectrum
         let decided =
@@ -888,6 +920,314 @@ module internal Eigen =
         let m, p = row result.Polynomial, row p
         CalculationResult([| ResultMatrix("m(λ)", m, m, false, product); ResultMatrix("p(λ)", p, p, false) |], steps, status, Nullable(), allWarnings)
 
+    // ---- The Jordan form (v0.7.0 stage 4, report 2.2) ----
+
+    /// What the chains need from ℚ or ℚ(√d): the field, REF or RREF (true) with the pivots, and each column as
+    /// coprime integers (the --integer-basis form).
+    type private ChainField<'T> =
+        { Field: Field<'T>; Eliminate: bool -> 'T[,] -> 'T[,] * int[]; IntegerColumns: 'T[,] -> 'T[,] }
+
+    let private rationalChains token =
+        { Field = Elimination.rationalField
+          Eliminate = fun reduced m ->
+            let result, pivots, _ = Elimination.eliminate Elimination.rationalField (Trace(Elimination.rationalField, false, token)) false token reduced (m.GetLength 1) m
+            result, pivots
+          IntegerColumns = Spaces.integerColumns }
+
+    let private radicalChains d token =
+        let field = Radical.field d
+        { Field = field
+          Eliminate = fun reduced m ->
+            let result, pivots, _ = Elimination.reduce field (Trace(field, false, token)) reduced 0.0 (m.GetLength 1) m
+            result, pivots
+          IntegerColumns = Radical.integerColumns }
+
+    let private multiplyIn (field: Field<'T>) (token: CancellationToken) (a: 'T[,]) (b: 'T[,]) =
+        let result = Array2D.create (a.GetLength 0) (b.GetLength 1) field.Zero
+        for i in 0 .. a.GetLength 0 - 1 do
+            token.ThrowIfCancellationRequested()
+            for k in 0 .. a.GetLength 1 - 1 do
+                if field.Score a[i,k] > 0.0 then
+                    for j in 0 .. b.GetLength 1 - 1 do
+                        if field.Score b[k,j] > 0.0 then result[i,j] <- field.Add result[i,j] (field.Multiply a[i,k] b[k,j])
+        result
+
+    /// The whole matrix times one number, so that its entries are coprime integers.
+    let private scaledWhole (kit: ChainField<'T>) (m: 'T[,]) =
+        let columns = m.GetLength 1
+        let flat = kit.IntegerColumns (Array2D.init m.Length 1 (fun i _ -> m[i / columns, i % columns]))
+        Array2D.init (m.GetLength 0) columns (fun i j -> flat[i * columns + j, 0])
+
+    /// The sizes of the Jordan blocks, from large to small, from the ranks of f(A), f(A)², … (f of the degree given, the
+    /// blocks of each of its roots): rank f(A)^(k−1) − rank f(A)^k is deg f times the number of blocks of size ≥ k.
+    let private blockSizes n degree (ranks: int[]) =
+        let rank k = if k = 0 then n else ranks[min k ranks.Length - 1]
+        let atLeast k = rank (k - 1) - rank k
+        [ for k in ranks.Length .. -1 .. 1 do
+            let count = atLeast k - atLeast (k + 1)
+            assertion (count >= 0 && count % degree = 0) "the ranks of f(A)^k give whole blocks"
+            for _ in 1 .. count / degree -> k ]
+
+    /// The rank sequence of A − λI for an exact eigenvalue, from rational matrices only: those of f(A), f(A)², …, f the
+    /// minimal polynomial of λ over ℚ. The null space of f(A)^k is the sum of those of (A − λI)^k and, for an irrational
+    /// λ, of (A − λ̄I)^k, which are conjugate and so have the same dimension: nullity (A − λI)^k = nullity f(A)^k / deg f.
+    let shiftRanks (token: CancellationToken) (la: BigInteger[,]) l value multiplicity =
+        let n = la.GetLength 0
+        let f =
+            match value with
+            | RationalValue r -> [| Rational.One; Rational.Subtract(Rational.Zero, r) |]
+            | RadicalValue q -> quadraticOf q
+        let degree = f.Length - 1
+        let ranks, _, _ = factorRanks token la l f multiplicity
+        ranks |> Array.map (fun r ->
+            assertion ((n - r) % degree = 0) "nullity f(A)^k is a multiple of deg f"
+            n - (n - r) / degree)
+
+    /// The Jordan chains of A for λ, with N = A − λI: the ranks of N, N², … give the block sizes; then, from the
+    /// longest chain on, the chains of length k start with the vectors of the basis of N(N^k) (as N(A) reads it off
+    /// the RREF) that are independent of N(N^(k−1)) and of the vectors the longer chains have in N(N^k). A chain is
+    /// v, Nv, …, N^(k−1)v as columns. With integer each chain is multiplied by one number, which keeps it a chain.
+    /// Returns the sizes, the chains and their numbers (null without integer).
+    let private chains (kit: ChainField<'T>) (token: CancellationToken) integer multiplicity (ranks: int[]) (a: 'T[,]) (lambda: 'T) =
+        let field = kit.Field
+        let n = a.GetLength 0
+        let shift = a |> Array2D.mapi (fun i j v -> if i = j then field.Subtract v lambda else v)
+        // The powers of a multiple of N have the same null spaces, with smaller numbers.
+        let small = scaledWhole kit shift
+        let powers = Array.create ranks.Length small
+        for k in 1 .. powers.Length - 1 do powers[k] <- scaledWhole kit (multiplyIn field token powers[k - 1] small)
+        let sizes = blockSizes n 1 ranks
+        assertion (List.sum sizes = multiplicity) "the block sizes add up to alg"
+        let kernels =
+            powers |> Array.map (fun m -> lazy (let reduced, pivots = kit.Eliminate true m in snd (Elimination.solutions field reduced pivots n 0)))
+        let found = ResizeArray<'T[,]>()
+        for k in ranks.Length .. -1 .. 1 do
+            token.ThrowIfCancellationRequested()
+            let wanted = sizes |> List.filter ((=) k) |> List.length
+            if wanted > 0 then
+                let candidates = kernels[k - 1].Value
+                assertion (candidates.GetLength 1 = n - ranks[k - 1]) "nullity N^k"
+                let known =
+                    [| if k > 1 then
+                           let below = kernels[k - 2].Value
+                           for j in 0 .. below.GetLength 1 - 1 -> below[*, j]
+                       for chain in found -> chain[*, chain.GetLength 1 - k] |]
+                let stack =
+                    Array2D.init n (known.Length + candidates.GetLength 1) (fun i j ->
+                        if j < known.Length then known[j][i] else candidates[i, j - known.Length])
+                let pivots = snd (kit.Eliminate false stack)
+                let heads = pivots |> Array.filter (fun c -> c >= known.Length)
+                assertion (heads.Length = wanted && pivots.Length = candidates.GetLength 1) "the chains fill the null space of N^k"
+                for head in heads do
+                    let chain = Array2D.create n k field.Zero
+                    let mutable v = Array2D.init n 1 (fun i _ -> candidates[i, head - known.Length])
+                    for j in 0 .. k - 1 do
+                        if j > 0 then v <- multiplyIn field token shift v
+                        for i in 0 .. n - 1 do chain[i,j] <- v[i,0]
+                    found.Add chain
+        let scaled = if integer then Seq.map (scaledWhole kit) found |> Array.ofSeq else found.ToArray()
+        let factors =
+            Seq.zip found scaled |> Seq.map (fun (before, after) ->
+                if not integer then null
+                else
+                    let i = Seq.find (fun i -> field.Score before[i,0] > 0.0) (seq { 0 .. n - 1 })
+                    field.Format (field.Divide after[i,0] before[i,0]))
+            |> Array.ofSeq
+        sizes, scaled, factors
+
+    /// The chains side by side as columns of P: each from its eigenvector N^(k−1)v to its head v, so that J has its
+    /// ones above the diagonal.
+    let private chainColumns n (found: 'T[,][]) =
+        let columns = [| for chain in found do for j in chain.GetLength 1 - 1 .. -1 .. 0 -> chain[*, j] |]
+        Array2D.init n columns.Length (fun i j -> columns[j][i])
+
+    /// A·P for the columns of one eigenvalue, after checking AP = PJ column by column in the field of λ: A·p = λp for
+    /// the first column of a block and A·p = λp + (the column before) for the others.
+    let private checkedImage (field: Field<'T>) (token: CancellationToken) (a: 'T[,]) (lambda: 'T) (sizes: int list) (columns: 'T[,]) =
+        let image = multiplyIn field token a columns
+        let first = sizes |> List.scan (+) 0 |> set
+        for j in 0 .. columns.GetLength 1 - 1 do
+            for i in 0 .. columns.GetLength 0 - 1 do
+                let eigen = field.Multiply lambda columns[i,j]
+                let expected = if first.Contains j then eigen else field.Add eigen columns[i,j - 1]
+                assertion (field.Score (field.Subtract image[i,j] expected) = 0.0) "AP = PJ"
+        image
+
+    /// One exact eigenvalue: its columns of P and of AP, the rank sequence of A − λI, its block sizes, the number each
+    /// chain was multiplied by, and the index of the conjugate eigenvalue its chains come from.
+    type JordanSpace =
+        { Value: Eigenvalue; Algebraic: int; Ranks: int[]; Sizes: int list; Columns: Basis; Image: Basis
+          Factors: string[]; Conjugate: int option }
+
+    /// The chains of one eigenvalue (lambda in the field of kit, value as it is in the spectrum), checked.
+    let private jordanSpace (kit: ChainField<'T>) (wrap: 'T[,] -> Basis) token integer value multiplicity ranks (a: 'T[,]) (lambda: 'T) =
+        let sizes, found, factors = chains kit token integer multiplicity ranks a lambda
+        let columns = chainColumns (a.GetLength 0) found
+        let image = checkedImage kit.Field token a lambda sizes columns
+        assertion ((snd (kit.Eliminate false columns)).Length = multiplicity) "rank P = n"
+        { Value = value; Algebraic = multiplicity; Ranks = ranks; Sizes = sizes; Columns = wrap columns
+          Image = wrap image; Factors = factors; Conjugate = None }
+
+    /// One unsplit factor: the rank sequence of q(A) and the block sizes every root of q has. No ranks when q divides p
+    /// once; Sizes is None when q may factor further, divides p more than once and needs more than one rank (risk R1: its
+    /// roots can differ).
+    type JordanFactor = { Source: Unresolved; Image: Rational[,]; Ranks: int[]; Sizes: int list option }
+
+    type Jordan = { Spectrum: Spectrum; Spaces: JordanSpace[]; Factors: JordanFactor[] }
+
+    /// The Jordan structure of a square rational matrix, with the chains of its exact eigenvalues. The eigenvalues are
+    /// independent of each other and run in parallel; the conjugate of an irrational one takes the conjugate chains.
+    /// Every column of P is checked (AP = PJ); P has the rank n because the columns of each eigenvalue are independent
+    /// (checked) and those of different eigenvalues always are.
+    let jordan integer (token: CancellationToken) (x: Rational[,]) =
+        let n = x.GetLength 0
+        let spectrum = spectrum token x
+        let la, l = Poly.toInteger x
+        let own =
+            parallelInit spectrum.Values.Length (fun i ->
+                token.ThrowIfCancellationRequested()
+                let value, multiplicity = spectrum.Values[i]
+                match conjugateOf spectrum i, value with
+                | Some _, _ -> None
+                | None, RationalValue r ->
+                    let ranks = shiftRanks token la l value multiplicity
+                    Some (jordanSpace (rationalChains token) RationalBasis token integer value multiplicity ranks x r)
+                | None, RadicalValue q ->
+                    let ranks = shiftRanks token la l value multiplicity
+                    Some (jordanSpace (radicalChains q.D token) RadicalBasis token integer value multiplicity ranks (Array2D.map (Radical.ofRational q.D) x) q))
+        let spaces =
+            own |> Array.mapi (fun i space ->
+                match space, conjugateOf spectrum i with
+                | Some space, _ -> space
+                | None, Some j ->
+                    match own[j], fst spectrum.Values[i] with
+                    | Some ({ Columns = RadicalBasis b } as other), RadicalValue q ->
+                        let columns = Array2D.map Radical.conjugate b
+                        let image = checkedImage (Radical.field q.D) token (Array2D.map (Radical.ofRational q.D) x) q other.Sizes columns
+                        { other with Value = RadicalValue q; Columns = RadicalBasis columns; Image = RadicalBasis image; Conjugate = Some j }
+                    | _ -> invalidOp "Internal check failed: the chains of a conjugate."
+                | None, None -> invalidOp "Internal check failed: the chains of an eigenvalue.")
+        let factors =
+            spectrum.Unresolved |> Array.map (fun u ->
+                if u.Multiplicity = 1 then { Source = u; Image = null; Ranks = [||]; Sizes = Some [ 1 ] }
+                else
+                    let degree = u.Factor.Length - 1
+                    let ranks, _, value = factorRanks token la l u.Factor u.Multiplicity
+                    { Source = u; Ranks = ranks; Image = Array2D.map (fun v -> Rational.Create(v, BigInteger.Pow(l, degree))) value
+                      // One rank: q(A) has its full null space already, so every block has the size 1, whatever q is.
+                      Sizes = if u.Irreducible || ranks.Length = 1 then Some (blockSizes n degree ranks) else None })
+        { Spectrum = spectrum; Spaces = spaces; Factors = factors }
+
+    /// Exact jordan up to 32 × 32 (decisions D3, D4). Outputs: λ (the exact eigenvalues in the order of eigen, then the
+    /// approximations of the others), alg, geo, blocks (a row of block sizes for each λ, filled up with 0), J (upper
+    /// Jordan blocks) and P with A = PJP⁻¹. P only when every eigenvalue is exact; only λ and alg when the block sizes
+    /// of some roots are not known (risk R1).
+    let private jordanForm (request: CalculationRequest) (token: CancellationToken) =
+        let x = Expression.readExact "A" token request.A
+        Limits.square (x.GetLength 0) (x.GetLength 1)
+        let n = x.GetLength 0
+        if n > eigenOrder then Limits.fail $"The Jordan form supports at most {eigenOrder} × {eigenOrder} matrices."
+        let result = jordan request.IntegerBasis token x
+        let spectrum = result.Spectrum
+        let exact = result.Factors.Length = 0
+        let known = result.Factors |> Array.forall (fun f -> f.Sizes.IsSome)
+        // Every root is there unless its approximation was not finite.
+        let complete = spectrum.Unresolved |> Array.forall (fun u -> u.Roots.Length = u.Factor.Length - 1)
+        let warnings = ResizeArray<string>()
+        if not exact then
+            warnings.Add unresolvedValues
+            if not known then
+                warnings.Add "J and the block sizes are not shown: p(λ) has a repeated factor of degree 4 or more that may factor further."
+            else warnings.Add "P is not shown: some eigenvalues have no exact form."
+        // A is diagonalizable over ℂ when every block has the size 1: the rank sequence of every A − λI and q(A) is done
+        // after one step (for q also when its block sizes are not known).
+        let diagonalizable =
+            result.Spaces |> Array.forall (fun s -> s.Ranks.Length = 1) && result.Factors |> Array.forall (fun f -> f.Ranks.Length <= 1)
+        let status =
+            if not diagonalizable then "not-diagonalizable"
+            elif allReal token x spectrum warnings then "diagonalizable"
+            else "diagonalizable-complex"
+        // One row for each eigenvalue: its cell, its display text, alg and the block sizes.
+        let roots =
+            result.Factors |> Array.collect (fun f -> Array.zip f.Source.Roots f.Source.Errors |> Array.map (fun (z, e) -> (z, e), f))
+            |> Array.sortWith (fun ((a, _), _) ((b, _), _) -> compareApproximations a b)
+        let cells, shown = approximationTexts request.Precision warnings (Array.map fst roots)
+        if not complete then warnings.Add missingRoots
+        let rows =
+            Array.append
+                (result.Spaces |> Array.map (fun s -> let text = valueText s.Value in text, text, s.Algebraic, s.Sizes))
+                (roots |> Array.mapi (fun i (_, f) -> cells[i], shown[i], f.Source.Multiplicity, defaultArg f.Sizes []))
+        let outputs = ResizeArray<ResultMatrix>()
+        let add name (cells: string[][]) display reusable = outputs.Add(ResultMatrix(name, cells, display, reusable))
+        let column (text: string * string * int * int list -> string) = rows |> Array.map (fun r -> [| text r |])
+        let numbers name text = let c = column text in add name c c false
+        let rational = exact && result.Spaces |> Array.forall (fun s -> match s.Value with RationalValue _ -> true | RadicalValue _ -> false)
+        let jCells, jShown =
+            if not known || not complete then null, null
+            else
+                let blocks = rows |> Array.collect (fun (cell, display, _, sizes) -> [| for size in sizes do for k in 1 .. size -> cell, display, k < size |])
+                assertion (blocks.Length = n) "J is n × n"
+                let matrix pick = Array.init n (fun i -> Array.init n (fun j ->
+                    if i = j then pick blocks[i] elif j = i + 1 && (let _, _, inside = blocks[i] in inside) then "1" else "0"))
+                matrix (fun (cell, _, _) -> cell), matrix (fun (_, display, _) -> display)
+        if rows.Length > 0 then
+            add "λ" (column (fun (cell, _, _, _) -> cell)) (column (fun (_, display, _, _) -> display)) false
+            numbers "alg" (fun (_, _, algebraic, _) -> string algebraic)
+            if known then
+                numbers "geo" (fun (_, _, _, sizes) -> string sizes.Length)
+                let width = rows |> Array.map (fun (_, _, _, sizes) -> sizes.Length) |> Array.max
+                let blocks = rows |> Array.map (fun (_, _, _, sizes) -> Array.init width (fun k -> string (List.tryItem k sizes |> Option.defaultValue 0)))
+                add "blocks" blocks blocks false
+        if not (isNull jCells) then add "J" jCells jShown rational
+        let sideBySide (pick: JordanSpace -> Basis) =
+            let parts = result.Spaces |> Array.map (pick >> cellTexts)
+            let columns = [| for part in parts do for j in 0 .. part.GetLength 1 - 1 -> part[*, j] |]
+            assertion (columns.Length = n) "P is n × n"
+            Array2D.init n n (fun i j -> columns[j][i])
+        let p = if exact then sideBySide _.Columns else null
+        if exact then
+            let cells = Limits.jagged p
+            add "P" cells cells rational
+        let steps, allWarnings =
+            if not request.ShowSteps then [||], warnings.ToArray()
+            else
+                let trace () = EigenSteps.textTrace true token
+                let head, factors, tail = trace (), trace (), trace ()
+                EigenSteps.characteristic head x spectrum.Polynomial
+                let roots, quadratics, unsplit = factorLists spectrum
+                EigenSteps.factorization factors spectrum.Polynomial roots quadratics unsplit
+                let first = result.Spaces |> Array.map _.Algebraic |> Array.scan (+) 0
+                let small = n * n <= EigenSteps.cellLimit
+                let spaceTraces =
+                    result.Spaces |> Array.mapi (fun i s ->
+                        let trace = trace ()
+                        let shift =
+                            match s.Value with
+                            | _ when not small || s.Conjugate.IsSome -> null
+                            | RationalValue r when r.IsZero -> null
+                            | RationalValue r -> x |> Array2D.mapi (fun a b v -> string (if a = b then Rational.Subtract(v, r) else v))
+                            | RadicalValue q ->
+                                x |> Array2D.mapi (fun a b v -> if a = b then Radical.format (Radical.subtract (Radical.ofRational q.D v) q) else string v)
+                        let isZero = match s.Value with RationalValue r -> r.IsZero | RadicalValue _ -> false
+                        EigenSteps.jordanValue trace n
+                            { Number = i + 1; Value = valueText s.Value; IsZero = isZero; Multiplicity = s.Algebraic; Shift = shift
+                              Ranks = s.Ranks; Sizes = s.Sizes; Conjugate = Option.map ((+) 1) s.Conjugate; FirstColumn = first[i] + 1
+                              Columns = (if small then cellTexts s.Columns else null); Factors = s.Factors }
+                        trace)
+                let factorTraces =
+                    result.Factors |> Array.mapi (fun i f ->
+                        let trace = trace ()
+                        let value = if small && not (isNull f.Image) then Array2D.map string f.Image else null
+                        EigenSteps.jordanFactor trace n (i + 1) f.Source.Factor f.Source.Multiplicity value f.Ranks f.Sizes
+                        trace)
+                if small && not (isNull jCells) then
+                    if exact then EigenSteps.jordanForm tail p (array2D jShown) (sideBySide _.Image)
+                    else EigenSteps.jordanApproximate tail (array2D jShown)
+                let own = Array.append spaceTraces factorTraces
+                EigenSteps.assemble (Array.append head.Steps factors.Steps) (own |> Array.map _.Steps) tail.Steps
+                                    (Seq.concat [ warnings :> seq<string>; head.Warnings; factors.Warnings; own |> Seq.collect _.Warnings; tail.Warnings ])
+        CalculationResult(outputs.ToArray(), steps, status, Nullable(), allWarnings)
+
     let run (request: CalculationRequest) (token: CancellationToken) =
         match request.Operation, request.Mode with
         | "char-poly", ArithmeticMode.Exact ->
@@ -925,6 +1265,7 @@ module internal Eigen =
             CalculationResult([| polynomialOutput cells display |], trace.Steps, "", reported, Array.append warnings trace.Warnings)
         | "eigen", ArithmeticMode.Exact -> exactEigen request token
         | "min-poly", ArithmeticMode.Exact -> minimalPolynomial request token
+        | "jordan", ArithmeticMode.Exact -> jordanForm request token
         // Floating-point eigen is exactly as in v0.5.0 (D8).
         | "eigen", _ -> Numeric.run request token
         | _ -> Limits.fail "Unknown operation."
