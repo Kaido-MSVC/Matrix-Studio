@@ -9,7 +9,7 @@ open MathNet.Numerics.LinearAlgebra.Double
 /// both modes. Stage 2: the eigenvalues (spectrum). Stage 3: exact eigen (eigenspaces, multiplicities,
 /// diagonalization). Floating-point eigen stays in Numeric.run, unchanged (D8).
 module internal Eigen =
-    let operations = [| "char-poly"; "eigen" |]
+    let operations = [| "char-poly"; "eigen"; "min-poly" |]
 
     /// The largest char-poly order in both modes (decision D4).
     let charPolyOrder = 64
@@ -457,6 +457,37 @@ module internal Eigen =
         | RationalValue _ -> true
         | RadicalValue q -> q.D.Sign > 0
 
+    let private fromApproximations = "Whether every eigenvalue is real was decided from approximations."
+
+    /// Whether every eigenvalue of x is real; a warning is added when only the approximations could tell.
+    let private allReal (token: CancellationToken) (x: Rational[,]) (spectrum: Spectrum) (warnings: ResizeArray<string>) =
+        let symmetric = seq { for i in 0 .. x.GetLength 0 - 1 do for j in 0 .. i - 1 -> Rational.Subtract(x[i,j], x[j,i]).IsZero } |> Seq.forall id
+        spectrum.Values |> Array.forall (fst >> isRealValue)
+        && spectrum.Unresolved |> Array.forall (fun u ->
+            match realRootCount token symmetric u.Factor with
+            | Some c -> c = u.Factor.Length - 1
+            | None ->
+                if not (warnings.Contains fromApproximations) then warnings.Add fromApproximations
+                u.Roots |> Array.forall (fun z -> abs z.Imaginary <= 1e-12 * (1.0 + abs z.Real)))
+
+    /// The factors of p(λ) with their multiplicities: the rational roots, the quadratic factors (each with its pair of
+    /// roots as text) and the unsplit ones.
+    let private factorLists (spectrum: Spectrum) =
+        let roots = [ for v, m in spectrum.Values do match v with RationalValue r -> yield r, m | _ -> () ]
+        // Each quadratic factor once, from the first of its pair: λ² − 2aλ + (a² − d·b²).
+        let quadratics =
+            [ for i, (v, m) in Array.indexed spectrum.Values do
+                match v with
+                | RadicalValue q ->
+                    let conjugate = valueText (RadicalValue (Radical.conjugate q))
+                    if not (spectrum.Values[.. i - 1] |> Array.exists (fun (w, _) -> valueText w = conjugate)) then
+                        let two = Rational.Create(2I, BigInteger.One)
+                        let norm = Rational.Subtract(Rational.Multiply(q.A, q.A),
+                                                     Rational.Multiply(Rational.Multiply(q.B, q.B), Rational.Create(q.D, BigInteger.One)))
+                        yield [| Rational.One; Rational.Subtract(Rational.Zero, Rational.Multiply(two, q.A)); norm |], Radical.formatPair q, m
+                | RationalValue _ -> () ]
+        roots, quadratics, [ for u in spectrum.Unresolved -> u.Factor, u.Multiplicity ]
+
     /// An approximation as a cell: "≈1.3247179572", "≈-0.66+0.56i" (format: the number format of the cell).
     let private approximationText (format: double -> string) (z: Complex) =
         if abs z.Imaginary <= 1e-12 * (1.0 + abs z.Real) then "≈" + format (z.Real + 0.0)
@@ -582,18 +613,8 @@ module internal Eigen =
                     nullity = u.Multiplicity * degree)
         let diagonalizable = unsplitDiagonal && spaces |> Array.forall (fun (_, algebraic, basis) -> columns basis = algebraic)
         let warnings = ResizeArray<string>()
-        let symmetric = seq { for i in 0 .. n - 1 do for j in 0 .. i - 1 -> Rational.Subtract(x[i,j], x[j,i]).IsZero } |> Seq.forall id
         // Real or not matters only for a diagonalizable A (diagonalizable over ℝ or only over ℂ).
-        let allReal =
-            diagonalizable
-            && (spaces |> Array.forall (fun (value, _, _) -> isRealValue value))
-            && spectrum.Unresolved |> Array.forall (fun u ->
-                match realRootCount token symmetric u.Factor with
-                | Some c -> c = u.Factor.Length - 1
-                | None ->
-                    if not (warnings.Contains "Whether every eigenvalue is real was decided from approximations.") then
-                        warnings.Add "Whether every eigenvalue is real was decided from approximations."
-                    u.Roots |> Array.forall (fun z -> abs z.Imaginary <= 1e-12 * (1.0 + abs z.Real)))
+        let allReal = diagonalizable && allReal token x spectrum warnings
         if spectrum.Unresolved.Length > 0 then
             warnings.Insert(0, "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors.")
             if diagonalizable then warnings.Add "P and D are not shown: some eigenvalues have no exact form."
@@ -716,26 +737,156 @@ module internal Eigen =
                 let head = EigenSteps.textTrace true token
                 EigenSteps.characteristic head x spectrum.Polynomial
                 let factors = EigenSteps.textTrace true token
-                let roots = [ for v, m in spectrum.Values do match v with RationalValue r -> yield r, m | _ -> () ]
-                // Each quadratic factor once, from the first of its pair: λ² − 2aλ + (a² − d·b²).
-                let quadratics =
-                    [ for i, (v, m) in Array.indexed spectrum.Values do
-                        match v with
-                        | RadicalValue q ->
-                            let conjugate = valueText (RadicalValue (Radical.conjugate q))
-                            if not (spectrum.Values[.. i - 1] |> Array.exists (fun (w, _) -> valueText w = conjugate)) then
-                                let two = Rational.Create(2I, BigInteger.One)
-                                let norm = Rational.Subtract(Rational.Multiply(q.A, q.A),
-                                                             Rational.Multiply(Rational.Multiply(q.B, q.B), Rational.Create(q.D, BigInteger.One)))
-                                yield [| Rational.One; Rational.Subtract(Rational.Zero, Rational.Multiply(two, q.A)); norm |], Radical.formatPair q, m
-                        | RationalValue _ -> () ]
-                let unsplit = [ for u in spectrum.Unresolved -> u.Factor, u.Multiplicity ]
+                let roots, quadratics, unsplit = factorLists spectrum
                 EigenSteps.factorization factors spectrum.Polynomial roots quadratics unsplit
                 EigenSteps.assemble (Array.append head.Steps factors.Steps) result.SpaceSteps tail.Steps
                                     (Seq.concat [ warnings :> seq<string>; head.Warnings; factors.Warnings; result.StepWarnings; tail.Warnings ])
         CalculationResult(outputs.ToArray(), steps, status, Nullable(), allWarnings)
 
     let exactEigen request token = exactEigenWith Poly.bitLimit floatEigenvalues request token
+
+    // ---- The minimal polynomial (v0.7.0 stage 3, report 2.1) ----
+
+    /// The product of factors with exponents.
+    let private expand one multiply (factors: ('P * int) list) : 'P =
+        factors |> List.collect (fun (q, e) -> List.replicate e q) |> List.fold multiply one
+
+    /// What a factor gives in the minimal polynomial of M = L·A when it may factor further: the least common multiple
+    /// of the minimal polynomials of the vectors of a basis of kernel = N(q(M)^a) (its columns), each from the first
+    /// dependent vector among v, Mv, M²v, … As a product of square-free parts with their exponents (Yun).
+    let private krylov limit (token: CancellationToken) (la: BigInteger[,]) (kernel: Rational[,]) =
+        let field = Elimination.rationalField
+        let n = la.GetLength 0
+        let dimension = kernel.GetLength 1
+        let vectors = Spaces.integerColumns kernel |> Array2D.map _.Numerator
+        let apply (v: BigInteger[]) =
+            Array.init n (fun i ->
+                let mutable sum = BigInteger.Zero
+                for j in 0 .. n - 1 do sum <- sum + la[i,j] * v[j]
+                sum)
+        try
+            let mutable found = [| BigInteger.One |]
+            for c in 0 .. dimension - 1 do
+                token.ThrowIfCancellationRequested()
+                let v = vectors[*, c]
+                // found(M)·v = 0: this vector adds nothing.
+                let value = found |> Array.fold (fun w k -> Array.map2 (fun a b -> a + k * b) (apply w) v) (Array.create n BigInteger.Zero)
+                if value |> Array.exists (fun e -> not e.IsZero) then
+                    let powers = Array.zeroCreate<BigInteger[]> (dimension + 1)
+                    powers[0] <- v
+                    for k in 1 .. dimension do powers[k] <- apply powers[k - 1]
+                    let columns = Array2D.init n (dimension + 1) (fun i k -> Rational.Create(powers[k][i], BigInteger.One))
+                    let reduced, pivots, _ = Elimination.eliminate field (Trace(field, false, token)) false token true (dimension + 1) columns
+                    // The first column without a pivot is the combination of those before it that the RREF shows.
+                    let degree = pivots.Length
+                    assertion (degree <= dimension && pivots = Array.init degree id) "Krylov vectors"
+                    let own = Array.init (degree + 1) (fun k ->
+                        if k = 0 then BigInteger.One
+                        else
+                            let coefficient = reduced[degree - k, degree]
+                            assertion coefficient.Denominator.IsOne "an integer minimal polynomial"
+                            -coefficient.Numerator)
+                    found <- Poly.lcmInteger limit token found own
+            [ for s, e in Poly.squareFreeParts limit token found -> s, e ]
+        with Poly.TooLarge -> Limits.fail "An intermediate fraction exceeds 16,384 bits."
+
+    /// The minimal polynomial m(λ), its factors with their exponents, and how each repeated factor of p(λ) was decided.
+    type Minimal =
+        { Spectrum: Spectrum; Polynomial: Rational[]; Factors: (Rational[] * int) list; Repeated: EigenSteps.Repeated list }
+
+    /// m(λ) of a square rational matrix. p = Π fᵢ^aᵢ comes from spectrum; fᵢ has the exponent 1 when aᵢ = 1, and
+    /// otherwise the smallest e with rank fᵢ(A)^e = n − aᵢ·deg fᵢ. That needs an irreducible fᵢ: one of degree 4 or
+    /// more that may factor goes through krylov on its null space (alwaysKrylov, for tests: every repeated one).
+    /// All on the integer matrix L·A, whose factors are those of A in μ = Lλ. m(A) = 0 is checked exactly; when no
+    /// factor is repeated m = p, where the Cayley–Hamilton check already did.
+    let minimalWith alwaysKrylov limit (token: CancellationToken) (x: Rational[,]) =
+        let n = x.GetLength 0
+        let spectrum = spectrum token x
+        let la, l = Poly.toInteger x
+        let power k = BigInteger.Pow(l, k)
+        /// Lᵈ·q(μ/L) for a monic factor q of p: integer coefficients.
+        let scaled (q: Rational[]) =
+            q |> Array.mapi (fun k c ->
+                let v = Rational.Create(c.Numerator * power k, c.Denominator)
+                assertion v.Denominator.IsOne "an integer factor of the characteristic polynomial of L·A"
+                v.Numerator)
+        let field = Elimination.rationalField
+        let decide (q: Rational[], multiplicity, irreducible) =
+            if multiplicity = 1 then [ scaled q, 1 ], None
+            else
+                let degree = q.Length - 1
+                let target = n - multiplicity * degree
+                let value = Poly.valueAt token la (scaled q)
+                let eliminate reduced (m: BigInteger[,]) =
+                    let m = Array2D.map (fun v -> Rational.Create(v, BigInteger.One)) m
+                    let reduced, pivots, _ = Elimination.eliminate field (Trace(field, false, token)) false token reduced n m
+                    reduced, pivots
+                let ranks = ResizeArray<int>()
+                let rec grow (m: BigInteger[,]) =
+                    token.ThrowIfCancellationRequested()
+                    let rank = (snd (eliminate false m)).Length
+                    assertion (rank >= target && ranks.Count < multiplicity && (ranks.Count = 0 || rank < ranks[ranks.Count - 1]))
+                        "the ranks of f(A)^k fall to n - a deg f"
+                    ranks.Add rank
+                    if rank = target then m else grow (Poly.primitiveProduct m value)
+                let last = grow value
+                let factors, split =
+                    if irreducible && not alwaysKrylov then [ scaled q, ranks.Count ], None
+                    else
+                        let reduced, pivots = eliminate true last
+                        let parts = krylov limit token la (snd (Elimination.solutions field reduced pivots n 0))
+                        assertion (List.max (List.map snd parts) = ranks.Count) "the largest exponent is the number of ranks"
+                        parts, Some [ for s, e in parts -> unscale s l, e ]
+                let repeated: EigenSteps.Repeated =
+                    { Factor = q; Multiplicity = multiplicity; Ranks = ranks.ToArray(); Split = split
+                      Value = Array2D.map (fun v -> Rational.Create(v, power degree)) value }
+                factors, Some repeated
+        let roots, quadratics, _ = factorLists spectrum
+        let decided =
+            [ for r, m in roots -> [| Rational.One; Rational.Subtract(Rational.Zero, r) |], m, true ]
+            @ [ for q, _, m in quadratics -> q, m, true ]
+            @ [ for u in spectrum.Unresolved -> u.Factor, u.Multiplicity, u.Irreducible ]
+            |> List.map decide
+        let factors = decided |> List.collect fst
+        let repeated = decided |> List.choose snd
+        let polynomial =
+            if repeated.IsEmpty then spectrum.Polynomial
+            else
+                let integers = expand [| BigInteger.One |] Poly.multiplyInteger factors
+                assertion (Poly.vanishesAt token la integers) "m(A) = 0"
+                unscale integers l
+        { Spectrum = spectrum; Polynomial = polynomial; Factors = [ for q, e in factors -> unscale q l, e ]; Repeated = repeated }
+
+    let minimal token x = minimalWith false Poly.bitLimit token x
+
+    /// Exact min-poly up to 32 × 32 (decision D2): m(λ), p(λ) and the status of eigen: A is diagonalizable over ℂ
+    /// exactly when m has no repeated root.
+    let private minimalPolynomial (request: CalculationRequest) (token: CancellationToken) =
+        let x = Expression.readExact "A" token request.A
+        Limits.square (x.GetLength 0) (x.GetLength 1)
+        let n = x.GetLength 0
+        if n > eigenOrder then Limits.fail $"The minimal polynomial supports at most {eigenOrder} × {eigenOrder} matrices."
+        let result = minimal token x
+        let p = result.Spectrum.Polynomial
+        let warnings = ResizeArray<string>()
+        let status =
+            if result.Factors |> List.exists (fun (_, e) -> e > 1) then "not-diagonalizable"
+            elif allReal token x result.Spectrum warnings then "diagonalizable"
+            else "diagonalizable-complex"
+        let steps, allWarnings =
+            if not request.ShowSteps then [||], warnings.ToArray()
+            else
+                let head, factors, tail = EigenSteps.textTrace true token, EigenSteps.textTrace true token, EigenSteps.textTrace true token
+                EigenSteps.characteristic head x p
+                let roots, quadratics, unsplit = factorLists result.Spectrum
+                EigenSteps.factorization factors p roots quadratics unsplit
+                EigenSteps.minimal tail n result.Polynomial result.Factors result.Repeated
+                EigenSteps.assemble (Array.append head.Steps factors.Steps) [||] tail.Steps
+                                    (Seq.concat [ warnings :> seq<string>; head.Warnings; factors.Warnings; tail.Warnings ])
+        let row (c: Rational[]) = [| Array.map string c |]
+        let product = match result.Factors with [ _, 1 ] -> null | factors -> EigenSteps.factorsText factors
+        let m, p = row result.Polynomial, row p
+        CalculationResult([| ResultMatrix("m(λ)", m, m, false, product); ResultMatrix("p(λ)", p, p, false) |], steps, status, Nullable(), allWarnings)
 
     let run (request: CalculationRequest) (token: CancellationToken) =
         match request.Operation, request.Mode with
@@ -773,6 +924,7 @@ module internal Eigen =
                 EigenSteps.characteristicFloat trace (Limits.display request.Precision) x c tr (DenseMatrix.OfArray(x).Determinant())
             CalculationResult([| polynomialOutput cells display |], trace.Steps, "", reported, Array.append warnings trace.Warnings)
         | "eigen", ArithmeticMode.Exact -> exactEigen request token
+        | "min-poly", ArithmeticMode.Exact -> minimalPolynomial request token
         // Floating-point eigen is exactly as in v0.5.0 (D8).
         | "eigen", _ -> Numeric.run request token
         | _ -> Limits.fail "Unknown operation."

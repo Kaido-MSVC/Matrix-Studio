@@ -176,6 +176,50 @@ module internal EigenSteps =
             trace.RecordDetail($"p(λ) = {factoredText factors}", none, StepKind.CharPolyTerm, 0, 0, null, 0,
                                { detail "factored" with Value = coefficientsText p; Terminal = terminal })
 
+    /// A factor f of p(λ) that occurs Multiplicity > 1 times: f(A), and the ranks of f(A), f(A)², … up to the first
+    /// equal to n − Multiplicity·deg f, where the null space has its full dimension. Split is None when f is
+    /// irreducible (the number of ranks is its exponent in m(λ)), else the factors Krylov vectors gave.
+    type Repeated =
+        { Factor: Rational[]; Multiplicity: int; Value: Rational[,]; Ranks: int[]; Split: (Rational[] * int) list option }
+
+    /// Factors and exponents in turn, as in CharPolyTerm "factored" and ResultMatrix.Factors.
+    let factorsText (factors: (Rational[] * int) list) =
+        factors |> List.collect (fun (q, e) -> [ coefficientsText q; string e ]) |> Array.ofList
+
+    /// The minimal polynomial: each repeated factor with its ranks in one table, then m(λ) as a product.
+    let minimal (trace: Trace<string>) n (m: Rational[]) (factors: (Rational[] * int) list) (repeated: Repeated list) =
+        repeated |> List.iteri (fun i r ->
+            let number = i + 1
+            let name = $"f{number}"
+            let degree = r.Factor.Length - 1
+            let isLambda = degree = 1 && r.Factor[1].IsZero
+            let shown = not isLambda && n * n <= cellLimit
+            let value = if isLambda then $"{name}(A) = A" elif shown then $"{name}(A):" else ""
+            trace.RecordDetail($"{name}(λ) = {polynomialText r.Factor} divides p(λ) {r.Multiplicity} times; {value}".TrimEnd(' ', ';'),
+                               (if shown then Array2D.map string r.Value else none), StepKind.MinimalExponent, 0, 0, null, 0,
+                               { detail "factor" with FreeIndex = number; Minor = coefficientsText r.Factor; Count = r.Multiplicity })
+            let last = r.Ranks.Length
+            let target = n - r.Multiplicity * degree
+            let conclusion = if r.Split.IsNone then $"the exponent of {name} in m(λ) is {last}" else "the null space stops growing there"
+            let table = Array2D.init 2 last (fun row k -> string (if row = 0 then k + 1 else r.Ranks[k]))
+            trace.RecordDetail($"k and rank {name}(A)^k: {n} − {r.Multiplicity}·{degree} = {target} is reached at k = {last}; {conclusion}",
+                               table, StepKind.MinimalExponent, 0, 0, null, 0,
+                               { detail "ranks" with FreeIndex = number; Count = last; Value = string target
+                                                     Depth = (if r.Split.IsSome then 1 else 0)
+                                                     Terminal = [| string n; string r.Multiplicity; string degree |] })
+            match r.Split with
+            | None -> ()
+            | Some split ->
+                let dimension = r.Multiplicity * degree
+                trace.RecordDetail($"{name} may factor further: the vectors of that null space, of dimension {dimension}, have the minimal polynomials whose least common multiple is {factoredText split}",
+                                   none, StepKind.MinimalExponent, 0, 0, null, 0,
+                                   { detail "krylov" with FreeIndex = number; Count = dimension; Terminal = factorsText split }))
+        let product = match factors with [ _, 1 ] -> "" | _ -> $" = {factoredText factors}"
+        let reason = if repeated.IsEmpty then "No factor of p(λ) is repeated, so m(λ) = p(λ)" else "m(λ)"
+        trace.RecordDetail($"{reason}{product} = {polynomialText m}; check: m(A) = 0", none, StepKind.MinimalExponent, 0, 0, null, 0,
+                           { detail "minimal" with Value = coefficientsText m; Terminal = factorsText factors
+                                                   Count = (if repeated.IsEmpty then 1 else 0) })
+
     /// P, D, AP, then PD = AP as text (checked column by column in each field before).
     let diagonalization (trace: Trace<string>) (p: string[,]) (d: string[,]) (ap: string[,]) =
         trace.RecordDetail("P: the eigenvectors as columns, in the order of λ", p, StepKind.Diagonalize, 0, 0, null, 0, detail "P")

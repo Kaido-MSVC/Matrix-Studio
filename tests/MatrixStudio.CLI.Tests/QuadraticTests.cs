@@ -4,7 +4,7 @@ using Microsoft.FSharp.Core;
 
 namespace MatrixStudio.Cli.Tests;
 
-/// <summary>v0.7.0 stage 2: quadratic-form, and refusing operations without a floating-point mode.</summary>
+/// <summary>v0.7.0 stages 2 and 3: quadratic-form, min-poly, and refusing operations without a floating-point mode.</summary>
 [TestClass]
 public sealed class QuadraticTests
 {
@@ -27,8 +27,8 @@ public sealed class QuadraticTests
     }
 
     /// <summary>
-    /// No operation needs exact mode before stage 3, so the rule is passed in. The file does not exist: opening it
-    /// (which the count and the estimate need) would give exit code 3.
+    /// The order of the check, with the rule passed in. The file does not exist: opening it (which the count and the
+    /// estimate need) would give exit code 3.
     /// </summary>
     [TestMethod]
     public void ExactOnlyIsRefusedBeforeAnyFileIsOpened()
@@ -39,6 +39,41 @@ public sealed class QuadraticTests
         Assert.AreEqual(4, Code(false, "float"));
         Assert.AreEqual(3, Code(true, "float"));
         Assert.AreEqual(3, Code(false, "exact"));
+    }
+
+    /// <summary>min-poly in floating point is refused at once, for a file over every limit of v0.6.0 too.</summary>
+    [TestMethod]
+    public async Task MinPolyNeedsExactMode()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            const int Order = 2500;
+            var large = Path.Combine(folder.FullName, "large.csv");
+            string line = string.Join(",", Enumerable.Repeat("0", Order));
+            File.WriteAllLines(large, Enumerable.Repeat(line, Order));
+            string missing = Path.Combine(folder.FullName, "missing.csv");
+            foreach (string[] args in new[] {
+                new[] { "--a", large }, ["--mode", "float", "--a", large, "--max-dim", "2500"], ["--mode", "float", "--a", missing] })
+            {
+                var refused = await Run(["min-poly", .. args]);
+                Assert.AreEqual(4, refused.Code, refused.Error);
+                // Nothing else: no estimate, no question, no limit.
+                Assert.AreEqual("This operation requires exact mode.", refused.Error.Trim());
+                Assert.AreEqual("", refused.Output);
+            }
+            Assert.AreEqual(3, (await Run("min-poly", "--mode", "exact", "--a", missing)).Code);
+
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "2,1\n0,2\n");
+            var exact = await Run("min-poly", "--mode", "exact", "--a", a, "--steps");
+            Assert.AreEqual(0, exact.Code, exact.Error);
+            Assert.StartsWith("not-diagonalizable", exact.Output);
+            Assert.Contains("m(λ) = λ^2 - 4λ + 4 = (λ - 2)^2", exact.Output);
+            Assert.Contains("the exponent of f1 in m(λ) is 2", exact.Output);
+            Assert.Contains("min-poly (--mode exact only)", (await Run("--help")).Output);
+        }
+        finally { folder.Delete(true); }
     }
 
     [TestMethod]

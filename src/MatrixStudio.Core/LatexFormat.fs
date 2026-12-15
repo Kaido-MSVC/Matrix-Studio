@@ -101,7 +101,8 @@ type LatexFormat private () =
                // v0.7.0 quadratic forms; inertia is written as a tuple (see outputLinesWith).
                "inertia", ("(n_+, n_-, n_0)", Some "inertia, ")
                "signature", ("n_+ - n_-", None)
-               "Δ", ("\\Delta", Some "\\Delta: leading principal minors, ") ]
+               "Δ", ("\\Delta", Some "\\Delta: leading principal minors, ")
+               "m(λ)", ("m(\\lambda)", Some "m(\\lambda): minimal polynomial, ") ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
@@ -324,8 +325,19 @@ type LatexFormat private () =
     /// "y_1", "y_{12}".
     static let indexed (letter: string) (i: int) = if i < 10 then $"{letter}_{i}" else $"{letter}_{{{i}}}"
 
-    /// p(λ) and q1(λ) … are written as polynomials, not as a row of coefficients.
-    static let isPolynomialOutput (name: string) = name = "p(λ)" || (not (isNull name) && factorName.IsMatch name)
+    /// Factors and exponents in turn ("1 -2", "2") as pieces: "\left(\lambda - 2\right)^{2}"; λ itself stays bare.
+    static let factorsLatex (terminal: string array) repeating =
+        if isNull terminal || terminal.Length = 0 || terminal.Length % 2 = 1 then raise (ArgumentException("The step has no factors."))
+        [ for k in 0 .. 2 .. terminal.Length - 2 ->
+            let body = polynomialLatex (terminal[k].Split(' ')) repeating
+            let body = if body = "\\lambda" then body else $"\\left({body}\\right)"
+            match Int32.TryParse(terminal[k + 1]) with
+            | true, 1 -> body
+            | true, m when m > 1 -> $"{body}^{{{m}}}"
+            | _ -> raise (ArgumentException("A step row must be at least 1.")) ]
+
+    /// p(λ), q1(λ) … and m(λ) are written as polynomials, not as a row of coefficients.
+    static let isPolynomialOutput (name: string) = name = "p(λ)" || name = "m(λ)" || (not (isNull name) && factorName.IsMatch name)
 
     /// The comment line naming an output, then its LaTeX ("L = \begin{bmatrix} … \end{bmatrix}"). Full: no shortening.
     static let outputLinesWith full operation (output: ResultMatrix) (o: LatexOptions) =
@@ -514,7 +526,8 @@ type LatexFormat private () =
         | StepKind.SyntheticDivision
         | StepKind.QuadraticRoots
         | StepKind.Diagonalize
-        | StepKind.Congruence -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.Congruence
+        | StepKind.MinimalExponent -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -530,7 +543,8 @@ type LatexFormat private () =
         | StepKind.SyntheticDivision
         | StepKind.QuadraticRoots
         | StepKind.Diagonalize
-        | StepKind.Congruence -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.Congruence
+        | StepKind.MinimalExponent -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -675,17 +689,7 @@ type LatexFormat private () =
             | "determinant" ->
                 let n = index step.Column
                 [ Formula "\\det(A)"; Formula $"= {cell step.Value}"; Formula $"= (-1)^{{{n}}} c_{{{n}}}" ]
-            | "factored" ->
-                let terminal = step.Terminal
-                if isNull terminal || terminal.Length = 0 || terminal.Length % 2 = 1 then raise (ArgumentException("The step has no factors."))
-                let factors =
-                    [ for k in 0 .. 2 .. terminal.Length - 2 ->
-                        let coefficients = terminal[k].Split(' ')
-                        let body = polynomialLatex coefficients repeating
-                        let body = if body = "\\lambda" then body else $"\\left({body}\\right)"
-                        let m = index (match Int32.TryParse(terminal[k + 1]) with | true, v -> v | _ -> 0)
-                        if m = "1" then body else $"{body}^{{{m}}}" ]
-                [ Formula "p(\\lambda)"; Formula ("= " + String.concat " " factors) ]
+            | "factored" -> [ Formula "p(\\lambda)"; Formula ("= " + String.concat " " (factorsLatex step.Terminal repeating)) ]
             | _ -> unknown ()
         | StepKind.SyntheticDivision ->
             let r = if isNull step.Value then raise (ArgumentException("The step has no value.")) else step.Value.Trim()
@@ -742,6 +746,35 @@ type LatexFormat private () =
                 [ Formula $"P^{{\\mathsf{{T}}}} {middle} P = D"; Words "for"; Formula "x = Py"; Words ":" ]
                 @ equation "q" (squares "y" coefficients) @ forms
                 @ (Words "; normal form" :: (squares "z" (ExactFormat.NormalSigns coefficients) |> List.map Formula))
+            | _ -> unknown ()
+        | StepKind.MinimalExponent ->
+            let f = if step.Reading = "minimal" then "" else $"f_{{{index step.FreeIndex}}}"
+            match step.Reading with
+            | "factor" ->
+                let q = polynomial step.Minor
+                let value =
+                    if q = "\\lambda" then [ Words ";"; Formula $"{f}(A) = A" ]
+                    elif step.Snapshot.Display.Length > 0 then [ Words ";"; Formula $"{f}(A)"; Words ":" ]
+                    else []
+                [ Formula $"{f}(\\lambda) = {q}"; Words "divides"; Formula "p(\\lambda)"; Formula (index step.Count); Words "times" ] @ value
+            | "ranks" ->
+                let n, multiplicity, degree =
+                    match step.Terminal with
+                    | [| n; m; d |] -> cell n, cell m, cell d
+                    | _ -> raise (ArgumentException("The step has no value."))
+                [ Formula "k"; Words "and"; Formula $"\\operatorname{{rank}} {f}(A)^{{k}}"; Words ":"
+                  Formula $"{n} - {multiplicity} \\cdot {degree} = {cell step.Value}"; Words "is reached at"; Formula $"k = {index step.Count}" ]
+                @ (if step.Depth = 1 then [ Words "; the null space stops growing there" ]
+                   else [ Words "; the exponent of"; Formula f; Words "in"; Formula "m(\\lambda)"; Words "is"; Formula (index step.Count) ])
+            | "krylov" ->
+                [ Formula f; Words "may factor further: the vectors of that null space, of dimension"; Formula (index step.Count)
+                  Words ", have the minimal polynomials whose least common multiple is"
+                  Formula (String.concat " " (factorsLatex step.Terminal repeating)) ]
+            | "minimal" ->
+                let factors = factorsLatex step.Terminal repeating
+                let product = match step.Terminal with [| _; "1" |] -> [] | _ -> [ Formula ("= " + String.concat " " factors) ]
+                let reason = if step.Count = 1 then [ Words "No factor of"; Formula "p(\\lambda)"; Words "is repeated, so"; Formula "m(\\lambda) = p(\\lambda)" ] else [ Formula "m(\\lambda)" ]
+                reason @ product @ [ Formula ("= " + polynomial step.Value); Words "; check:"; Formula "m(A) = 0" ]
             | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
@@ -831,7 +864,7 @@ type LatexFormat private () =
                 match step.Kind with
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
-                | StepKind.Congruence ->
+                | StepKind.Congruence | StepKind.MinimalExponent ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if MatrixFiles.ShowsSnapshot step then

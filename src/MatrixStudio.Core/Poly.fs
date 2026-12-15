@@ -89,9 +89,8 @@ module internal Poly =
             m <- Array2D.init n n (fun i j -> if i = j then bounded limit (rows[i][j] + ck) else rows[i][j])
         c
 
-    /// Whether p(M) = 0 for the integer matrix M and integer coefficients c (Horner: B ← B·M + cₖI). The
-    /// Cayley–Hamilton check; no bit limit (it runs only for n ≤ 32).
-    let vanishesAt (token: CancellationToken) (m: BigInteger[,]) (c: BigInteger[]) =
+    /// p(M) for the integer matrix M and integer coefficients c (Horner: B ← B·M + cₖI). No bit limit (n ≤ 32).
+    let valueAt (token: CancellationToken) (m: BigInteger[,]) (c: BigInteger[]) =
         let n = m.GetLength 0
         let mutable b = Array2D.init n n (fun i j -> if i = j then c[0] else BigInteger.Zero)
         for k in 1 .. c.Length - 1 do
@@ -103,9 +102,21 @@ module internal Poly =
                     for t in 0 .. n - 1 do s <- s + current[i,t] * m[t,j]
                     if i = j then s + c[k] else s))
             b <- Array2D.init n n (fun i j -> rows[i][j])
-        let mutable zero = true
-        b |> Array2D.iter (fun v -> if not v.IsZero then zero <- false)
-        zero
+        b
+
+    /// Whether p(M) = 0, exactly: the Cayley–Hamilton check and m(A) = 0.
+    let vanishesAt token m c = valueAt token m c |> Seq.cast<BigInteger> |> Seq.forall _.IsZero
+
+    /// The product of two square integer matrices, divided by the GCD of its entries (the rank stays the same).
+    let primitiveProduct (a: BigInteger[,]) (b: BigInteger[,]) =
+        let n = a.GetLength 0
+        let rows = initRows n (fun i ->
+            Array.init n (fun j ->
+                let mutable s = BigInteger.Zero
+                for t in 0 .. n - 1 do s <- s + a[i,t] * b[t,j]
+                s))
+        let content = rows |> Array.fold (Array.fold (fun g v -> BigInteger.GreatestCommonDivisor(g, v))) BigInteger.Zero
+        Array2D.init n n (fun i j -> if content.IsZero then BigInteger.Zero else rows[i][j] / content)
 
     /// L·A with L the least common multiple of A's denominators: an integer matrix and L.
     let toInteger (a: Rational[,]) =
@@ -299,6 +310,16 @@ module internal Poly =
                 x <- y
                 y <- r
         result.Value
+
+    let multiplyInteger (p: BigInteger[]) (q: BigInteger[]) =
+        let r = Array.create (p.Length + q.Length - 1) BigInteger.Zero
+        for i in 0 .. p.Length - 1 do
+            for j in 0 .. q.Length - 1 do r[i + j] <- r[i + j] + p[i] * q[j]
+        r
+
+    /// The least common multiple of two monic integer polynomials (monic too). TooLarge from the GCD.
+    let lcmInteger limit (token: CancellationToken) (p: BigInteger[]) (q: BigInteger[]) =
+        multiplyInteger p (divideMonic q (gcdInteger limit token p q)) |> Array.map (bounded limit)
 
     /// Yun's square-free decomposition of a monic f: [s₁; s₂; …] with f = Π sⱼ^j, each sⱼ monic and square-free
     /// (s = [| 1 |] when no factor has multiplicity j). TooLarge from the GCD (R2).

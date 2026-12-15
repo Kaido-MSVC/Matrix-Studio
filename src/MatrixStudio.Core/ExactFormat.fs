@@ -84,6 +84,22 @@ type ExactFormat private () =
             (if negative then minus else "") + first
             + (rest |> List.map (fun (n, t) -> (if n then $" {minus} " else " + ") + t) |> String.concat "")
 
+    /// A product of monic factors from their coefficients and exponents in turn (ResultMatrix.Factors of m(λ)):
+    /// "(λ - 2)^2(λ^2 + 1)", or with unicode "(λ − 2)²(λ² + 1)"; λ itself without parentheses (v0.7.0). With
+    /// repeating, fractions show as repeating decimals.
+    static member Factored(factors: string array, unicode: bool, repeating: bool) : string =
+        ArgumentNullException.ThrowIfNull(factors)
+        if factors.Length = 0 || factors.Length % 2 = 1 then invalidArg (nameof factors) "Each factor needs an exponent."
+        factors
+        |> Array.chunkBySize 2
+        |> Array.map (fun pair ->
+            let coefficients = pair[0].Split(' ') |> Array.map (fun c -> if repeating then ExactFormat.ToRepeating(c, ExactFormat.DefaultMaxDigits) else c)
+            let body = match ExactFormat.Polynomial(coefficients, unicode) with "λ" -> "λ" | text -> $"({text})"
+            if pair[1] = "1" then body
+            elif unicode then body + (pair[1] |> String.map (fun c -> "⁰¹²³⁴⁵⁶⁷⁸⁹"[int c - int '0']))
+            else $"{body}^{pair[1]}")
+        |> String.concat ""
+
     /// Writes an exact result cell ("7/3", "-1/3", "1/8", "5") as a decimal with the period in parentheses
     /// ("2.(3)", "-0.(3)", "0.125", "5"). Anything that is not an integer or a fraction comes back unchanged, and
     /// so does a fraction whose non-repeating part plus period would exceed maxDigits digits: compare the result

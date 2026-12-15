@@ -157,7 +157,8 @@ public sealed class LimitsTests
         int[] sides = [1, 2, 3, 5];
         var seen = new HashSet<string>();
         var silent = new List<string>();
-        foreach (string operation in MatrixEngine.Operations)
+        // Estimates are for floating point: the operations without it are refused before them.
+        foreach (string operation in MatrixEngine.Operations.Where(MatrixEngine.SupportsFloat))
             foreach (int m in sides) foreach (int n in sides) foreach (int p in sides) foreach (int q in sides)
             {
                 if (m * n > 24 || p * q > 24) continue;
@@ -204,7 +205,7 @@ public sealed class LimitsTests
         double longest = 0, largest = 0;
         string slowest = "", biggest = "";
         var asking = new List<string>();
-        foreach (string operation in MatrixEngine.Operations)
+        foreach (string operation in MatrixEngine.Operations.Where(MatrixEngine.SupportsFloat))
             foreach (var (m, n) in new[] { (1000, 1000), (2000, 500), (500, 2000) })
                 foreach (var b in new[] { (m, n), (n, m), (m, 1), (1, 1) })
                     foreach (int exponent in new[] { 2, -2, int.MaxValue, int.MinValue })

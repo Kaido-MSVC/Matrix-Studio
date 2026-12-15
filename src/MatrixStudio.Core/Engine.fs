@@ -10,17 +10,17 @@ type MatrixEngine private () =
                      "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
-    static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly" |]
+    static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly" |]
     // v0.7.0 decompositions the app does not show yet (its page and texts come in stage 6).
-    static let notInApp = [| "quadratic-form" |]
+    static let notInApp = [| "quadratic-form"; "min-poly" |]
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares"; "cramer" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
     static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
                      "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis";
-                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form" |]
-    // Operations without a floating-point mode (decision D12); min-poly will be the first.
-    static let exactOnly: string array = [||]
+                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form"; "min-poly" |]
+    // Operations without a floating-point mode (decision D12).
+    static let exactOnly = [| "min-poly" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]

@@ -56,11 +56,16 @@ type CalculationRequest() =
     member val ExpandAlongColumn = false with get, set
     member val ExpansionIndex = 1 with get, set
 
-type ResultMatrix internal (name: string, cells: string array array, display: string array array, canReuse: bool) =
+type ResultMatrix internal (name: string, cells: string array array, display: string array array, canReuse: bool, factors: string array) =
+    internal new(name, cells, display, canReuse) = ResultMatrix(name, cells, display, canReuse, null)
     member _.Name = name
     member _.Cells = cells
     member _.Display = display
     member _.CanReuse = canReuse
+    /// m(λ) as a product (v0.7.0): each factor's coefficients ("1 -2") followed by its exponent, for
+    /// ExactFormat.Factored. Null for other outputs and for a single factor with the exponent 1. Not written to JSON.
+    [<JsonIgnore>]
+    member _.Factors = if isNull factors then null else Array.copy factors
 
 /// What a calculation step did, so it can be written in other notations (LaTeX) without parsing Description.
 type StepKind =
@@ -105,6 +110,13 @@ type StepKind =
     /// Column subtracted from Row) or "standard-form" (the snapshot P with x = Py; Element the coefficients
     /// "d₁ d₂ …" of q; Terminal the rows of P⁻¹, so y = P⁻¹x).
     | Congruence = 13
+    /// The minimal polynomial (v0.7.0). FreeIndex numbers the repeated factors f₁, f₂, … of p(λ). Reading "factor"
+    /// (Minor the coefficients of f, Count its multiplicity in p(λ); the snapshot f(A), none when f = λ or past 256
+    /// cells), "ranks" (the snapshot: k and the rank of f(A)^k; Value the rank to reach, Terminal n, the
+    /// multiplicity and the degree; Count the last k; Depth 1 when f may factor further, so that k is not yet its
+    /// exponent), "krylov" (Terminal what f gives in m(λ), as for "factored"; Count the dimension of the null space)
+    /// or "minimal" (Value the coefficients of m(λ), Terminal its factors, Count 1 when p(λ) has no repeated one).
+    | MinimalExponent = 14
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

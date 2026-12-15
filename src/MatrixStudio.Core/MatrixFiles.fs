@@ -288,12 +288,13 @@ type MatrixFiles private () =
     static member ShowsSnapshot(step: CalculationStep) =
         ArgumentNullException.ThrowIfNull step
         not (step.Snapshot.Display.Length = 0
-             && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize))
+             && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize
+                 || step.Kind = StepKind.MinimalExponent))
 
-    /// p(λ) and q1(λ), q2(λ), …: one row of polynomial coefficients, highest power first (v0.6.0).
+    /// p(λ), q1(λ), q2(λ), … and m(λ) (v0.7.0): one row of polynomial coefficients, highest power first (v0.6.0).
     static member IsPolynomialOutput(output: ResultMatrix) =
         not (obj.ReferenceEquals(output, null)) && not (isNull output.Name) && not (isNull output.Display) && output.Display.Length = 1
-        && (output.Name = "p(λ)" || Text.RegularExpressions.Regex.IsMatch(output.Name, "^q[1-9][0-9]*\\(λ\\)$"))
+        && (output.Name = "p(λ)" || output.Name = "m(λ)" || Text.RegularExpressions.Regex.IsMatch(output.Name, "^q[1-9][0-9]*\\(λ\\)$"))
 
     /// As FormatReport; with repeating, a text report shows fractions as repeating decimals (ExactFormat.ToRepeating
     /// with the default limit). JSON is never changed, so its Cells and Display stay machine-readable fractions.
@@ -325,7 +326,9 @@ type MatrixFiles private () =
                 matrix (shown output.Display)
                 // v0.6.0: p(λ) and qₖ(λ) also as a polynomial (report 4.2); no older output has these names.
                 if MatrixFiles.IsPolynomialOutput output then
-                    line $"{output.Name} = {ExactFormat.Polynomial((shown output.Display)[0], false)}"
+                    // v0.7.0: m(λ) also as a product of its factors.
+                    let factored = if isNull output.Factors then "" else " = " + ExactFormat.Factored(output.Factors, false, repeating)
+                    line $"{output.Name} = {ExactFormat.Polynomial((shown output.Display)[0], false)}{factored}"
                 // v0.7.0: the standard form after D of quadratic-form, the only result with an inertia.
                 if output.Name = "D" && result.Outputs |> Array.exists (fun other -> other.Name = "inertia") then
                     line $"q = {ExactFormat.StandardForm(shown output.Display |> Array.map Array.head, false)}, x = Py"
