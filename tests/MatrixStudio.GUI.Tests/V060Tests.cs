@@ -214,14 +214,14 @@ public sealed class V060Tests
                 new("1", "2", "3", "3", "0", "1", "", "1e-12", true, IntegerBasis: true)));
             var loaded = WorkspaceViewModel.ReadWorkspace(path);
             Assert.AreEqual((4, "eigen", "exact", true, true), (loaded.Version, loaded.Operation, loaded.Mode, loaded.Options!.ShowSteps, loaded.Options.IntegerBasis));
-            // Versions 1 to 3 still open; 5 is refused.
+            // Versions 1 to 3 still open; 6 is refused (5 is v0.7.0's, see V070Tests).
             foreach (int version in new[] { 1, 2, 3 })
             {
                 File.WriteAllText(path, File.ReadAllText(path).Replace("\"Version\": 4", $"\"Version\": {version}"));
                 Assert.AreEqual(version, WorkspaceViewModel.ReadWorkspace(path).Version);
                 File.WriteAllText(path, File.ReadAllText(path).Replace($"\"Version\": {version}", "\"Version\": 4"));
             }
-            File.WriteAllText(path, File.ReadAllText(path).Replace("\"Version\": 4", "\"Version\": 5"));
+            File.WriteAllText(path, File.ReadAllText(path).Replace("\"Version\": 4", "\"Version\": 6"));
             Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path));
         }
         finally { folder.Delete(true); }

@@ -11,9 +11,6 @@ type MatrixEngine private () =
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
     static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly"; "jordan"; "power-formula" |]
-    // v0.7.0 operations the app does not show yet (their pages and texts come in stage 6).
-    static let notInApp = [| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp" |]
-    static let inApp operations = operations |> Array.filter (fun operation -> not (Array.contains operation notInApp))
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares"; "cramer" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
@@ -29,10 +26,10 @@ type MatrixEngine private () =
     // cofactor expansion, Cramer's rule).
     static let scalarNames = set [ "rank"; "nullity"; "det(A)"; "signature" ]
     static let entryName = Text.RegularExpressions.Regex(@"^[MC]\[[0-9]{1,2},[0-9]{1,2}\]$", Text.RegularExpressions.RegexOptions.CultureInvariant)
-    static member BasicOperations = inApp basic
+    static member BasicOperations = Array.copy basic
     static member GeneratorOperations = Array.copy generators
     static member VectorOperations = Array.copy vectors
-    static member DecompositionOperations = inApp decompositions
+    static member DecompositionOperations = Array.copy decompositions
     static member EquationOperations = Array.copy equations
     static member Operations = Array.concat [basic; generators; vectors; decompositions; equations]
     static member RequiresB(operation) = Array.contains operation binary

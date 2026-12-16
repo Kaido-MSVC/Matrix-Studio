@@ -9,7 +9,8 @@ public sealed record LatexText(string Text, bool Shortened, bool LongEntries);
 
 /// <summary>
 /// Glue between the GUI and Core's LatexFormat: picks the output, sets the options from the preferences and
-/// measures the result for the completion message. Every LaTeX string itself comes from LatexFormat.
+/// measures the result for the completion message. The LaTeX itself comes from LatexFormat, except the sum of squares
+/// in StandardForm (its coefficients do).
 /// </summary>
 public static class LatexExport
 {
@@ -38,6 +39,51 @@ public static class LatexExport
     /// <summary>The .tex document for one result output.</summary>
     public static LatexText Document(ResultMatrix output, string operation, ArithmeticMode mode, LatexOptions options) =>
         Measure(LatexFormat.Document(output, operation, mode, options), output.Display, options);
+
+    /// <summary>The snippet for outputs shown together (the eigenvalue table of jordan), one after another.</summary>
+    public static LatexText Snippet(IReadOnlyList<ResultMatrix> outputs, string operation, ArithmeticMode mode, LatexOptions options)
+    {
+        var parts = outputs.Select(output => Snippet(output, operation, mode, options)).ToArray();
+        return new(string.Join("\n", parts.Select(part => part.Text)), parts.Any(part => part.Shortened), parts.Any(part => part.LongEntries));
+    }
+
+    /// <summary>The .tex document for outputs shown together: the document of the first with a display for each other one.</summary>
+    public static LatexText Document(IReadOnlyList<ResultMatrix> outputs, string operation, ArithmeticMode mode, LatexOptions options)
+    {
+        const string end = "\\end{document}";
+        var first = Document(outputs[0], operation, mode, options);
+        var rest = outputs.Skip(1).Select(output =>
+        {
+            // A snippet is a comment line and the body.
+            string snippet = Snippet(output, operation, mode, options).Text.TrimEnd('\n');
+            int line = snippet.IndexOf('\n');
+            return $"{snippet[..line]}\n\\[\n{snippet[(line + 1)..]}\n\\]\n";
+        });
+        return first with { Text = first.Text.Replace(end, string.Concat(rest) + end) };
+    }
+
+    /// <summary>
+    /// The standard form of quadratic-form from the cells of its output D, as a snippet: "q = 2 y_1^{2} + …". The
+    /// coefficients are written by LatexFormat.
+    /// </summary>
+    public static LatexText StandardForm(ResultMatrix d, LatexOptions options)
+    {
+        var sum = new System.Text.StringBuilder();
+        bool single = true;
+        for (int i = 0; i < d.Cells.Length; i++)
+        {
+            string cell = d.Cells[i][0];
+            if (cell == "0") continue;
+            bool negative = cell.StartsWith('-');
+            string magnitude = negative ? cell[1..] : cell;
+            string sign = negative ? single ? "-" : " - " : single ? "" : " + ";
+            string coefficient = magnitude == "1" ? "" : LatexFormat.Cell(magnitude, options.RepeatingDecimals) + " ";
+            sum.Append(sign).Append(coefficient).Append($"y_{{{i + 1}}}^{{2}}");
+            single = false;
+        }
+        string formula = single ? "0" : sum.ToString();
+        return new($"% Matrix Studio: standard form of q(x) = x^T A x with x = Py\nq = {formula}\n", false, false);
+    }
 
     /// <summary>
     /// The clipboard snippet (or .tex document) for an input matrix. Its cells are evaluated first with

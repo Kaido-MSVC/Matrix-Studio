@@ -209,9 +209,11 @@ type QuadraticTests() =
         for operation in MatrixEngine.Operations do
             Assert.AreEqual(not (List.contains operation exactOnly), MatrixEngine.SupportsFloat operation, operation)
         Assert.IsFalse(MatrixEngine.SupportsFloat "no-such-operation")
-        // Not on the app's pages before stage 6.
         for operation in "quadratic-form" :: "matrix-exp" :: exactOnly do
             Assert.IsTrue(MatrixEngine.SupportsExact operation, operation)
             Assert.IsFalse(MatrixEngine.RequiresB operation, operation)
-            CollectionAssert.DoesNotContain(MatrixEngine.BasicOperations, operation)
-            CollectionAssert.DoesNotContain(MatrixEngine.DecompositionOperations, operation)
+        // Their places on the app's pages (decision D11).
+        CollectionAssert.AreEqual([| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly"; "jordan"; "power-formula" |],
+                                  MatrixEngine.DecompositionOperations)
+        let basic = MatrixEngine.BasicOperations
+        Assert.AreEqual("matrix-exp", basic[Array.findIndex ((=) "power") basic + 1])

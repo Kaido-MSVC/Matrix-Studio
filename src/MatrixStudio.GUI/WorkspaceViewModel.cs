@@ -42,7 +42,7 @@ public sealed class MatrixEditorModel(string[][] initial)
 /// <param name="MinorColumn">minor: column j (v0.5.0).</param>
 /// <param name="ExpandAlongColumn">cofactor-expansion: along a column rather than a row (v0.5.0).</param>
 /// <param name="ExpansionIndex">cofactor-expansion: the row or column number (v0.5.0).</param>
-/// <param name="IntegerBasis">Exact subspaces, null space and independence: integer basis vectors (v0.5.0).</param>
+/// <param name="IntegerBasis">Exact subspaces, null space, independence, eigen and jordan: integer basis vectors (v0.5.0).</param>
 public sealed record WorkspaceOptions(string Scalar, string Exponent, string Rows, string Columns,
     string Minimum, string Maximum, string Seed, string Tolerance, bool ShowSteps,
     string MinorRow = "1", string MinorColumn = "1", bool ExpandAlongColumn = false, string ExpansionIndex = "1",
@@ -191,7 +191,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public static WorkspaceFile ReadWorkspace(string path)
     {
         var data = JsonSerializer.Deserialize<WorkspaceFile>(MatrixFiles.ReadText(path), settings);
-        if (data is null || data.Version is not (1 or 2 or 3 or 4) || data.Mode is not ("float" or "exact") ||
+        if (data is null || data.Version is not (1 or 2 or 3 or 4 or 5) || data.Mode is not ("float" or "exact") ||
             !MatrixEngine.Operations.Contains(data.Operation))
             throw new InvalidDataException("Unsupported workspace data.");
         static void Check(string[][] cells)
@@ -220,13 +220,15 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public static int VersionFor(string[][] a, string[][] b, string? scalar, ArithmeticMode mode) => VersionFor("", a, b, scalar, mode);
 
     /// <summary>
-    /// Workspace format version with the operation: 4 for what only v0.6.0 calculates (char-poly, exact eigen;
-    /// v0.5.0 refuses version 4 when opening it, decision D9), 3 for a v0.5.0 operation (v0.4.0 refuses it by name
+    /// Workspace format version with the operation: 5 for a v0.7.0 operation in either mode (v0.6.0 refuses version 5
+    /// when opening it, decision D15), 4 for what only v0.6.0 and later calculate (char-poly, exact eigen; v0.5.0
+    /// refuses version 4 when opening it, decision D9), 3 for a v0.5.0 operation (v0.4.0 refuses it by name
     /// either way; the number says what the file needs), otherwise the version-1/2 rule above, so v0.4.0 still opens
     /// it. Floating-point eigen keeps that rule: v0.5.0 calculates it as before.
     /// </summary>
     public static int VersionFor(string operation, string[][] a, string[][] b, string? scalar, ArithmeticMode mode)
     {
+        if (OperationText.NeedsV070(operation)) return 5;
         if (OperationText.NeedsV060(operation, mode)) return 4;
         if (OperationText.IsNew(operation)) return 3;
         bool Plain(string? cell) => string.IsNullOrWhiteSpace(cell) ||

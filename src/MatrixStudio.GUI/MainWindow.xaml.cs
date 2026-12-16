@@ -32,7 +32,7 @@ public sealed partial class MainWindow : Window
     private Button? run, cancel;
     private AppBarButton? loadTool;
     // Outputs of the workspace result (frame only with several outputs) and the selected one, for Ctrl+E.
-    private readonly List<(Border? Frame, AppBarButton Export, AppBarButton Latex, CommandBar Tools)> outputViews = [];
+    private readonly List<(ResultMatrix[] Items, Border? Frame, AppBarButton Export, AppBarButton Latex, CommandBar Tools)> outputViews = [];
     private int selectedOutput;
     // The operation and mode of the workspace result, for its LaTeX header.
     private string resultCode = "";
@@ -552,8 +552,8 @@ public sealed partial class MainWindow : Window
         var a = model.A;
         var b = model.B;
         string? invalid = null;
-        if (mode == ArithmeticMode.Exact && !MatrixEngine.SupportsExact(operation))
-            invalid = T("This operation requires floating-point mode.", "此運算須使用浮點數模式。", "この演算には浮動小数点モードが必要です。");
+        if (OperationText.ModeProblem(operation, mode, text) is { } wrongMode)
+            invalid = wrongMode;
         else if ((operation is "add" or "subtract" or "hadamard") && (a.Rows != b.Rows || a.Columns != b.Columns))
             invalid = T("A and B must have matching dimensions.", "A 和 B 的維度必須相同。", "A と B のサイズをそろえてください。");
         else if (operation == "multiply" && a.Columns != b.Rows)
@@ -562,7 +562,7 @@ public sealed partial class MainWindow : Window
             invalid = T("A and B must have the same row count.", "A 和 B 的列數必須相同。", "A と B の行数をそろえてください。");
         // Exact LU (v0.5.0) takes any m × n matrix; floating-point LU stays square.
         else if ((operation is "inverse" or "power" or "eigen" or "char-poly" or "cholesky" or "trace" or "determinant" ||
-                  operation == "lu" && mode == ArithmeticMode.Float) && a.Rows != a.Columns)
+                  OperationText.NeedsV070(operation) || operation == "lu" && mode == ArithmeticMode.Float) && a.Rows != a.Columns)
             invalid = T("A must be square.", "A 必須為方陣。", "A は正方行列である必要があります。");
         else if (OperationText.Problem(operation, a.Rows, a.Columns, b.Rows, b.Columns, entryRow, entryColumn, expansionIndex, text) is { } problem)
             invalid = problem;
@@ -592,7 +592,7 @@ public sealed partial class MainWindow : Window
             "cramer" => T("Only for a square A with det(A) ≠ 0; for teaching. Solve AX = B handles every case.",
                 "僅適用於 det(A) ≠ 0 的方陣，教學用途；一般情況請用「求解 AX = B」。",
                 "det(A) ≠ 0 の正方行列のみ。学習用です。一般には「AX = B を解く」を使ってください。"),
-            _ => ""
+            _ => OperationText.Hint(operation, text) ?? ""
         };
         hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…")
             : model.IsFinishingCancelled ? FinishingText()
@@ -741,31 +741,47 @@ public sealed partial class MainWindow : Window
             resultCode = resultOperation;
             resultMode = outputMode;
         }
+        // v0.7.0: jordan shows λ, alg, geo and blocks as one table; a quadratic form its standard form before Δ. These
+        // and the formulas of Aᵏ and eᴬ take the full width.
+        ResultMatrix[] table = resultOperation == "jordan" ? OperationText.EigenvalueColumns(result) : [];
+        var standardForm = OperationText.StandardFormSource(result);
+        var wide = new HashSet<UIElement>();
+        void AddOutput(FrameworkElement view, bool fullWidth)
+        {
+            if (fullWidth) wide.Add(view);
+            outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            StudioVisuals.Place(outputs, view, outputs.Children.Count, 0);
+        }
         for (int outputIndex = 0; outputIndex < result.Outputs.Length; outputIndex++)
         {
             var item = result.Outputs[outputIndex];
+            bool eigenvalues = table.Contains(item);
+            if (eigenvalues && item != table[0]) continue;   // a column of the table already shown
+            if (standardForm is not null && item.Name == "Δ") AddOutput(StandardFormBlock(standardForm, outputMode), true);
+            ResultMatrix[] items = eigenvalues ? table : [item];
+            bool formula = MatrixFiles.IsFormulaOutput(item);
             var block = Column();
-            outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             // With several workspace outputs, the one last clicked or focused is the selected output (Ctrl+E exports
             // it); a frame marks it.
             Border? frame = null;
-            if (workspace && result.Outputs.Length > 1)
+            if (workspace && result.Outputs.Length > Math.Max(1, table.Length))
             {
                 frame = new Border { Child = block, Style = StudioVisuals.Style("StudioOutputStyle") };
-                int index = outputIndex;
+                int index = outputViews.Count;
                 frame.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => SelectOutput(index)), true);
                 frame.GotFocus += (_, _) => SelectOutput(index);
             }
-            StudioVisuals.Place(outputs, (FrameworkElement?)frame ?? block, outputIndex, 0);
+            AddOutput((FrameworkElement?)frame ?? block, formula || eigenvalues);
             bool scalarResult = MatrixEngine.IsScalarOutput(resultOperation, item);
             // v0.6.0: p(λ) and qₖ(λ) are shown as polynomials, named without a size.
             bool polynomial = MatrixFiles.IsPolynomialOutput(item);
-            // An eigenspace Eₖ is named with its λ (the k-th cell of the output λ).
-            string name = OperationText.OutputName(item.Name, resultOperation, text, EigenvalueOf(result, item.Name));
+            // An eigenspace Eₖ is named with its λ (the k-th cell of the output λ); v0.7.0: so are Gₖ, Nₖ, Xₖ and Yₖ.
+            string name = eigenvalues ? T("Eigenvalues and Jordan blocks", "特徵值與 Jordan 區塊", "固有値とジョルダン細胞")
+                : OperationText.OutputName(item.Name, resultOperation, text, OperationText.EigenvalueOf(result, item.Name, text));
             // A named scalar (rank, det(A), M[i,j], …) shows its name; a plain scalar result says "Scalar".
             var caption = StudioVisuals.Caption(scalarResult
                 ? item.Name == "result" ? T("Scalar", "純量", "スカラー") : name
-                : polynomial ? name : name + $"   {item.Cells.Length} × {item.Cells[0].Length}");
+                : polynomial || formula || eigenvalues ? name : name + $"   {item.Cells.Length} × {item.Cells[0].Length}");
             caption.VerticalAlignment = VerticalAlignment.Center;
             var toolbar = StudioVisuals.Toolbar();
             AutomationProperties.SetAutomationId(toolbar, $"result-tools-{outputIndex + 1}");
@@ -773,23 +789,31 @@ public sealed partial class MainWindow : Window
             bool large = !scalarResult && ResultPresentation.IsLarge(item.Cells);
             toolbar.PrimaryCommands.Add(Tool(T("Copy", "複製", "コピー"), Symbol.Copy, async () =>
             {
+                if (formula)
+                {
+                    CopyPlain(item.Cells[0][0]);
+                    return;
+                }
+                if (eigenvalues)
+                {
+                    CopyPlain(MatrixFiles.Format(OperationText.EigenvalueRows(result, false), "tsv"));
+                    return;
+                }
                 // A large output takes over 100 ms to format (156 ms at 1000 × 1000): keep it off the UI thread.
                 string tsv = large ? await Task.Run(() => MatrixFiles.Format(item.Cells, "tsv")) : MatrixFiles.Format(item.Cells, "tsv");
                 if (closed) return;
-                var package = new DataPackage();
-                package.SetText(tsv);
-                Clipboard.SetContent(package);
+                CopyPlain(tsv);
                 if (large) Message(T("Copied the full result as tab-separated values.", "已將完整結果以 Tab 分隔格式複製。", "結果全体をタブ区切りでコピーしました。"), InfoBarSeverity.Success);
             }, $"result-copy-{outputIndex + 1}"));
             // The keys themselves are window shortcuts (see the constructor) acting on the workspace result: Ctrl+E
             // exports the selected output, Alt+A / Alt+B reuse the first reusable output. Here they are only shown.
             var export = Tool(T("Export", "匯出", "エクスポート"), Symbol.Save,
-                () => SaveOutput(item, resultOperation, outputMode), $"result-export-{outputIndex + 1}");
+                () => SaveOutput(items, result, resultOperation, outputMode), $"result-export-{outputIndex + 1}");
             toolbar.PrimaryCommands.Add(export);
             // Copy as LaTeX acts on this output; Alt+L (a window shortcut) on the selected one, shown in SelectOutput.
-            var latex = Tool(CopyLatexLabel, Symbol.Copy, () => CopyLatex(item, resultOperation, outputMode), $"result-latex-{outputIndex + 1}");
+            var latex = Tool(CopyLatexLabel, Symbol.Copy, () => CopyLatex(items, resultOperation, outputMode), $"result-latex-{outputIndex + 1}");
             toolbar.SecondaryCommands.Add(latex);
-            if (workspace) outputViews.Add((frame, export, latex, toolbar));
+            if (workspace) outputViews.Add((items, frame, export, latex, toolbar));
             if (workspace && item.CanReuse)
             {
                 bool first = !reuseShortcuts;
@@ -847,6 +871,14 @@ public sealed partial class MainWindow : Window
                 shown.TextWrapping = TextWrapping.Wrap;
                 AutomationProperties.SetAutomationId(shown, valuesId);
                 block.Children.Add(shown);
+                // v0.7.0: m(λ) also as a product of its factors.
+                if (item.Name == "m(λ)" && item.Factors is { } factors)
+                {
+                    var product = NumericLabel("= " + ExactFormat.Factored(factors, true, RepeatingDecimals));
+                    product.TextWrapping = TextWrapping.Wrap;
+                    AutomationProperties.SetAutomationId(product, valuesId + "-factored");
+                    block.Children.Add(product);
+                }
                 string leading = ExactFormat.Polynomial([.. coefficients.Select((_, k) => k == 0 ? "1" : "0")], true);
                 var list = StudioVisuals.Caption(T($"Coefficients from {leading} down: {string.Join("  ", coefficients)}",
                     $"係數（由 {leading} 起）：{string.Join("  ", coefficients)}",
@@ -856,6 +888,9 @@ public sealed partial class MainWindow : Window
                 AutomationProperties.SetAutomationId(list, valuesId + "-coefficients");
                 block.Children.Add(list);
             }
+            else if (formula)
+                block.Children.Add(FormulaLabel($"{OperationText.FunctionName(item.Name)} = {OperationText.Formula(item.Name, item.Factors, RepeatingDecimals)}", valuesId));
+            else if (eigenvalues) block.Children.Add(EigenvalueTable(result, valuesId));
             else if (large) AddSummary(block, item, outputIndex, valuesId, statistics,
                 heatmap: workspace && ReferenceEquals(result, model.Result));
             else AddPreview(block, item.Display, valuesId);
@@ -878,12 +913,19 @@ public sealed partial class MainWindow : Window
                 outputs.ColumnDefinitions.Clear();
                 for (int column = 0; column < columns; column++) outputs.ColumnDefinitions.Add(new ColumnDefinition());
                 outputs.RowDefinitions.Clear();
-                for (int index = 0; index < outputs.Children.Count; index++)
+                int next = columns;   // the next free column of the current row; a full row starts a new one
+                foreach (var block in outputs.Children.OfType<FrameworkElement>())
                 {
-                    if (index % columns == 0) outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                    var block = (FrameworkElement)outputs.Children[index];
-                    Grid.SetRow(block, index / columns);
-                    Grid.SetColumn(block, index % columns);
+                    int span = wide.Contains(block) ? columns : 1;
+                    if (next + span > columns)
+                    {
+                        outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        next = 0;
+                    }
+                    Grid.SetRow(block, outputs.RowDefinitions.Count - 1);
+                    Grid.SetColumn(block, next);
+                    Grid.SetColumnSpan(block, span);
+                    next += span;
                 }
             };
         }
@@ -942,15 +984,87 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result, request)));
     }
 
-    private string OutputName(string name) => OperationText.OutputName(name, null, text);
+    /// <summary>An output's name on the heatmap page; the v0.7.0 operations name theirs as the workspace does.</summary>
+    private string OutputName(string name) =>
+        model.Result is { } result && model.History.Count > 0 && OperationText.NeedsV070(model.History[0].Operation)
+            ? OperationText.OutputName(name, model.History[0].Operation, text, OperationText.EigenvalueOf(result, name, text))
+            : OperationText.OutputName(name, null, text);
 
-    /// <summary>The eigenvalue of an eigenspace output "Eₖ" of exact eigen (the k-th cell of λ), or null.</summary>
-    private static string? EigenvalueOf(CalculationResult result, string name)
+    private static void CopyPlain(string value)
     {
-        if (name.Length < 2 || name[0] != 'E' || !int.TryParse(name.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int k))
-            return null;
-        var values = result.Outputs.FirstOrDefault(output => output.Name == "λ")?.Cells;
-        return values is not null && k >= 1 && k <= values.Length ? values[k - 1][0] : null;
+        var package = new DataPackage();
+        package.SetText(value);
+        Clipboard.SetContent(package);
+    }
+
+    /// <summary>A formula as selectable text that wraps between its terms.</summary>
+    private static TextBlock FormulaLabel(string formula, string id)
+    {
+        var label = NumericLabel(formula);
+        label.FontSize = 20;
+        label.LineHeight = 32;   // room for the superscripts of the next line
+        label.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetAutomationId(label, id);
+        return label;
+    }
+
+    /// <summary>The standard form of a quadratic form: text to select or copy, also as LaTeX. Not an output to export.</summary>
+    private StackPanel StandardFormBlock(ResultMatrix d, ArithmeticMode outputMode)
+    {
+        var block = Column();
+        string formula = OperationText.StandardForm(d, RepeatingDecimals);
+        var caption = StudioVisuals.Caption(T("Standard form (x = Py)", "標準型（x = Py）", "標準形（x = Py）"));
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        var toolbar = StudioVisuals.Toolbar();
+        AutomationProperties.SetAutomationId(toolbar, "standard-form-tools");
+        toolbar.Content = caption;
+        toolbar.PrimaryCommands.Add(Tool(T("Copy", "複製", "コピー"), Symbol.Copy, () => { CopyPlain(formula); return Task.CompletedTask; }, "standard-form-copy"));
+        toolbar.SecondaryCommands.Add(Tool(CopyLatexLabel, Symbol.Copy, () =>
+        {
+            CopyText(LatexExport.StandardForm(d, LatexExport.Options(preferences, outputMode)));
+            return Task.CompletedTask;
+        }, "standard-form-latex"));
+        block.Children.Add(toolbar);
+        block.Children.Add(FormulaLabel(formula, "standard-form"));
+        // The inset of a framed output, so the text lines up with the outputs around it.
+        block.Margin = new Thickness(10);
+        return block;
+    }
+
+    /// <summary>The eigenvalues of jordan with their multiplicities and block sizes, one row each (at most 32).</summary>
+    private ScrollViewer EigenvalueTable(CalculationResult result, string id)
+    {
+        var columns = OperationText.EigenvalueColumns(result);
+        var rows = OperationText.EigenvalueRows(result, true);
+        var grid = new Grid { ColumnSpacing = 28, RowSpacing = 7, Margin = new Thickness(8, 6, 8, 6) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int column = 0; column < columns.Length; column++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var header = StudioVisuals.Caption(OperationText.EigenvalueHeader(columns[column].Name, text));
+            header.TextWrapping = TextWrapping.NoWrap;
+            StudioVisuals.Place(grid, header, 0, column);
+        }
+        for (int row = 0; row < rows.Length; row++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int column = 0; column < columns.Length; column++)
+            {
+                var shown = ExactText.Cell(rows[row][column], RepeatingDecimals, text);
+                var value = NumericLabel(shown.Text);
+                ToolTipService.SetToolTip(value, shown.ToolTip);
+                AutomationProperties.SetAutomationId(value, $"{id}-{columns[column].Name}-{row + 1}");
+                StudioVisuals.Place(grid, value, row + 1, column);
+            }
+        }
+        var scroll = new ScrollViewer
+        {
+            Content = grid, HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        AutomationProperties.SetAutomationId(scroll, id);
+        AutomationProperties.SetName(scroll, T("Eigenvalues and Jordan blocks", "特徵值與 Jordan 區塊", "固有値とジョルダン細胞"));
+        return scroll;
     }
 
     private void AddPreview(StackPanel parent, string[][] values, string id)
@@ -1131,7 +1245,7 @@ public sealed partial class MainWindow : Window
         selectedOutput = index;
         for (int i = 0; i < outputViews.Count; i++)
         {
-            var (frame, export, latex, tools) = outputViews[i];
+            var (_, frame, export, latex, tools) = outputViews[i];
             if (frame is not null) frame.Style = StudioVisuals.Style(i == index ? "StudioSelectedOutputStyle" : "StudioOutputStyle");
             ToolTipService.SetToolTip(export, i == index ? $"{export.Label} (Ctrl+E)" : export.Label);
             ToolTipService.SetToolTip(latex, i == index ? $"{latex.Label} (Alt+L)" : latex.Label);
@@ -1152,19 +1266,22 @@ public sealed partial class MainWindow : Window
     private Task CopyResultLatex()
     {
         if (resultPanel is null) return Task.CompletedTask;   // not a calculation page
-        if (LatexExport.Selected(model.Result, selectedOutput) is not { } item)
+        if (model.Result?.Outputs is not { Length: > 0 } || selectedOutput >= outputViews.Count)
         {
             Message(T("There is no result output to copy.", "沒有可複製的運算結果。", "コピーできる計算結果がありません。"), InfoBarSeverity.Informational);
             return Task.CompletedTask;
         }
-        return CopyLatex(item, resultCode, resultMode);
+        return CopyLatex(outputViews[selectedOutput].Items, resultCode, resultMode);
     }
 
-    /// <summary>Copies one result output as a LaTeX snippet; formatted off the UI thread, like a large Copy.</summary>
-    private async Task CopyLatex(ResultMatrix item, string code, ArithmeticMode outputMode)
+    /// <summary>
+    /// Copies a result output (or the outputs shown as one table) as a LaTeX snippet; formatted off the UI thread,
+    /// like a large Copy.
+    /// </summary>
+    private async Task CopyLatex(ResultMatrix[] items, string code, ArithmeticMode outputMode)
     {
         var options = LatexExport.Options(preferences, outputMode);
-        var latex = await Task.Run(() => LatexExport.Snippet(item, code, outputMode, options));
+        var latex = await Task.Run(() => LatexExport.Snippet(items, code, outputMode, options));
         CopyText(latex);
     }
 
@@ -1203,13 +1320,12 @@ public sealed partial class MainWindow : Window
     private void ExportResult()
     {
         if (resultPanel is null) return;   // not a calculation page
-        if (model.Result?.Outputs is not { Length: > 0 } outputs)
+        if (model.Result is not { Outputs.Length: > 0 } result || selectedOutput >= outputViews.Count)
         {
             Message(T("There is no result output to export.", "沒有可匯出的運算結果。", "エクスポートできる計算結果がありません。"), InfoBarSeverity.Informational);
             return;
         }
-        var item = outputs[Math.Clamp(selectedOutput, 0, outputs.Length - 1)];
-        _ = SaveOutput(item, resultCode, resultMode);
+        _ = SaveOutput(outputViews[selectedOutput].Items, result, resultCode, resultMode);
     }
 
     /// <summary>Alt+A / Alt+B: the first reusable output of the workspace result into A or B.</summary>
@@ -1436,23 +1552,33 @@ public sealed partial class MainWindow : Window
             () => LatexExport.InputDocument(values, operand, exportMode, options));
     });
 
-    /// <summary>Exports one result output; a .tex file holds just that output as a complete document.</summary>
-    private Task SaveOutput(ResultMatrix item, string code, ArithmeticMode outputMode)
+    /// <summary>
+    /// Exports one result output, or the eigenvalue table of jordan (several outputs, saved as the rows shown); a
+    /// .tex file holds just that as a complete document.
+    /// </summary>
+    private Task SaveOutput(ResultMatrix[] items, CalculationResult result, string code, ArithmeticMode outputMode)
     {
         var options = LatexExport.Options(preferences, outputMode);
-        return FileAction(() => WriteMatrix(item.Cells, item.Name, T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"),
-            () => LatexExport.Document(item, code, outputMode, options)));
+        var item = items[0];
+        bool formula = MatrixFiles.IsFormulaOutput(item);
+        return FileAction(() => WriteMatrix(items.Length > 1 ? OperationText.EigenvalueRows(result, false) : item.Cells,
+            items.Length > 1 ? "eigenvalues" : item.Name,
+            formula ? T("Formula exported.", "已匯出公式。", "式を保存しました。") : T("Matrix exported.", "已匯出矩陣。", "行列を保存しました。"),
+            () => items.Length > 1 ? LatexExport.Document(items, code, outputMode, options) : LatexExport.Document(item, code, outputMode, options),
+            item));
     }
 
     /// <summary>
     /// Writes a matrix in the format of the chosen extension. TEX takes the LaTeX document (formatted on a
-    /// background thread from the shown values); the others the round-trip values.
+    /// background thread from the shown values); the others the round-trip values. output: the result output being
+    /// saved, if it is one; a formula is not offered as CSV or TSV.
     /// </summary>
-    private async Task WriteMatrix(string[][] values, string name, string done, Func<LatexText> tex)
+    private async Task WriteMatrix(string[][] values, string name, string done, Func<LatexText> tex, ResultMatrix? output = null)
     {
-        var path = await SavePath(name, preferences.ExportFormats());
+        var path = await SavePath(name, output is null ? preferences.ExportFormats() : OperationText.ExportFormats(output, preferences));
         if (path is null || closed) return;
         string format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (output is not null && OperationText.ExportProblem(output, format) is { } problem) throw new InvalidOperationException(problem);
         LatexText? latex = null;
         await Task.Run(() =>
         {
@@ -1505,7 +1631,7 @@ public sealed partial class MainWindow : Window
             mode == ArithmeticMode.Exact ? "exact" : "float", operation,
             new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps,
                 entryRow, entryColumn, expandAlongColumn, expansionIndex, integerBasis));
-        // Version 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
+        // Version 5 for a v0.7.0 operation, 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
         // could calculate the content in this mode, so such workspaces still open there, and 2 when v0.3.0 is needed.
         var savedMode = mode;
         await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path,

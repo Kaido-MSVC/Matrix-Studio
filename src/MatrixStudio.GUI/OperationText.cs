@@ -9,7 +9,7 @@ namespace MatrixStudio.Gui;
 /// No WinUI types, so the GUI tests can use it. Steps are explained from their structured fields, never from the
 /// English description.
 /// </summary>
-internal static class OperationText
+internal static partial class OperationText
 {
     /// <summary>The v0.5.0 operations on the vector page, after the eleven older ones.</summary>
     public static readonly string[] SpaceOperations =
@@ -28,24 +28,26 @@ internal static class OperationText
     public static bool NeedsV060(string operation, ArithmeticMode mode) =>
         operation == "char-poly" || operation == "eigen" && mode == ArithmeticMode.Exact;
 
-    /// <summary>The size limits of char-poly (64 × 64, both modes) and exact eigen (32 × 32), or null.</summary>
+    /// <summary>The size limits of char-poly (64 × 64, both modes), exact eigen and the v0.7.0 operations (32 × 32), or null.</summary>
     public static string? SizeProblem(string operation, ArithmeticMode mode, int rows, LocalText text)
     {
         if (operation == "char-poly" && rows > 64)
             return Message("The characteristic polynomial supports at most 64 × 64 matrices.", text);
         if (operation == "eigen" && mode == ArithmeticMode.Exact && rows > 32)
             return Message("Exact eigenvalues support at most 32 × 32 matrices.", text);
-        return null;
+        return ExtensionSizeProblem(operation, mode, rows, text);
     }
 
     /// <summary>
-    /// Why an output of exact eigen cannot be used as A or B, or null: A and B take rational numbers only, so E, P and
-    /// D with square roots or complex entries and the approximations λ≈ are not offered (report 2.4, D7).
+    /// Why an output of exact eigen, jordan or a matrix function cannot be used as A or B, or null: A and B take
+    /// rational numbers only, so matrices with square roots or complex entries, approximations (λ≈, J with ≈ on its
+    /// diagonal) and formulas are not offered (report 2.4, D7).
     /// </summary>
     public static string? ReuseNote(string operation, ResultMatrix item, LocalText text)
     {
-        if (operation != "eigen" || item.CanReuse) return null;
-        if (item.Name == "λ≈")
+        if (operation is not ("eigen" or "jordan" or "power-formula" or "matrix-exp") || item.CanReuse) return null;
+        if (MatrixFiles.IsFormulaOutput(item)) return FormulaNote(text);
+        if (item.Name == "λ≈" || item.Cells.Any(row => row.Any(cell => cell.StartsWith('≈'))))
             return text.Get("Approximations cannot be used as A or B.", "近似值不能送回 A／B。", "近似値は A・B に設定できません。");
         return item.Cells.Any(row => row.Any(ExactText.IsRadical))
             ? text.Get("It has square roots or complex numbers, so it cannot be used as A or B (they take rational numbers only).",
@@ -57,7 +59,7 @@ internal static class OperationText
     /// <summary>Operations that read the tolerance field (used in floating point; shown in both modes, as before).</summary>
     public static bool UsesTolerance(string operation) =>
         operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan"
-            or "condition" || IsNew(operation);
+            or "condition" or "quadratic-form" || IsNew(operation);
 
     /// <summary>minor: the row i and the column j.</summary>
     public static bool UsesEntry(string operation) => operation == "minor";
@@ -67,7 +69,7 @@ internal static class OperationText
 
     /// <summary>The "integer basis vectors" check box: exact mode, and the operations whose bases it scales.</summary>
     public static bool ShowsIntegerBasis(string operation, ArithmeticMode mode) =>
-        mode == ArithmeticMode.Exact && operation is "subspaces" or "null-space" or "independence" or "eigen";
+        mode == ArithmeticMode.Exact && operation is "subspaces" or "null-space" or "independence" or "eigen" or "jordan";
 
     /// <summary>The titles of the A and B editors: by operation where it names the inputs, otherwise by page.</summary>
     public static (string A, string B) EditorTitles(string page, string operation, LocalText text)
@@ -145,17 +147,20 @@ internal static class OperationText
             "在 ℂ 上可對角化（有非實數特徵值，在 ℝ 上不可對角化）", "ℂ 上で対角化可能（実数でない固有値があり、ℝ 上では対角化できない）"),
         "not-diagonalizable" => text.Get("Not diagonalizable: a geometric multiplicity is less than the algebraic one",
             "不可對角化：有特徵值的幾何重數小於代數重數", "対角化できない：幾何的重複度が代数的重複度より小さい固有値がある"),
-        _ => status
+        _ => ExtensionStatus(status, text) ?? status
     };
 
     /// <summary>
     /// The title of a result output; operation tells the solution of Cramer's rule from a particular solution, and
-    /// the eigen outputs from those of other operations. lambda: the eigenvalue of an eigenspace Eₖ, when known.
+    /// the eigen outputs from those of other operations. lambda: what Eₖ, Gₖ, Nₖ, Xₖ or Yₖ belongs to (EigenvalueOf),
+    /// when known.
     /// </summary>
     public static string OutputName(string name, string? operation, LocalText text, string? lambda = null)
     {
         string T(string en, string zh, string ja) => text.Get(en, zh, ja);
-        if (operation is "eigen" or "char-poly" && EigenName(name, operation, lambda, text) is { } eigen) return eigen;
+        if (ExtensionName(name, operation, lambda, text) is { } extension) return extension;
+        if ((operation is "eigen" or "char-poly" || operation is not null && NeedsV070(operation))
+            && EigenName(name, operation, lambda, text) is { } eigen) return eigen;
         if (name.Length > 3 && name[0] is 'M' or 'C' && name[1] == '[')
             return name[0] == 'M' ? T($"Minor {name}", $"子行列式 {name}", $"小行列式 {name}") : T($"Cofactor {name}", $"餘因子 {name}", $"余因子 {name}");
         return name switch
@@ -246,6 +251,11 @@ internal static class OperationText
         StepKind.SyntheticDivision => SyntheticDivision(step, text),
         StepKind.QuadraticRoots => QuadraticRoots(step, text),
         StepKind.Diagonalize => Diagonalize(step, text),
+        StepKind.Congruence => Congruence(step, text),
+        StepKind.MinimalExponent => MinimalExponent(step, text),
+        StepKind.JordanRanks => JordanRanks(step, text),
+        StepKind.JordanChain => JordanChain(step, text),
+        StepKind.SpectralTerm => SpectralTerm(step, text),
         StepKind.Text => StepLabel(step.Description, operation, text),
         _ => step.Description
     };
@@ -473,12 +483,20 @@ internal static class OperationText
         "AP" => text.Get("Check: AP", "驗算：AP", "検算：AP"),
         "PD" => text.Get("PD = AP (the matrix of the step before), so A = PDP⁻¹", "PD = AP（即上一步的矩陣），因此 A = PDP⁻¹",
             "PD = AP（前のステップの行列）、したがって A = PDP⁻¹"),
+        // v0.7.0, jordan.
+        "chains" => text.Get("P: the Jordan chains as columns, in the order of λ", "P：Jordan 鏈依 λ 的順序排成各行", "P：ジョルダン鎖を λ の順に列として並べる"),
+        "J" => text.Get("J: the Jordan blocks in the same order", "J：依相同順序排列的 Jordan 區塊", "J：同じ順に並べたジョルダン細胞"),
+        "J-approximate" => text.Get("J: the Jordan blocks in the order of λ; the block sizes are exact, the eigenvalues marked ≈ are not",
+            "J：Jordan 區塊依 λ 的順序排列；區塊大小是精確的，標示 ≈ 的特徵值是近似值", "J：ジョルダン細胞を λ の順に並べる。細胞の大きさは厳密、≈ の付いた固有値は近似値"),
+        "PJ" => text.Get("PJ = AP (the matrix of the step before), so A = PJP⁻¹", "PJ = AP（即上一步的矩陣），因此 A = PJP⁻¹",
+            "PJ = AP（前のステップの行列）、したがって A = PJP⁻¹"),
         _ => step.Description
     };
 
     /// <summary>The translation of a v0.5.0 Core message (report section 4.4 and the stages after it), or null.</summary>
     public static string? Message(string message, LocalText text)
     {
+        if (ExtensionMessage(message, text) is { } extension) return extension;
         var (zh, ja) = message switch
         {
             "A square matrix is required." => ("需要方陣。", "正方行列が必要です。"),
@@ -514,7 +532,7 @@ internal static class OperationText
                 ("尺寸超過上限（每軸 1,000、共 1,000,000 格）。", "サイズが上限（各軸 1,000、合計 1,000,000 要素）を超えています。"),
             "Step limit reached (256 cells per snapshot, 150 snapshots)." =>
                 ("已達步驟上限（每個快照 256 格、最多 150 個快照），部分步驟未顯示。", "途中式の上限（1 つあたり 256 要素、150 個まで）に達したため、一部を省略しました。"),
-            // Workspaces: v0.6.0 opens versions 1 to 4; a later file is refused as v0.5.0 refuses version 4.
+            // Workspaces: v0.7.0 opens versions 1 to 5; a later file is refused as v0.6.0 refuses version 5.
             "Unsupported workspace data." => ("不支援的工作區資料（可能是較新版本建立的檔案）。", "対応していないワークスペースのデータです（新しいバージョンで作成されたファイルの可能性があります）。"),
             "Invalid workspace matrix dimensions or cell size." => ("工作區中的矩陣尺寸或儲存格長度無效。", "ワークスペースの行列のサイズまたはセルの長さが無効です。"),
             "Invalid workspace settings." => ("工作區的設定值無效。", "ワークスペースの設定が無効です。"),

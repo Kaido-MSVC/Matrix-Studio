@@ -68,6 +68,12 @@ internal sealed class LocalText(string language)
             "cholesky" => ("Cholesky decomposition", "Cholesky 分解", "コレスキー分解"),
             "eigen" => ("Eigenvalues and eigenvectors", "特徵值與特徵向量", "固有値と固有ベクトル"),
             "char-poly" => ("Characteristic polynomial", "特徵多項式", "固有多項式"),
+            // v0.7.0: matrix-exp on the matrix page, the others among the decompositions.
+            "quadratic-form" => ("Quadratic form and definiteness", "二次型與正定性", "二次形式と定値性"),
+            "min-poly" => ("Minimal polynomial", "最小多項式", "最小多項式"),
+            "jordan" => ("Jordan form", "Jordan 標準型", "ジョルダン標準形"),
+            "power-formula" => ("Formula of Aᵏ", "Aᵏ 一般式", "Aᵏ の一般式"),
+            "matrix-exp" => ("Matrix exponential eᴬ", "矩陣指數 eᴬ", "行列指数関数 eᴬ"),
             // v0.5.0: subspaces and bases (vector page), minors and cofactors (matrix page), Cramer's rule (equations).
             "subspaces" => ("Four fundamental subspaces", "四個基本子空間", "四つの基本部分空間"),
             "null-space" => ("Null space", "零空間", "零空間"),
