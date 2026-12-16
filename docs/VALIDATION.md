@@ -2,8 +2,6 @@
 
 ## v0.7.0
 
-本節是開發階段的驗收。封裝與 MSI 的驗收尚未執行，發布前補上。
-
 Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。247 項測試（Core 165、CLI 21、GUI 61）全部通過。
 
 - 相容性：`tests/Compare-Baseline.ps1` 以 v0.6.0 發布版 CLI 產生既有運算的 856 個輸出作為基準，再與 v0.7.0 比對：698 個逐位元組相同；其餘 158 個是 LaTeX 檔，只有第一行的版本註解不同（加上 `-NormalizeVersion` 比對）。
@@ -23,6 +21,14 @@ Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。247 項測試（Co
 - GUI 以 `tests/MatrixStudio.GUI.Tests/Invoke-V070Smoke.ps1` 實機執行：五個新運算、只支援精確模式的停用、32 × 32 的上限、公式不可送回與匯出 CSV、第 5 版工作區、三語畫面、取消 1000 × 1000 的矩陣指數，以及步驟表格的列標題、鏈的順序與標題中的負號。
 - v0.6.0 開啟第 5 版工作區：顯示「Unsupported workspace data.」，A 不變，程式沒有當掉。
 - LaTeX：輸出只含 ASCII。寬矩陣的寬度以 Computer Modern 字型的字寬估計；主機未安裝 TeX，收尾階段的範例由人工在 Overleaf 編譯並核對，數學與版面正確；之後再修改的公式括號與近似 J 的寫法，以測試檢查輸出文字。
+- 封裝：封裝腳本與 v0.6.0 相同。組合 Portable、CLI-only ZIP 與 MSI 由 tag v0.7.0 的 commit a1f7350 建置，GUI 與 CLI 內嵌的 revision 都是這個 commit；MSI 的 ProductVersion 為 0.7.0，CLI `--version` 為 v0.7.0。
+- 英文 MSI（GitHub Actions `windows-latest`，映像 win25-vs2026 20261207.335.1，工作流程 `MSI acceptance` 第 49799772720 次執行，80 項檢查全部通過）：下載草稿 Release 的附件並核對 SHA-256 與 `SHA256SUMS.txt`，以無介面方式依序執行：
+  - 從 v0.6.0 升級：在 D 槽自訂目錄安裝已發布的 v0.6.0 MSI，再執行 v0.7.0 MSI。保留原路徑，ProductCode 換成 v0.7.0、舊版註冊已移除，「應用程式」顯示 0.7.0，程式檔版本 0.7.0.0（建置 commit a1f7350），開始功能表捷徑指向新版。安裝的 714 個檔案與組合 Portable 逐檔 SHA-256 相符。
+  - 降版：已安裝 0.7.0 時執行 0.6.0 MSI 被擋下（1603），0.7.0 維持不變。
+  - 解除安裝：移除檔案、HKLM 註冊、開始功能表與桌面捷徑，沒有殘留檔案。
+  - 全新安裝：不指定目錄，安裝到預設的 `C:\Program Files\Matrix Studio`，版本、捷徑與 714 個檔案的 SHA-256 都正確；再解除安裝一次，同樣沒有殘留。
+  - 預先放入的偏好設定與兩個工作區檔（其中一個由已發布的 v0.6.0 GUI 存出，第 4 版）在每一步之後 SHA-256 都不變。六份安裝日誌都沒有 `Config.Msi` 的 1321／2911。MSI 未簽署。
+- 升級後開啟 v0.6.0 的工作區：上述由 v0.6.0 存出的檔案，在本機以 v0.7.0 組合 Portable 的 GUI 開啟，矩陣、精確模式與運算都還原，計算正常，檔案不變。CI 沒有操作 GUI；安裝的檔案與這份 Portable 逐檔相同。
 
 ### 大矩陣（v0.7.0，浮點）
 
