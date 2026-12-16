@@ -20,6 +20,7 @@
     <Compile Include="Engine.fs" />
     <Compile Include="FileStreams.fs" />
     <Compile Include="MatrixFiles.fs" />
+    <Compile Include="LatexFit.fs" />
     <Compile Include="LatexFormat.fs" />
     <Compile Include="Transform.fs" />
     <PackageReference Include="MathNet.Numerics" Version="5.0.0" />

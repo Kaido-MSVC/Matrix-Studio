@@ -222,16 +222,18 @@ module internal MatrixFunction =
         outputs.Add(ResultMatrix(name, formula, formula, false, terms))
         let values = parts |> Array.map (fun (_, _, value, _, _) -> [| value |])
         outputs.Add(ResultMatrix("λ", values, values, false))
-        let add name (cells: string[,]) reusable =
+        let add name (cells: string[,]) reusable conjugateOf =
             let cells = Limits.jagged cells
-            outputs.Add(ResultMatrix(name, cells, cells, reusable))
-        for i, (g, _, _, projection, nilpotent) in Array.indexed parts do
+            outputs.Add(ResultMatrix(name, cells, cells, reusable, null, conjugateOf))
+        for i, (g, conjugate, _, projection, nilpotent) in Array.indexed parts do
             let reusable = g.Other = 0
-            add $"G{i + 1}" projection reusable
-            if not (isNull nilpotent) then add $"N{i + 1}" nilpotent reusable
+            let complex = match g.Value with Eigen.RadicalValue q -> q.D.Sign < 0 | _ -> false
+            let first letter = if conjugate && complex then $"{letter}{g.Number}" else null
+            add $"G{i + 1}" projection reusable (first "G")
+            if not (isNull nilpotent) then add $"N{i + 1}" nilpotent reusable (first "N")
         for g, _, xPart, yPart in pairs do
-            add $"X{g.Number}" xPart true
-            add $"Y{g.Number}" yPart true
+            add $"X{g.Number}" xPart true null
+            add $"Y{g.Number}" yPart true null
         let steps, allWarnings =
             if not request.ShowSteps then [||], warnings
             else
@@ -297,7 +299,8 @@ module internal MatrixFunction =
                     let shown = if n * n > EigenSteps.cellLimit then null else [| for p in Seq.skip (min 1 powers.Count) powers -> Array2D.map string (toRational p) |]
                     EigenSteps.nilpotentSeries trace (powers.Count + 1) shown
                     EigenSteps.assemble before [||] trace.Steps (Seq.append headWarnings trace.Warnings)
-            CalculationResult([| ResultMatrix("result", cells, cells, true) |], steps, "", Nullable(), warnings)
+            // The name of the formula too, but without Factors: a matrix, to export and use again (IsFormulaOutput).
+            CalculationResult([| ResultMatrix("e^A", cells, cells, true) |], steps, "", Nullable(), warnings)
         else spectralResult request token "e^A" x spectrum [||]
 
     // ---- Floating point. ----
@@ -353,6 +356,6 @@ module internal MatrixFunction =
             let format v =
                 if not (Double.IsFinite v) then outOfRange ()
                 Limits.roundTrip v
-            let output = Limits.output "result" format (Limits.display request.Precision) (result.ToArray())
+            let output = Limits.output "e^A" format (Limits.display request.Precision) (result.ToArray())
             CalculationResult([| output |], [||], "", Nullable(), [||])
         | _ -> Limits.fail "Unknown operation."

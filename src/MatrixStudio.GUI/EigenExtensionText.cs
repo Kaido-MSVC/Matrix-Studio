@@ -158,7 +158,7 @@ internal static partial class OperationText
 
     /// <summary>
     /// What an output belongs to, for its title: the λ of Eₖ, Gₖ and Nₖ ("3"), both of a complex pair for Xₖ and Yₖ
-    /// ("λ₁ = 1+2i, λ₂ = 1-2i"); null for other outputs.
+    /// ("λ₁ = 1+2i, λ₂ = 1−2i"); null for other outputs.
     /// </summary>
     public static string? EigenvalueOf(CalculationResult result, string name, LocalText text)
     {
@@ -167,14 +167,24 @@ internal static partial class OperationText
         var values = result.Outputs.FirstOrDefault(output => output.Name == "λ")?.Cells;
         if (values is null || k < 1 || k > values.Length) return null;
         string value = values[k - 1][0];
-        if (name[0] is not ('X' or 'Y')) return value;
+        if (name[0] == 'E') return value;   // the titles of eigen stay as in v0.6.0
+        if (name[0] is 'G' or 'N') return Minus(value);
         // The conjugate of a ± bi: the first of a pair has b > 0, so its imaginary part follows the last "+" or starts the text.
         int plus = value.LastIndexOf('+');
         string conjugate = plus < 0 ? "-" + value : value[..plus] + "-" + value[(plus + 1)..];
         int other = Array.FindIndex(values, row => row[0] == conjugate) + 1;
-        string first = $"λ{Subscript(k)} = {value}";
-        return other == 0 ? first : List(new[] { first, $"λ{Subscript(other)} = {conjugate}" }, text);
+        string first = $"λ{Subscript(k)} = {Minus(value)}";
+        return other == 0 ? first : List(new[] { first, $"λ{Subscript(other)} = {Minus(conjugate)}" }, text);
     }
+
+    /// <summary>A cell inside a title or an explanation, with minus signs instead of hyphens: "1−2i".</summary>
+    private static string Minus(string? cell) => (cell ?? "").Replace('-', '−');
+
+    /// <summary>The title of an output: the formula and the matrix of eᴬ share a name; otherwise as OutputName.</summary>
+    public static string OutputTitle(ResultMatrix item, string? operation, LocalText text, string? lambda = null) =>
+        MatrixFiles.IsFormulaOutput(item)
+            ? text.Get($"Formula of {FunctionName(item.Name)}", $"{FunctionName(item.Name)} 的公式", $"{FunctionName(item.Name)} の式")
+            : OutputName(item.Name, operation, text, lambda);
 
     private static string? ExtensionName(string name, string? operation, string? lambda, LocalText text)
     {
@@ -188,7 +198,7 @@ internal static partial class OperationText
         }
         return name switch
         {
-            "A^k" or "e^A" => T($"Formula of {FunctionName(name)}", $"{FunctionName(name)} 的公式", $"{FunctionName(name)} の式"),
+            "e^A" => T("Matrix exponential eᴬ", "矩陣指數 eᴬ", "行列指数関数 eᴬ"),   // the matrix; formulas: OutputTitle
             "m(λ)" => T("Minimal polynomial m(λ)", "最小多項式 m(λ)", "最小多項式 m(λ)"),
             "blocks" => T("Jordan block sizes", "Jordan 區塊大小", "ジョルダン細胞の大きさ"),
             "J" => T("Jordan form J", "Jordan 標準型 J", "ジョルダン標準形 J"),
@@ -214,6 +224,21 @@ internal static partial class OperationText
     };
 
     // ---- Steps ----
+
+    /// <summary>What each row of a step's table is (the rank sequences of min-poly and jordan), or null for a matrix.</summary>
+    public static string[]? RowLabels(CalculationStep step, LocalText text)
+    {
+        if (MatrixFiles.RowKinds(step) is not { } kinds) return null;
+        string i = Subscript(step.FreeIndex);
+        string power = step.Kind == StepKind.MinimalExponent ? $"f{i}(A)ᵏ" : step.Reading == "ranks" ? $"N{i}ᵏ" : $"q{i}(A)ᵏ";
+        return [.. kinds.Select(kind => kind switch
+        {
+            "k" => "k",
+            "rank" => text.Get($"Rank of {power}", $"{power} 的秩", $"{power} の階数"),
+            "at-least" => text.Get("Blocks of size ≥ k", "大小 ≥ k 的區塊數", "大きさ ≥ k の細胞の数"),
+            _ => text.Get("Blocks of size = k", "大小 = k 的區塊數", "大きさ = k の細胞の数")
+        })];
+    }
 
     /// <summary>A product of factors from their coefficients and exponents in turn: "(λ − 2)²(λ² + 1)".</summary>
     private static string Product(string[]? factors) => ExactFormat.Factored(factors ?? [], true, false);
@@ -266,13 +291,14 @@ internal static partial class OperationText
         string T(string en, string zh, string ja) => text.Get(en, zh, ja);
         string i = Subscript(step.FreeIndex);
         string sizes = Numbers(step.Pivots, text);
+        string lambda = Minus(step.Value);
         switch (step.Reading)
         {
             case "shift":
             {
                 string definition = $"N{i} = A − λ{i}I" + (step.Depth == 1 ? " = A" : "");
-                return T($"λ{i} = {step.Value}, algebraic multiplicity {step.Count}: {definition}", $"λ{i} = {step.Value}，代數重數 {step.Count}：{definition}",
-                    $"λ{i} = {step.Value}、代数的重複度 {step.Count}：{definition}");
+                return T($"λ{i} = {lambda}, algebraic multiplicity {step.Count}: {definition}", $"λ{i} = {lambda}，代數重數 {step.Count}：{definition}",
+                    $"λ{i} = {lambda}、代数的重複度 {step.Count}：{definition}");
             }
             case "ranks" when step.Terminal is [var n, var multiplicity]:
             {
@@ -285,9 +311,9 @@ internal static partial class OperationText
             {
                 string j = Subscript(step.Count);
                 string place = Columns(step.Column, step.Depth, text);
-                return T($"λ{i} = {step.Value} is the conjugate of λ{j}: the same block sizes {sizes} and the conjugate chains, {place} of P",
-                    $"λ{i} = {step.Value} 是 λ{j} 的共軛：區塊大小同為 {sizes}，鏈取共軛，放在 P 的{place}",
-                    $"λ{i} = {step.Value} は λ{j} の共役：細胞の大きさは同じく {sizes}、鎖は共役をとり P の{place}に置く");
+                return T($"λ{i} = {lambda} is the conjugate of λ{j}: the same block sizes {sizes} and the conjugate chains, {place} of P",
+                    $"λ{i} = {lambda} 是 λ{j} 的共軛：區塊大小同為 {sizes}，鏈取共軛，放在 P 的{place}",
+                    $"λ{i} = {lambda} は λ{j} の共役：細胞の大きさは同じく {sizes}、鎖は共役をとり P の{place}に置く");
             }
             case "factor":
             {
@@ -327,15 +353,14 @@ internal static partial class OperationText
         string i = Subscript(step.FreeIndex), n = "N" + i;
         string Vector(int k) => k == 0 ? "v" : k == 1 ? n + "v" : n + Power(k) + "v";
         string conditions = length == 1 ? $"{Vector(1)} = 0" : List(new[] { $"{Vector(length)} = 0", $"{Vector(length - 1)} ≠ 0" }, text);
-        string vectors = List(length <= 4 ? Enumerable.Range(0, length).Select(Vector) : new[] { Vector(0), Vector(1), "…", Vector(length - 1) }, text);
-        // P holds the chain from N^(length − 1)·v to v.
+        // In the order of the columns of P: from N^(length − 1)·v to v.
+        string vectors = List(length <= 4 ? Enumerable.Range(0, length).Reverse().Select(Vector) : new[] { Vector(length - 1), "…", Vector(1), Vector(0) }, text);
         string place = Columns(step.Column, step.Column + length - 1, text);
-        string order = length == 1 ? "" : T(" in the reverse order", "，順序相反", "に逆の順で");
         string factor = step.Factor is null ? "" : T($" (the chain times {step.Factor} for integer entries)", $"（整條鏈乘以 {step.Factor}，化為整數）",
             $"（鎖全体を {step.Factor} 倍して整数にする）");
-        return T($"Chain {step.Row} of λ{i}, length {length}: {conditions}; {vectors}: {place} of P{order}{factor}",
-            $"λ{i} 的第 {step.Row} 條鏈，長度 {length}：{conditions}；{vectors} 放在 P 的{place}{order}{factor}",
-            $"λ{i} の第 {step.Row} の鎖、長さ {length}：{conditions}；{vectors} を P の{place}{(order.Length == 0 ? "に" : order)}置く{factor}");
+        return T($"Chain {step.Row} of λ{i}, length {length}: {conditions}; {vectors}: {place} of P{factor}",
+            $"λ{i} 的第 {step.Row} 條鏈，長度 {length}：{conditions}；{vectors} 放在 P 的{place}{factor}",
+            $"λ{i} の第 {step.Row} の鎖、長さ {length}：{conditions}；{vectors} を P の{place}に置く{factor}");
     }
 
     private static string Congruence(CalculationStep step, LocalText text)
@@ -370,9 +395,9 @@ internal static partial class OperationText
                 string[] signs = [.. d.Where(c => c != "0" && !c.StartsWith('-')).Select(_ => "1"), .. d.Where(c => c.StartsWith('-')).Select(_ => "-1")];
                 string normal = Squares(signs).Replace('y', 'z');
                 string product = $"Pᵀ{(symmetrized ? "S" : "A")}P = D";
-                return T($"Completing the square, x = Py: {product}, q = {Squares(d)}; {forms}; normal form {normal}",
-                    $"配方，x = Py：{product}，q = {Squares(d)}；{forms}；規範型 {normal}",
-                    $"平方完成、x = Py：{product}、q = {Squares(d)}；{forms}；シルベスター標準形 {normal}");
+                return T($"Completing the square, x = Py with P of the result: {product}, q = {Squares(d)}; {forms}; normal form {normal}",
+                    $"配方，x = Py（P 見結果）：{product}，q = {Squares(d)}；{forms}；規範型 {normal}",
+                    $"平方完成、x = Py（P は結果を参照）：{product}、q = {Squares(d)}；{forms}；シルベスター標準形 {normal}");
             }
             default:
                 return step.Description;
@@ -382,7 +407,7 @@ internal static partial class OperationText
     private static string SpectralTerm(CalculationStep step, LocalText text)
     {
         string T(string en, string zh, string ja) => text.Get(en, zh, ja);
-        string i = Subscript(step.FreeIndex), j = Subscript(step.Count);
+        string i = Subscript(step.FreeIndex), j = Subscript(step.Count), lambda = Minus(step.Value);
         // zero + one + one²/2! + …, the middle of a long sum left out.
         static string Series(string zero, string one, int size)
         {
@@ -395,15 +420,15 @@ internal static partial class OperationText
             {
                 string shifted = step.Depth == 1 ? $"A − λ{i}I" : $"(A − λ{i}I){Power(step.Depth)}";
                 string formula = $"G{i} = V(WᵀV)⁻¹Wᵀ";
-                return T($"λ{i} = {step.Value}, algebraic multiplicity {step.Count}, largest block {step.Depth}: {formula}, with V and W bases of the null spaces of {shifted} and its transpose",
-                    $"λ{i} = {step.Value}，代數重數 {step.Count}，最大區塊 {step.Depth}：{formula}，V、W 分別是 {shifted} 與其轉置的零空間基底",
-                    $"λ{i} = {step.Value}、代数的重複度 {step.Count}、最大の細胞 {step.Depth}：{formula}、V と W は {shifted} とその転置の零空間の基底");
+                return T($"λ{i} = {lambda}, algebraic multiplicity {step.Count}, largest block {step.Depth}: {formula}, with V and W bases of the null spaces of {shifted} and its transpose",
+                    $"λ{i} = {lambda}，代數重數 {step.Count}，最大區塊 {step.Depth}：{formula}，V、W 分別是 {shifted} 與其轉置的零空間基底",
+                    $"λ{i} = {lambda}、代数的重複度 {step.Count}、最大の細胞 {step.Depth}：{formula}、V と W は {shifted} とその転置の零空間の基底");
             }
             case "nilpotent":
                 return List(new[] { $"N{i} = (A − λ{i}I)G{i}", $"N{i}{Power(step.Count)} = 0" }, text);
             case "conjugate":
-                return T($"λ{i} = {step.Value} is the conjugate of λ{j}: G{i} is the conjugate of G{j}", $"λ{i} = {step.Value} 是 λ{j} 的共軛：G{i} 是 G{j} 的共軛",
-                    $"λ{i} = {step.Value} は λ{j} の共役：G{i} は G{j} の共役");
+                return T($"λ{i} = {lambda} is the conjugate of λ{j}: G{i} is the conjugate of G{j}", $"λ{i} = {lambda} 是 λ{j} 的共軛：G{i} 是 G{j} 的共軛",
+                    $"λ{i} = {lambda} は λ{j} の共役：G{i} は G{j} の共役");
             case "conjugate-nilpotent":
                 return T($"N{i} is the conjugate of N{j}", $"N{i} 是 N{j} 的共軛", $"N{i} は N{j} の共役");
             case "real" when step.Terminal is [var term] && term.Split(' ') is [_, _, _, var root]:
@@ -443,8 +468,10 @@ internal static partial class OperationText
         if (FormulaHolds().Match(message) is { Success: true } holds)
         {
             string k = holds.Groups[1].Value;
-            return text.Get(message, $"公式適用於 k ≥ {k}，並約定 0⁰ = 1。", $"この式は k ≥ {k} で成り立ちます（0⁰ = 1 とします）。");
+            return text.Get($"The formula holds for k ≥ {k}, with 0⁰ = 1.", $"公式適用於 k ≥ {k}，並約定 0⁰ = 1。", $"この式は k ≥ {k} で成り立ちます（0⁰ = 1 とします）。");
         }
+        if (message == "The formula uses 0^0 = 1.")
+            return text.Get("The formula uses 0⁰ = 1.", "公式約定 0⁰ = 1。", "この式では 0⁰ = 1 とします。");
         var (zh, ja) = message switch
         {
             "This operation requires exact mode." => ("此運算須使用精確分數模式。", "この演算には厳密な分数モードが必要です。"),
@@ -472,7 +499,6 @@ internal static partial class OperationText
             "The exact matrix exponential needs eigenvalues with an exact form, but some are roots of a factor of degree 3 or more. Use floating-point mode." =>
                 ("精確的矩陣指數需要所有特徵值都有精確表示，但部分特徵值是三次以上因式的根。請改用浮點數模式。",
                  "厳密な行列指数関数にはすべての固有値の厳密な表現が必要ですが、一部は 3 次以上の因数の根です。浮動小数点モードを使ってください。"),
-            "The formula uses 0^0 = 1." => ("公式約定 0⁰ = 1。", "この式では 0⁰ = 1 とします。"),
             // Thrown by older operations too; e^A reaches it with entries of a few hundred.
             "Arithmetic produced an out-of-range result." => ("運算結果超出可表示的範圍。", "計算結果が表現できる範囲を超えました。"),
             FormulaExport => ("公式不能存成 CSV 或 TSV，請改用 JSON、TXT 或 TEX。", "式は CSV・TSV では保存できません。JSON、TXT、TEX を使ってください。"),

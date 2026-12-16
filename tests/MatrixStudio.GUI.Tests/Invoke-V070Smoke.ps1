@@ -4,12 +4,14 @@ param(
     [Parameter(Mandatory)][string]$EvidenceDirectory,
     # Seconds after Calculate at which the 1000 × 1000 floating-point matrix exponential is cancelled.
     [double[]]$CancelAfter = @(0.5, 1.5, 2.5, 3.5, 4.5),
-    # Only these parts: operations, modes, formula, workspace, languages, cancel.
-    [string[]]$Parts = @('operations', 'modes', 'formula', 'workspace', 'languages', 'cancel')
+    # Only these parts: operations, modes, formula, workspace, languages, cancel, layout.
+    [string[]]$Parts = @('operations', 'modes', 'formula', 'workspace', 'languages', 'cancel', 'layout')
 )
 # v0.7.0 stage 6 check of quadratic-form, min-poly, jordan, power-formula and matrix-exp in the GUI: a representative
 # example of each, the operations of exact mode only in floating-point mode, the 32 × 32 limit, formulas (no CSV, no
-# Use as A/B, Alt+L), a version-5 workspace, the three languages, and cancelling a large matrix exponential.
+# Use as A/B, Alt+L), a version-5 workspace, the three languages, and cancelling a large matrix exponential. Stage 7
+# adds layout, in Traditional Chinese: the labels of the rank tables, the order of a chain, the minus sign in titles
+# and 0⁰ in warnings.
 # Uses send-input (real key events), so the app window must be able to take the foreground. The clipboard is restored.
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $EvidenceDirectory
@@ -123,6 +125,21 @@ function Show-Steps([string]$Name) {
     Send left step-number
     Note "third from the end: '$(Get-Text step-explanation)'"
     Invoke-Ui @('scroll-into-view', 'step-explanation') | Out-Null
+    Start-Sleep -Milliseconds 400
+    Shot $Name
+}
+# The first step whose explanation matches, and a screenshot of it.
+function Show-Step([string]$Pattern, [string]$Name) {
+    Invoke-Ui @('invoke', 'calculation-steps', '--action', 'expand') | Out-Null
+    Invoke-Ui @('wait-for', 'step-explanation', '--timeout', '5000') | Out-Null
+    Send home step-number
+    for ($k = 0; ($text = Get-Text step-explanation) -notmatch $Pattern; $k++) {
+        if ($k -ge 60) { throw "No step matches '$Pattern'." }
+        Send right step-number
+    }
+    Note "step: '$text'"
+    # The end of the page shows the table or matrix of the step, when it has one.
+    Invoke-Ui @('scroll', 'PageScroll', '--to', 'bottom') | Out-Null
     Start-Sleep -Milliseconds 400
     Shot $Name
 }
@@ -250,17 +267,17 @@ try {
         Set-Matrix '1,-2;2,1'
         Calculate
         Expect-Exact result-values 'eᴬ = e(cos(2) X₁ − sin(2) Y₁)'
-        Expect-Text 'X₁ (λ₁ = 1+2i, λ₂ = 1-2i)   2 × 2'
+        Expect-Text 'X₁ (λ₁ = 1+2i, λ₂ = 1−2i)   2 × 2'
         Shot '09-matrix-exp-exact'
         Show-Steps '09b-matrix-exp-steps'
         Set-Matrix '0,1,0;0,0,1;0,0,0'
         Calculate
-        Expect-Text 'Result matrix   3 × 3'
+        Expect-Text 'Matrix exponential eᴬ   3 × 3'
         Shot '10-matrix-exp-nilpotent'
         Set-Mode float
         Set-Matrix '1,-2;2,1'
         Calculate
-        Expect-Text 'Result matrix   2 × 2'
+        Expect-Text 'Matrix exponential eᴬ   2 × 2'
         Shot '11-matrix-exp-float'
         Set-Mode exact
     }
@@ -419,6 +436,60 @@ try {
             Shot "$number-$id-matrix-exp-float"
             Set-Mode exact
         }
+    }
+
+    if ('layout' -in $Parts) {
+        $english = $script:Modes
+        Step 'layout-language'
+        Set-Language '繁體中文'
+        $script:Modes = @{ exact = '精確分數'; float = '浮點數' }
+        Send ctrl+4
+        Set-Mode exact
+        Set-Check show-steps $true
+        Step 'layout-min-poly'
+        Select-Option operation '最小多項式'
+        Set-Matrix $blocks
+        Calculate
+        Show-Step '的秩' '50-min-poly-ranks'
+        Expect-Exact step-values-label-2 'f₁(A)ᵏ 的秩'
+        Step 'layout-jordan'
+        Select-Option operation 'Jordan 標準型'
+        Calculate
+        Show-Step '區塊數' '51-jordan-ranks'
+        Expect-Exact step-values-label-2 'N₁ᵏ 的秩'
+        Expect-Exact step-values-label-4 '大小 = k 的區塊數'
+        Show-Step 'N₁v、v 放在 P 的第 1～2 行' '52-jordan-chain'
+        Step 'layout-power-formula'
+        Select-Option operation 'Aᵏ 一般式'
+        Set-Matrix '0,1;0,0'
+        Calculate
+        Expect-Text '公式適用於 k ≥ 1，並約定 0⁰ = 1。'
+        Shot '53-power-formula-warning'
+        Set-Matrix '1,-2;2,1'
+        Calculate
+        Expect-Text 'G₂（λ = 1−2i）   2 × 2'
+        Shot '54-power-formula-minus'
+        Step 'layout-quadratic-form'
+        Select-Option operation '二次型與正定性'
+        Set-Matrix '2,1;1,2'
+        Calculate
+        Show-Step 'P 見結果' '55-quadratic-form-last-step'
+        Step 'layout-matrix-exp'
+        Send ctrl+1
+        Select-Option operation '矩陣指數 eᴬ'
+        Set-Matrix '1,-2;2,1'
+        Calculate
+        Expect-Text 'X₁（λ₁ = 1+2i、λ₂ = 1−2i）   2 × 2'
+        Shot '56-matrix-exp-minus'
+        Set-Matrix '0,1,0;0,0,1;0,0,0'
+        Calculate
+        Expect-Text '矩陣指數 eᴬ   3 × 3'
+        Shot '57-matrix-exp-nilpotent'
+        # A matrix, not a formula: it can go back to A.
+        Send alt+a
+        Expect-Exact A-1-3 '1/2'
+        Set-Language 'English'
+        $script:Modes = $english
     }
 
     if ('cancel' -in $Parts) {

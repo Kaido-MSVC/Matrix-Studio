@@ -21,6 +21,7 @@
     <Compile Include="EigenTests.fs" />
     <Compile Include="EigenStepsTests.fs" />
     <Compile Include="SizeLimitsTests.fs" />
+    <Compile Include="PrescanFuzzTests.fs" />
     <Compile Include="QuadraticTests.fs" />
     <Compile Include="MinPolyTests.fs" />
     <Compile Include="JordanTests.fs" />

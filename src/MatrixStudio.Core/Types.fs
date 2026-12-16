@@ -56,8 +56,9 @@ type CalculationRequest() =
     member val ExpandAlongColumn = false with get, set
     member val ExpansionIndex = 1 with get, set
 
-type ResultMatrix internal (name: string, cells: string array array, display: string array array, canReuse: bool, factors: string array) =
-    internal new(name, cells, display, canReuse) = ResultMatrix(name, cells, display, canReuse, null)
+type ResultMatrix internal (name: string, cells: string array array, display: string array array, canReuse: bool, factors: string array, conjugateOf: string) =
+    internal new(name, cells, display, canReuse) = ResultMatrix(name, cells, display, canReuse, null, null)
+    internal new(name, cells, display, canReuse, factors) = ResultMatrix(name, cells, display, canReuse, factors, null)
     member _.Name = name
     member _.Cells = cells
     member _.Display = display
@@ -68,6 +69,11 @@ type ResultMatrix internal (name: string, cells: string array array, display: st
     /// JSON.
     [<JsonIgnore>]
     member _.Factors = if isNull factors then null else Array.copy factors
+    /// The name of the output this one is the complex conjugate of ("G1" for G2, "N1" for N2 of power-formula and exact
+    /// matrix-exp), else null (also for the conjugates of real square roots). TXT and LaTeX reports write "G2 = conj(G1)"
+    /// instead of the matrix. Not written to JSON, which keeps every matrix.
+    [<JsonIgnore>]
+    member _.ConjugateOf = conjugateOf
 
 /// What a calculation step did, so it can be written in other notations (LaTeX) without parsing Description.
 type StepKind =
@@ -108,10 +114,10 @@ type StepKind =
     /// (v0.7.0): "chains" (P), "J", "J-approximate" (J with approximate eigenvalues, without P), "AP", "PJ" (AP = PJ).
     | Diagonalize = 12
     /// Diagonalizing a quadratic form by congruence (v0.7.0). Count is 1 when S = (A + Aᵀ)/2 stands for A. Reading
-    /// "minors" (the snapshot A or S; Terminal Δ₁…Δₙ; Value "positive-definite", "negative-definite" or
-    /// "undecided"), "swap" (rows and columns Row ↔ Column), "add" (Column added to Row), "eliminate" (Factor ×
-    /// Column subtracted from Row) or "standard-form" (the snapshot P with x = Py; Element the coefficients
-    /// "d₁ d₂ …" of q; Terminal the rows of P⁻¹, so y = P⁻¹x).
+    /// "minors" (the snapshot S, none when it is A, the input; Terminal Δ₁…Δₙ; Value "positive-definite",
+    /// "negative-definite" or "undecided"), "swap" (rows and columns Row ↔ Column), "add" (Column added to Row),
+    /// "eliminate" (Factor × Column subtracted from Row) or "standard-form" (no snapshot: P is an output; Element the
+    /// coefficients "d₁ d₂ …" of q; Terminal the rows of P⁻¹, so y = P⁻¹x).
     | Congruence = 13
     /// The minimal polynomial (v0.7.0). FreeIndex numbers the repeated factors f₁, f₂, … of p(λ). Reading "factor"
     /// (Minor the coefficients of f, Count its multiplicity in p(λ); the snapshot f(A), none when f = λ or past 256
@@ -130,8 +136,8 @@ type StepKind =
     /// each root; Depth 1 when q may factor further: only k and the rank, no block sizes).
     | JordanRanks = 15
     /// One Jordan chain (v0.7.0), Reading "chain": chain Row of λᵢ (FreeIndex i), its length Count, its first column in
-    /// P Column; the snapshot v, Nᵢv, Nᵢ²v, … as columns (none past 256 cells, n × n); Factor the number the chain was
-    /// multiplied by for integer entries, or null.
+    /// P Column; the snapshot its columns of P: …, Nᵢ²v, Nᵢv, v (none past 256 cells, n × n); Factor the number the chain
+    /// was multiplied by for integer entries, or null.
     | JordanChain = 16
     /// A^k and e^A by spectral projections (v0.7.0). FreeIndex i numbers the eigenvalue λᵢ; snapshots only up to 256
     /// cells. Reading "projection" (the snapshot Gᵢ; Value λᵢ, Count its multiplicity, Depth its largest block s),

@@ -236,10 +236,10 @@ module internal EigenSteps =
             let k = c + 1
             string (match row with 0 -> k | 1 -> ranks[c] | 2 -> count (fun s -> s >= k) | _ -> count ((=) k)))
 
-    /// "v, N1v, N1^2v" (up to 4 vectors), "v, N1v, ..., N1^7v".
+    /// "N1^2v, N1v, v" (up to 4 vectors), "N1^7v, ..., N1v, v": the order of the columns of P.
     let private chainText (name: string) length =
         let vector k = if k = 0 then "v" elif k = 1 then $"{name}v" else $"{name}^{k}v"
-        (if length <= 4 then [ for k in 0 .. length - 1 -> vector k ] else [ vector 0; vector 1; "..."; vector (length - 1) ])
+        (if length <= 4 then [ for k in length - 1 .. -1 .. 0 -> vector k ] else [ vector (length - 1); "..."; vector 1; vector 0 ])
         |> String.concat ", "
 
     /// N = A − λI, its rank sequence with the block sizes, then each chain; for a conjugate one step.
@@ -269,13 +269,12 @@ module internal EigenSteps =
                 let power k = if k = 1 then name else $"{name}^{k}"
                 let conditions = if length = 1 then $"{name}v = 0" else $"{power length}v = 0, {power (length - 1)}v ≠ 0"
                 let factor = if isNull j.Factors[c] then "" else $" (the chain times {j.Factors[c]} for integer entries)"
-                let place = if length = 1 then $"column {first} of P" else $"columns {first} to {first + length - 1} of P in the reverse order"
-                // In P the chain runs from N^(k−1)v to v.
+                let place = if length = 1 then $"column {first} of P" else $"columns {first} to {first + length - 1} of P"
                 let snapshot =
                     if isNull j.Columns then none
                     else
                         let offset = first - j.FirstColumn
-                        Array2D.init n length (fun r k -> j.Columns[r, offset + length - 1 - k])
+                        Array2D.init n length (fun r k -> j.Columns[r, offset + k])
                 trace.RecordDetail($"Chain {c + 1} of λ{i}, length {length}: {conditions}; {chainText name length}: {place}{factor}", snapshot,
                                    StepKind.JordanChain, c + 1, first, j.Factors[c], 0,
                                    { detail "chain" with FreeIndex = i; Count = length })

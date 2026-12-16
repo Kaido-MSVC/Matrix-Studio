@@ -207,7 +207,9 @@ module internal QuadraticForm =
                 | _ -> "neither positive nor negative definite, the congruence decides"
             let list = texts |> Array.mapi (fun i v -> $"Δ{i + 1} = {v}") |> String.concat ", "
             let head = if symmetric then "Leading principal minors" else "S = (A + Aᵀ)/2, leading principal minors"
-            trace.RecordDetail($"{head}: {list}; {conclusion}", s, StepKind.Congruence, 0, 0, null, 0,
+            // A symmetric A is the input, already shown. Past 256 cells s itself gives the step limit warning.
+            let snapshot = if shown && symmetric then Array2D.zeroCreate 0 0 else s
+            trace.RecordDetail($"{head}: {list}; {conclusion}", snapshot, StepKind.Congruence, 0, 0, null, 0,
                                { detail "minors" with Value = verdict; Terminal = texts })
         if shown then
             for change, after in changes do
@@ -226,8 +228,8 @@ module internal QuadraticForm =
             let rows = Array.init n (fun i -> Array.init n (fun j -> string congruence.Inverse[i,j]))
             let forms = rows |> Array.mapi (fun i row -> $"y_{i + 1} = {ExactFormat.LinearForm(row)}") |> String.concat ", "
             let normal = ExactFormat.NormalForm cells
-            trace.RecordDetail($"P (x = Py): Pᵀ{name}P = D, q = {ExactFormat.StandardForm(cells, false)}; {forms}; normal form {normal}",
-                               congruence.P, StepKind.Congruence, 0, 0, null, 0,
+            trace.RecordDetail($"With P of the result, x = Py: Pᵀ{name}P = D, q = {ExactFormat.StandardForm(cells, false)}; {forms}; normal form {normal}",
+                               Array2D.zeroCreate 0 0, StepKind.Congruence, 0, 0, null, 0,
                                { detail "standard-form" with Element = String.concat " " cells; Terminal = rows |> Array.map (String.concat " ") })
         let column name (values: Rational[]) = Limits.output name field.Format field.Pretty (Array2D.init n 1 (fun i _ -> values[i]))
         let outputs =

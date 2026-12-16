@@ -108,10 +108,10 @@ public sealed class V070Tests
         Assert.AreEqual($"G₁（λ = {first}）", Title(power, "power-formula", "G1", Zh));
         Assert.AreEqual($"G₁ (λ = {first})", Title(power, "power-formula", "G1", En));
         var rotation = Run("matrix-exp", Rotation);
-        Assert.AreEqual("X₁（λ₁ = 1+2i、λ₂ = 1-2i）", Title(rotation, "matrix-exp", "X1", Zh));
-        Assert.AreEqual("Y₁ (λ₁ = 1+2i, λ₂ = 1-2i)", Title(rotation, "matrix-exp", "Y1", En));
+        Assert.AreEqual("X₁（λ₁ = 1+2i、λ₂ = 1−2i）", Title(rotation, "matrix-exp", "X1", Zh));
+        Assert.AreEqual("Y₁ (λ₁ = 1+2i, λ₂ = 1−2i)", Title(rotation, "matrix-exp", "Y1", En));
         var unit = Run("matrix-exp", "0,-1\n1,0");
-        StringAssert.Contains(Title(unit, "matrix-exp", "X1", En), "λ₁ = i, λ₂ = -i");
+        StringAssert.Contains(Title(unit, "matrix-exp", "X1", En), "λ₁ = i, λ₂ = −i");
         // E1 of eigen and P of LU keep their names.
         Assert.AreEqual("3", OperationText.EigenvalueOf(Run("eigen", "3,0\n0,3"), "E1", Zh));
         Assert.AreEqual("P", OperationText.OutputName("P", "lu", Zh));
@@ -232,11 +232,18 @@ public sealed class V070Tests
         var jordan = Run("jordan", "3,1\n0,3", true).Steps;
         string Text(IEnumerable<CalculationStep> steps, string reading, string operation) => OperationText.Step(steps.First(s => s.Reading == reading), operation, Zh);
         Assert.AreEqual("λ₁ = 3，代數重數 2：N₁ = A − λ₁I", Text(jordan, "shift", "jordan"));
-        Assert.AreEqual("λ₁ 的第 1 條鏈，長度 2：N₁²v = 0、N₁v ≠ 0；v、N₁v 放在 P 的第 1～2 行，順序相反", Text(jordan, "chain", "jordan"));
+        Assert.AreEqual("λ₁ 的第 1 條鏈，長度 2：N₁²v = 0、N₁v ≠ 0；N₁v、v 放在 P 的第 1～2 行", Text(jordan, "chain", "jordan"));
         Assert.AreEqual("PJ = AP（即上一步的矩陣），因此 A = PJP⁻¹", Text(jordan, "PJ", "jordan"));
         var form = Run("quadratic-form", "2,1\n1,2", true).Steps;
         Assert.AreEqual("順序主子式：Δ₁ = 2、Δ₂ = 3；全部為正，因此正定（Sylvester 判準）", Text(form, "minors", "quadratic-form"));
-        Assert.AreEqual("配方，x = Py：PᵀAP = D，q = 2y₁² + (3/2)y₂²；y₁ = x₁ + (1/2)x₂、y₂ = x₂；規範型 z₁² + z₂²", Text(form, "standard-form", "quadratic-form"));
+        Assert.AreEqual("配方，x = Py（P 見結果）：PᵀAP = D，q = 2y₁² + (3/2)y₂²；y₁ = x₁ + (1/2)x₂、y₂ = x₂；規範型 z₁² + z₂²", Text(form, "standard-form", "quadratic-form"));
+        // The rows of the rank tables; every other snapshot is a matrix.
+        CollectionAssert.AreEqual(new[] { "k", "N₁ᵏ 的秩", "大小 ≥ k 的區塊數", "大小 = k 的區塊數" }, OperationText.RowLabels(jordan.First(s => s.Reading == "ranks"), Zh));
+        CollectionAssert.AreEqual(new[] { "k", "f₁(A)ᵏ 的秩" }, OperationText.RowLabels(Run("min-poly", "3,1\n0,3", true).Steps.First(s => s.Reading == "ranks"), Zh));
+        Assert.IsNull(OperationText.RowLabels(jordan.First(s => s.Reading == "chain"), Zh));
+        // The matrix and the formula of e^A.
+        Assert.AreEqual("矩陣指數 eᴬ", OperationText.OutputTitle(Run("matrix-exp", Nilpotent).Outputs[0], "matrix-exp", Zh));
+        Assert.AreEqual("eᴬ 的公式", OperationText.OutputTitle(Run("matrix-exp", "1,0\n0,2").Outputs[0], "matrix-exp", Zh));
         var series = Run("matrix-exp", Nilpotent, true).Steps;
         Assert.AreEqual("A³ = 0，所以 eᴬ = I + A + A²/2!", Text(series, "series", "matrix-exp"));
     }
@@ -259,7 +266,8 @@ public sealed class V070Tests
         ];
         foreach (string message in messages)
         {
-            Assert.AreEqual(message, OperationText.Message(message, En), message);
+            // The window writes 0⁰ in English too; the messages of Core (TXT, LaTeX, JSON) stay ASCII.
+            Assert.AreEqual(message.Replace("0^0", "0⁰"), OperationText.Message(message, En), message);
             foreach (var language in new[] { Zh, Ja })
             {
                 Assert.IsNotNull(OperationText.Message(message, language), message);
@@ -305,6 +313,26 @@ public sealed class V070Tests
             {
                 File.WriteAllText(path, saved.Replace("\"Version\": 5", $"\"Version\": {version}"));
                 Assert.AreEqual(version, WorkspaceViewModel.ReadWorkspace(path).Version);
+            }
+            // Damaged files are refused, never half loaded: cut off anywhere, missing or wrong fields, uneven rows, deep nesting.
+            var damaged = Enumerable.Range(0, saved.Length - 2).Select(length => saved[..length]).ToList();
+            foreach (string row in new[] { "null", "[]", "[null]", "[[]]", "[[\"1\"],[\"1\",\"2\"]]", "[[null]]", "[[1]]", "{}", "[[[\"1\"]]]", new string('[', 5000), $"[[\"{new string('1', 10_001)}\"]]" })
+                damaged.Add($"{{\"Version\":5,\"A\":{row},\"B\":[[\"1\"]],\"Mode\":\"exact\",\"Operation\":\"jordan\",\"Options\":null}}");
+            foreach (var (from, to) in new[] { ("\"jordan\"", "\"no-such\""), ("\"jordan\"", "null"), ("\"exact\"", "\"other\""), ("\"Exponent\": \"2\"", "\"Exponent\": null"),
+                                               ("\"Exponent\": \"2\"", $"\"Exponent\": \"{new string('1', 261)}\""), ("\"Version\": 5", "\"Version\": 5000000000"), ("\"Version\": 5", "\"Version\": \"5\"") })
+            {
+                Assert.Contains(from, saved);
+                damaged.Add(saved.Replace(from, to));
+            }
+            foreach (string text in damaged)
+            {
+                File.WriteAllText(path, text);
+                try
+                {
+                    WorkspaceViewModel.ReadWorkspace(path);
+                    Assert.Fail(text);
+                }
+                catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { }
             }
             File.WriteAllText(path, saved.Replace("\"Version\": 5", "\"Version\": 6"));
             Assert.AreEqual("Unsupported workspace data.", Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path)).Message);

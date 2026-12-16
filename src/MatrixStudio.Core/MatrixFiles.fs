@@ -290,7 +290,43 @@ type MatrixFiles private () =
         not (step.Snapshot.Display.Length = 0
              && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize
                  || step.Kind = StepKind.MinimalExponent || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain
-                 || step.Kind = StepKind.SpectralTerm))
+                 || step.Kind = StepKind.SpectralTerm || step.Kind = StepKind.Congruence))
+
+    /// As ShowsSnapshot, for TXT and LaTeX reports: they leave out the matrices of a complex conjugate (v0.7.0).
+    static member internal ReportsSnapshot(step: CalculationStep) =
+        MatrixFiles.ShowsSnapshot step
+        && not (step.Kind = StepKind.SpectralTerm && not (isNull step.Reading) && step.Reading.StartsWith "conjugate"
+                && not (isNull step.Value) && step.Value.Contains 'i')
+
+    /// What the rows of a step's snapshot are, for the tables of min-poly and jordan (v0.7.0): "k", "rank" (of the k-th
+    /// power of f(A), N or q(A)), "at-least" (the number of blocks of size ≥ k) and "exactly" (of size k).
+    /// Null for a snapshot that is a matrix.
+    static member RowKinds(step: CalculationStep) : string array =
+        ArgumentNullException.ThrowIfNull step
+        match step.Kind, step.Reading with
+        | StepKind.MinimalExponent, "ranks" | StepKind.JordanRanks, ("ranks" | "factor-ranks") ->
+            Array.truncate step.Snapshot.Display.Length [| "k"; "rank"; "at-least"; "exactly" |]
+        | _ -> null
+
+    /// The labels of those rows in a TXT report, one width, or null.
+    static member private RowLabels(step: CalculationStep) =
+        match MatrixFiles.RowKinds step with
+        | null -> null
+        | kinds ->
+            let i = step.FreeIndex
+            let power = match step.Kind, step.Reading with StepKind.MinimalExponent, _ -> $"f{i}(A)^k" | _, "ranks" -> $"N{i}^k" | _ -> $"q{i}(A)^k"
+            let labels = kinds |> Array.map (function "k" -> "k" | "rank" -> $"rank {power}" | "at-least" -> "blocks of size ≥ k" | _ -> "blocks of size = k")
+            let widest = labels |> Array.map String.length |> Array.max
+            labels |> Array.map (fun label -> label.PadRight widest)
+
+    /// The outputs as TXT and LaTeX write them: one by one, but the complex conjugates of one eigenvalue (G2 and N2) together.
+    static member internal ReportedOutputs(outputs: ResultMatrix array) : ResultMatrix array list =
+        let folder (output: ResultMatrix) (groups: ResultMatrix array list) =
+            match groups with
+            | next :: rest when not (isNull output.ConjugateOf) && not (isNull next[0].ConjugateOf)
+                                && output.Name.Substring 1 = next[0].Name.Substring 1 -> Array.append [| output |] next :: rest
+            | _ -> [| output |] :: groups
+        Array.foldBack folder outputs []
 
     /// p(λ), q1(λ), q2(λ), … and m(λ) (v0.7.0): one row of polynomial coefficients, highest power first (v0.6.0).
     static member IsPolynomialOutput(output: ResultMatrix) =
@@ -326,12 +362,17 @@ type MatrixFiles private () =
             if result.Status <> "" then line result.Status
             if result.RelativeResidual.HasValue then line $"Relative residual = {Limits.roundTrip result.RelativeResidual.Value}"
             for warning in result.Warnings do line warning
-            for output in result.Outputs do
+            for group in MatrixFiles.ReportedOutputs result.Outputs do
+              let output = group[0]
+              // v0.7.0: "G2 = conj(G1), N2 = conj(N1)" instead of matrices that repeat G1 and N1.
+              if not (isNull output.ConjugateOf) then
+                line (group |> Array.map (fun item -> $"{item.Name} = conj({item.ConjugateOf})") |> String.concat ", ")
+              else
                 // v0.7.0: the formula of power-formula or exact matrix-exp is one line, "A^k = …".
                 if MatrixFiles.IsFormulaOutput output then
                     line $"{output.Name} = {ExactFormat.MatrixFunction(output.Name, output.Factors, repeating)}"
                 else
-                    line output.Name
+                    line (if output.Name = "e^A" then "e^A =" else output.Name)
                     matrix (shown output.Display)
                 // v0.6.0: p(λ) and qₖ(λ) also as a polynomial (report 4.2); no older output has these names.
                 if MatrixFiles.IsPolynomialOutput output then
@@ -344,6 +385,9 @@ type MatrixFiles private () =
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
                 line $"{idx+1}. {step.Description}"
-                if MatrixFiles.ShowsSnapshot step then matrix (shown step.Snapshot.Display)
+                if MatrixFiles.ReportsSnapshot step then
+                    match MatrixFiles.RowLabels step with
+                    | null -> matrix (shown step.Snapshot.Display)
+                    | labels -> step.Snapshot.Display |> Array.iteri (fun row cells -> line $"""{labels[row]} : {String.Join(" ", cells)}""")
         // As above, a TEX report is written by LatexFormat.Report.
         else Limits.fail "A report can be exported as TXT, JSON or TEX."

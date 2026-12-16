@@ -157,9 +157,12 @@ type QuadraticTests() =
             [| "Leading principal minors: Δ1 = 2, Δ2 = 3, Δ3 = 4; all positive, so positive definite (Sylvester)"
                "R2 ← R2 − (1/2) × R1, C2 ← C2 − (1/2) × C1"
                "R3 ← R3 − (2/3) × R2, C3 ← C3 − (2/3) × C2"
-               "P (x = Py): PᵀAP = D, q = 2y_1^2 + (3/2)y_2^2 + (4/3)y_3^2; y_1 = x_1 + (1/2)x_2, y_2 = x_2 + (2/3)x_3, y_3 = x_3; normal form z_1^2 + z_2^2 + z_3^2" |],
+               "With P of the result, x = Py: PᵀAP = D, q = 2y_1^2 + (3/2)y_2^2 + (4/3)y_3^2; y_1 = x_1 + (1/2)x_2, y_2 = x_2 + (2/3)x_3, y_3 = x_3; normal form z_1^2 + z_2^2 + z_3^2" |],
             result.Steps |> Array.map _.Description)
         Assert.AreEqual("2 0 0;0 3/2 0;0 0 4/3", result.Steps[2].Snapshot.Cells |> Array.map (String.concat " ") |> String.concat ";")
+        // Neither A, the input, nor P, an output, is repeated; S = (A + Aᵀ)/2 is shown.
+        Assert.AreSequenceEqual([| false; true; true; false |], result.Steps |> Array.map MatrixFiles.ShowsSnapshot)
+        Assert.IsTrue(MatrixFiles.ShowsSnapshot((calculate ArithmeticMode.Exact true "1 2;0 1").Steps[0]))
         let text = MatrixFiles.FormatReport(result, "txt")
         StringAssert.Contains(text, "q = 2y_1^2 + (3/2)y_2^2 + (4/3)y_3^2, x = Py")
         StringAssert.Contains(MatrixFiles.FormatReport(exact "1/3 0;0 -1", "txt", true), "q = 0.(3)y_1^2 - y_2^2, x = Py")
@@ -184,7 +187,7 @@ type QuadraticTests() =
             [ @"\(S = (A + A^{\mathsf{T}})/2\), leading principal minors \(\Delta_1 = 0,\) \(\Delta_2 = -1,\) \(\Delta_3 = 2\); neither positive nor negative definite, the congruence decides"
               @"\(R_1 \leftarrow R_1 + R_2\), \(C_1 \leftarrow C_1 + C_2\)"
               @"\(R_2 \leftarrow R_2 - \frac{1}{2}R_1\), \(C_2 \leftarrow C_2 - \frac{1}{2}C_1\)"
-              @"\(P^{\mathsf{T}} S P = D\) for \(x = Py\): \(q = 2y_1^{2}\) \({} - \frac{1}{2}y_2^{2}\) \({} - 2y_3^{2}\) with \(y_1 = \frac{1}{2}x_1\) \({} + \frac{1}{2}x_2\) \({} + x_3\), \(y_2 = -x_1\) \({} + x_2\), \(y_3 = x_3\); normal form \(z_1^{2}\) \({} - z_2^{2}\) \({} - z_3^{2}\)"
+              @"With \(P\) of the result, \(x = Py\): \(P^{\mathsf{T}} S P = D\), \(q = 2y_1^{2}\) \({} - \frac{1}{2}y_2^{2}\) \({} - 2y_3^{2}\) with \(y_1 = \frac{1}{2}x_1\) \({} + \frac{1}{2}x_2\) \({} + x_3\), \(y_2 = -x_1\) \({} + x_2\), \(y_3 = x_3\); normal form \(z_1^{2}\) \({} - z_2^{2}\) \({} - z_3^{2}\)"
               "P = \\begin{bmatrix}"
               "(n_+, n_-, n_0) = (1, 2, 0)"
               "n_+ - n_- = -1"

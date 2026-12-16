@@ -37,7 +37,8 @@ type LatexOptions() =
 /// LaTeX for results and matrices, shared by the GUI and the CLI. Only the cell formats Core itself writes are
 /// accepted (integers, fractions, repeating decimals, floating-point display values with an exponent, ∞, complex
 /// eigenvalues, NaN); anything else raises ArgumentException, so no input text ever reaches the output. The output
-/// is ASCII only, with English comments, and needs nothing but amsmath.
+/// is ASCII only, with English comments, and needs nothing but amsmath; a document of a v0.7.0 operation also graphicx,
+/// when a matrix is too wide for the smaller font sizes (see LatexFit).
 /// A piece of a v0.5.0 step title: Core's fixed English words, or a formula (math mode).
 type internal StepPart =
     | Words of string
@@ -265,8 +266,9 @@ type LatexFormat private () =
         let rows, columns = size cells
         if full then rows, columns else min rows o.MaxRows, min columns o.MaxColumns
 
-    /// The rows and columns shown (None: the dots in place of those left out) and the lines "a & b & c" of a matrix.
-    static let matrixLines (cells: string array array) (o: LatexOptions) full =
+    /// The rows and columns shown (None: the dots in place of those left out) and the lines "a & b & c" of a matrix,
+    /// each cell as entry row column writes it.
+    static let matrixLinesOf (entry: int -> int -> string) (cells: string array array) (o: LatexOptions) full =
         let rows, columns = size cells
         let pick count limit =
             if full || count <= limit then [| for i in 0 .. count - 1 -> Some i |]
@@ -277,19 +279,42 @@ type LatexFormat private () =
                 columnPicks
                 |> Array.map (fun column ->
                     match row, column with
-                    | Some r, Some c -> LatexFormat.Cell(cells[r][c], o.RepeatingDecimals)
+                    | Some r, Some c -> entry r c
                     | Some _, None -> "\\cdots"
                     | None, Some _ -> "\\vdots"
                     | None, None -> "\\ddots")
                 |> String.concat " & ")
         rowPicks, columnPicks, lines
 
+    static let matrixLines (cells: string array array) (o: LatexOptions) full =
+        matrixLinesOf (fun r c -> LatexFormat.Cell(cells[r][c], o.RepeatingDecimals)) cells o full
+
+    static let isApproximate (cell: string) = not (isNull cell) && cell.TrimStart().StartsWith '≈'
+
+    /// "\tilde{\lambda}_{3}": the approximation in row 3 of the output λ.
+    static let approximateName (index: int) = $"\\tilde{{\\lambda}}_{{{index}}}"
+
+    /// For each diagonal entry of J the row of its eigenvalue in the output λ (from 1). The algebraic multiplicities
+    /// tell; for J alone (null) a new eigenvalue starts where the entry changes.
+    static let eigenvalueRows (cells: string array array) (multiplicities: int array) =
+        if not (isNull multiplicities) && Array.sum multiplicities = cells.Length then
+            multiplicities |> Array.mapi (fun i count -> Array.replicate count (i + 1)) |> Array.concat
+        else
+            let mutable row = 1
+            Array.init cells.Length (fun k ->
+                if k > 0 && cells[k][k] <> cells[k - 1][k - 1] then row <- row + 1
+                row)
+
     /// J of the Jordan form with rules between its blocks: a block ends where the entry right of the diagonal is 0. A
-    /// diagonal J is a plain matrix, and no rule is drawn next to the dots of a shortened one.
-    static let jordanLatex (cells: string array array) (o: LatexOptions) full =
+    /// diagonal J is a plain matrix, and no rule is drawn next to the dots of a shortened one. With rows (see
+    /// eigenvalueRows) the approximate eigenvalues are written by name.
+    static let jordanLatexOf (rows: int array) (cells: string array array) (o: LatexOptions) full =
         let n, columns = size cells
         if n <> columns then raise (ArgumentException("A square matrix is required."))
-        let rowPicks, columnPicks, lines = matrixLines cells o full
+        let entry r c =
+            if not (isNull rows) && r = c && isApproximate (cells[r][c]) then approximateName rows[r]
+            else LatexFormat.Cell(cells[r][c], o.RepeatingDecimals)
+        let rowPicks, columnPicks, lines = matrixLinesOf entry cells o full
         let ends i = cells[i][i + 1] = "0"
         let parentheses = o.Environment = LatexEnvironment.PMatrix
         if Seq.forall ends (seq { 0 .. n - 2 }) then
@@ -306,6 +331,27 @@ type LatexFormat private () =
                 |> String.concat ""
             let left, right = if parentheses then "\\left(", "\\right)" else "\\left[", "\\right]"
             $"{left}\\begin{{array}}{{{spec}}}\n{body}\n\\end{{array}}{right}"
+
+    static let jordanLatex cells o full = jordanLatexOf null cells o full
+
+    /// J with its approximate eigenvalues by name, and the text below it that says where their values are, for a J
+    /// too wide for the page; None without an approximate eigenvalue. where: "above", "in the result", or null for a
+    /// document of J alone, which then lists the values itself.
+    static let namedJordan (cells: string array array) (multiplicities: int array) (o: LatexOptions) full (where: string) =
+        if not (Seq.exists (fun i -> isApproximate (cells[i][i])) (seq { 0 .. cells.Length - 1 })) then None
+        else
+            let rows = eigenvalueRows cells multiplicities
+            let name = "\\tilde{\\lambda}_{i}"
+            let note =
+                if isNull where then
+                    let values =
+                        Array.mapi (fun i row -> row, cells[i][i]) rows
+                        |> Array.filter (snd >> isApproximate)
+                        |> Array.distinctBy fst
+                        |> Array.map (fun (row, cell) -> $"{approximateName row} & {LatexFormat.Cell(cell, false)}")
+                    $"The entries \\({name}\\) are approximate eigenvalues:\n\\[\n\\begin{{aligned}}\n" + String.Join(" \\\\\n", values) + "\n\\end{aligned}\n\\]"
+                else $"The entries \\({name}\\) are the eigenvalues marked \\(\\approx\\): row \\(i\\) of \\(\\lambda\\) {where}."
+            Some (jordanLatexOf rows cells o full, note)
 
     /// A matrix as LaTeX. Full writes every cell; otherwise a matrix beyond MaxRows × MaxColumns is shortened (see
     /// LatexFormat.Matrix). A full matrix with 0 < split < columns is written as an array with a bar after column
@@ -385,8 +431,11 @@ type LatexFormat private () =
             | true, m when m > 1 -> $"{body}^{{{m}}}"
             | _ -> raise (ArgumentException("A step row must be at least 1.")) ]
 
-    /// The formula of A^k or e^A from its terms (see ExactFormat.MatrixFunction), in pieces a line can break between:
-    /// "3^{k} G_{1}", "{} + \binom{k}{1} 3^{k-1} N_{1}"; "e^{2}(G_{1}", "{} + N_{1})", "{} + e^{…}(\cos(…) X_{2}", ….
+    /// The formula of A^k or e^A from its terms (see ExactFormat.MatrixFunction), in pieces a line can break between,
+    /// each with its number of matrices: "3^{k} G_{1}", "{} + \binom{k}{1} 3^{k-1} N_{1}"; "e^{2} \left(G_{1} {} + N_{1}\right)",
+    /// "{} + e^{…} \left(\cos(…) X_{2} {} - \sin(…) Y_{2}\right)". \left and \right must be in one piece, so a group
+    /// of more than three matrices is closed by \right. at the end of a piece and opened again by \left. in the next;
+    /// every such piece has a \frac, so the two parentheses have the same size.
     static let functionLatex (name: string) (terms: string array) repeating =
         if isNull terms || terms.Length = 0 then raise (ArgumentException("The step has no value."))
         let count (text: string) =
@@ -402,22 +451,37 @@ type LatexFormat private () =
                 let i, size = count i, count size
                 let basis = if value |> Seq.forall Char.IsAsciiDigit then cell value else $"\\left({cell value}\\right)"
                 [ for j in 0 .. size - 1 ->
-                    if j = 0 then $"{basis}^{{k}} G_{{{i}}}" else $"\\binom{{k}}{{{j}}} {basis}^{{k-{j}}} {nilpotent i j}" ]
+                    (if j = 0 then $"{basis}^{{k}} G_{{{i}}}" else $"\\binom{{k}}{{{j}}} {basis}^{{k-{j}}} {nilpotent i j}"), 1 ]
             | "e^A", [| i; value; size |] ->
                 let i, size = count i, count size
-                let group = value <> "0" && size > 1
-                [ for j in 0 .. size - 1 ->
-                    let matrix = if j = 0 then $"G_{{{i}}}" elif j = 1 then nilpotent i 1 else $"\\frac{{1}}{{{j}!}} {nilpotent i j}"
-                    let before = if j > 0 then "" elif group then exponential value + " (" elif value = "0" then "" else exponential value + " "
-                    before + matrix + (if group && j = size - 1 then ")" else "") ]
+                let matrices =
+                    [ for j in 0 .. size - 1 ->
+                        if j = 0 then $"G_{{{i}}}" elif j = 1 then nilpotent i 1 else $"\\frac{{1}}{{{j}!}} {nilpotent i j}" ]
+                if value = "0" then matrices |> List.map (fun matrix -> matrix, 1)
+                elif size = 1 then [ exponential value + " " + matrices.Head, 1 ]
+                else
+                    let parts = matrices |> List.chunkBySize 3
+                    parts |> List.mapi (fun k part ->
+                        let inner = part |> String.concat " {} + "
+                        (if k = 0 then exponential value + " \\left(" else "\\left. ") + inner
+                        + (if k = parts.Length - 1 then "\\right)" else "\\right."), part.Length)
             | "e^A", [| i; real; imaginary; root |] ->
                 let i, b = count i, $"\\left({cell imaginary}\\right)"
                 let factor = if root = "1" then "" else cell root + " "
-                let before, after = if real = "0" then "", "" else exponential real + " (", ")"
-                [ $"{before}\\cos{b} X_{{{i}}}"; $"{{}} - {factor}\\sin{b} Y_{{{i}}}{after}" ]
+                let cosine, sine = $"\\cos{b} X_{{{i}}}", $"{{}} - {factor}\\sin{b} Y_{{{i}}}"
+                if real = "0" then [ cosine, 1; sine, 1 ] else [ $"{exponential real} \\left({cosine} {sine}\\right)", 2 ]
             | _ -> raise (ArgumentException("Unknown step reading."))
         terms |> List.ofArray |> List.collect pieces
-        |> List.mapi (fun k piece -> if k = 0 || piece.StartsWith "{} -" then piece else "{} + " + piece)
+        |> List.mapi (fun k (piece, count) -> (if k = 0 || piece.StartsWith "{} -" then piece else "{} + " + piece), count)
+
+    /// The pieces of a formula in lines of at most three matrices.
+    static let formulaLines (pieces: (string * int) list) =
+        (([], 0), pieces)
+        ||> List.fold (fun (lines, used) (piece, count) ->
+            match lines with
+            | line :: rest when used + count <= 3 -> (line + " " + piece) :: rest, used + count
+            | _ -> piece :: lines, count)
+        |> fst |> List.rev
 
     /// p(λ), q1(λ) … and m(λ) are written as polynomials, not as a row of coefficients.
     static let isPolynomialOutput (name: string) = name = "p(λ)" || name = "m(λ)" || (not (isNull name) && factorName.IsMatch name)
@@ -436,7 +500,7 @@ type LatexFormat private () =
         elif MatrixFiles.IsFormulaOutput output then
             let label, _ = name output.Name
             // Three terms a line, aligned at the left.
-            let lines = functionLatex output.Name output.Factors o.RepeatingDecimals |> List.chunkBySize 3 |> List.map (String.concat " ")
+            let lines = functionLatex output.Name output.Factors o.RepeatingDecimals |> formulaLines
             let body =
                 match lines with
                 | [ line ] -> $"{label.Value} = {line}"
@@ -461,6 +525,42 @@ type LatexFormat private () =
             [ comment; (match label with Some l -> $"{l} = {body}" | None -> body) ]
 
     static let outputLines operation output o = outputLinesWith false operation output o
+
+    /// The lines of one output, or of the complex conjugates of one eigenvalue: "G_{2} = \overline{G_{1}}, \quad …"
+    /// (v0.7.0, see MatrixFiles.ReportedOutputs).
+    static let groupLines full operation (group: ResultMatrix array) (o: LatexOptions) =
+        if isNull group[0].ConjugateOf then outputLinesWith (full group[0]) operation group[0] o
+        else
+            let label item = (fst (name item)).Value
+            [ "% " + (group |> Array.map (fun item -> label item.Name) |> String.concat ", ") + ": entry by entry the complex conjugate"
+              group |> Array.map (fun item -> $"{label item.Name} = \\overline{{{label item.ConjugateOf}}}") |> String.concat ", \\quad " ]
+
+    /// The operations whose documents shrink wide matrices (LatexFit). Older ones stay as they were.
+    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp" |], StringComparer.Ordinal)
+
+    /// A display, and whether it needs graphicx. named: what to write instead when the body is too wide even for the
+    /// smallest font size, and the text below it (see namedJordan).
+    static let displayed operation (body: string) (named: (string * string) option) =
+        if fitted.Contains operation then
+            match LatexFit.display body, named with
+            | (_, true), Some (body, note) ->
+                let text, scaled = LatexFit.display body
+                text + "\n" + note, scaled
+            | shown, _ -> shown
+        else "\\[\n" + body + "\n\\]", false
+
+    /// The same J with names for its approximate eigenvalues, when the output is one.
+    static let namedOutput (output: ResultMatrix) multiplicities (o: LatexOptions) full where =
+        if output.Name <> "J" then None
+        else namedJordan output.Display multiplicities o full where |> Option.map (fun (body, note) -> "J = " + body, note)
+
+    /// The algebraic multiplicities among the outputs of jordan (null without them).
+    static let multiplicities (result: CalculationResult) =
+        match result.Outputs |> Array.tryFind (fun output -> output.Name = "alg") with
+        | Some output when output.Display |> Array.forall (fun row -> row.Length = 1) -> output.Display |> Array.map (fun row -> int row[0])
+        | _ -> null
+
+    static let graphicx = "\\usepackage{graphicx}\n"
 
     /// Text Matrix Studio writes itself (step labels, warnings) inside \text{}: letters, digits, space and . , : ; ( ) -
     static let plainText = Regex(@"^[A-Za-z0-9 .,:;()\-]*$", options)
@@ -522,6 +622,25 @@ type LatexFormat private () =
     static let header operation (mode: ArithmeticMode) (detail: string) =
         "% Matrix Studio " + version + ": " + operation + detail + ", " + modeText mode
 
+    /// The table of a rank sequence (v0.7.0) with what each row is: k, the rank, the numbers of blocks.
+    static let rankTable (step: CalculationStep) (kinds: string array) =
+        let i = if step.FreeIndex < 1 then raise (ArgumentException("A step row must be at least 1.")) else step.FreeIndex
+        let power =
+            match step.Kind, step.Reading with
+            | StepKind.MinimalExponent, _ -> $"f_{{{i}}}(A)^{{k}}"
+            | _, "ranks" -> $"N_{{{i}}}^{{k}}"
+            | _ -> $"q_{{{i}}}(A)^{{k}}"
+        let label kind =
+            match kind with
+            | "k" -> "k"
+            | "rank" -> $"\\operatorname{{rank}} {power}"
+            | "at-least" -> "\\text{blocks of size } \\geq k"
+            | _ -> "\\text{blocks of size } = k"
+        let cells = step.Snapshot.Display
+        let rows = cells |> Array.mapi (fun r row -> label kinds[r] + " & " + (row |> Array.map (fun cell -> LatexFormat.Cell(cell, false)) |> String.concat " & "))
+        let spec = "l|" + String('c', cells[0].Length)
+        $"\\begin{{array}}{{{spec}}}\n{rows[0]} \\\\ \\hline\n" + String.Join(" \\\\\n", rows[1..]) + "\n\\end{array}"
+
     static let snippet (lines: string seq) = String.Join("\n", lines) + "\n"
 
     static let statusPattern = Regex(@"^[a-z-]{1,40}$", options)
@@ -538,13 +657,17 @@ type LatexFormat private () =
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
     /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
-    static let document (head: string) (stretch: bool) (parts: (string * string) list) =
+    static let document operation (head: string) (stretch: bool) (parts: (string * string) list) (named: (string * string) option) =
+        let shown =
+            parts |> List.map (fun (comment, body) ->
+                comment, displayed operation body (if body.StartsWith("J = ", StringComparison.Ordinal) then named else None))
         let sb = StringBuilder()
         sb.Append(head).Append('\n').Append("\\documentclass{article}\n\\usepackage{amsmath}\n") |> ignore
+        if shown |> List.exists (fun (_, (_, scaled)) -> scaled) then sb.Append graphicx |> ignore
         if stretch then sb.Append("\\renewcommand{\\arraystretch}{1.4}\n") |> ignore
         sb.Append("\\begin{document}\n") |> ignore
-        for comment, body in parts do
-            sb.Append(comment).Append("\n\\[\n").Append(body).Append("\n\\]\n") |> ignore
+        for comment, (display, _) in shown do
+            sb.Append(comment).Append('\n').Append(display).Append('\n') |> ignore
         sb.Append("\\end{document}\n").ToString()
 
     /// One cell as LaTeX: "-7/3" → "-\frac{7}{3}", "2.(3)" → "2.\overline{3}", "1.5E-05" → "1.5 \times 10^{-5}",
@@ -850,7 +973,7 @@ type LatexFormat private () =
                     [ for i, row in Array.indexed step.Terminal do
                         yield! Words (if i = 0 then "with" else ",") :: equation (indexed "y" (i + 1)) (combinationLatex (row.Split(' ')) (indexed "x") repeating) ]
                 let middle = if symmetrized then "S" else "A"
-                [ Formula $"P^{{\\mathsf{{T}}}} {middle} P = D"; Words "for"; Formula "x = Py"; Words ":" ]
+                [ Words "With"; Formula "P"; Words "of the result,"; Formula "x = Py"; Words ":"; Formula $"P^{{\\mathsf{{T}}}} {middle} P = D"; Words "," ]
                 @ equation "q" (squares "y" coefficients) @ forms
                 @ (Words "; normal form" :: (squares "z" (ExactFormat.NormalSigns coefficients) |> List.map Formula))
             | _ -> unknown ()
@@ -928,11 +1051,12 @@ type LatexFormat private () =
             let vector j = match j with 0 -> "v" | 1 -> $"{shifted} v" | _ -> $"{shifted}^{{{j}}} v"
             let conditions =
                 if k = 1 then [ Formula (vector 1 + " = 0") ] else [ Formula (vector k + " = 0"); Words ","; Formula (vector (k - 1) + " \\neq 0") ]
-            let vectors = if k <= 4 then List.init k vector else [ vector 0; vector 1; "\\ldots"; vector (k - 1) ]
+            // The order of the columns of P.
+            let vectors = if k <= 4 then List.init k vector |> List.rev else [ vector (k - 1); "\\ldots"; vector 1; vector 0 ]
             let first = index step.Column
             let place =
                 if k = 1 then [ Words ": column"; Formula first; Words "of"; Formula "P" ]
-                else [ Words ": columns"; Formula first; Words "to"; Formula (string (step.Column + k - 1)); Words "of"; Formula "P"; Words "in the reverse order" ]
+                else [ Words ": columns"; Formula first; Words "to"; Formula (string (step.Column + k - 1)); Words "of"; Formula "P" ]
             let factor =
                 if isNull step.Factor then [] else [ Words "(the chain times"; Formula (cell step.Factor); Words "for integer entries)" ]
             [ Words "Chain"; Formula (index step.Row); Words "of"; Formula $"\\lambda_{{{i}}}"; Words ", length"; Formula (index k); Words ":" ]
@@ -942,7 +1066,7 @@ type LatexFormat private () =
             let lambda i = indexed "\\lambda" i
             let value () = Formula $"{lambda step.FreeIndex} = {cell step.Value}"
             let formula name =
-                match functionLatex name step.Terminal repeating with
+                match functionLatex name step.Terminal repeating |> List.map fst with
                 | first :: rest -> Formula first :: List.map Formula rest
                 | [] -> unknown ()
             /// "G_{1}", "{} + N_{1}", "{} + \frac{1}{2!} N_{1}^{2}", …; the middle of a long sum is left out.
@@ -1043,7 +1167,12 @@ type LatexFormat private () =
         let wide (cells: string array array) full = widest.Value <- max widest.Value (snd (shownSize cells options full))
         let sb = StringBuilder()
         let line (text: string) = sb.Append(text).Append('\n') |> ignore
-        let display (body: string) = line "\\["; line body; line "\\]"
+        let mutable scaled = false
+        let displayNamed named (body: string) =
+            let text, needsGraphicx = displayed operation body named
+            if needsGraphicx then scaled <- true
+            line text
+        let display body = displayNamed None body
         let sizeText (cells: string array array) = let r, c = size cells in $"${r} \\times {c}$"
         line "\\section*{Matrix Studio report}"
         line ("\\noindent Operation: " + operation + "\\\\")
@@ -1069,7 +1198,8 @@ type LatexFormat private () =
             result.Steps |> Array.iteri (fun index step ->
                 token.ThrowIfCancellationRequested()
                 let cells = step.Snapshot.Display
-                if MatrixFiles.ShowsSnapshot step then wide cells true
+                let kinds = MatrixFiles.RowKinds step
+                if MatrixFiles.ReportsSnapshot step && isNull kinds then wide cells true
                 line ""
                 let heading = LatexFormat.StepHeading(step, repeating)
                 // The v0.5.0 titles are running text with few break points: ragged right, so a long one breaks
@@ -1081,14 +1211,14 @@ type LatexFormat private () =
                 | StepKind.SpectralTerm ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
-                if MatrixFiles.ShowsSnapshot step then
+                if not (isNull kinds) then display (rankTable step kinds)
+                elif MatrixFiles.ReportsSnapshot step then
                     // A term of the expansion of det(λI − A) shows its submatrix by name: M_{1,j} = [ … ].
-                    let label =
-                        if step.Kind = StepKind.CharPolyTerm && step.Reading = "term" && step.Column >= 1 then $"M_{{1,{step.Column}}} = "
-                        elif step.Kind = StepKind.Congruence && step.Reading = "standard-form" then "P = "
-                        else ""
+                    let label = if step.Kind = StepKind.CharPolyTerm && step.Reading = "term" && step.Column >= 1 then $"M_{{1,{step.Column}}} = " else ""
                     let isJordan = step.Kind = StepKind.Diagonalize && (step.Reading = "J" || step.Reading = "J-approximate")
-                    display (label + (if isJordan then jordanLatex cells options true else matrixLatex cells options true step.SplitColumn)))
+                    if isJordan then
+                        displayNamed (namedJordan cells (multiplicities result) options true "in the result") (jordanLatex cells options true)
+                    else display (label + matrixLatex cells options true step.SplitColumn))
         line ""
         line "\\subsection*{Result}"
         let status = statusText result
@@ -1096,11 +1226,13 @@ type LatexFormat private () =
         if result.RelativeResidual.HasValue then
             line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")
         if result.Outputs.Length = 0 then line "No outputs."
-        for output in result.Outputs do
-            let full = fits output.Display
-            if not (isScalar operation output) then wide output.Display full
-            match outputLinesWith full operation output options with
-            | [ comment; body ] -> line comment; display body
+        for group in MatrixFiles.ReportedOutputs result.Outputs do
+            let output = group[0]
+            if isNull output.ConjugateOf && not (isScalar operation output) then wide output.Display (fits output.Display)
+            match groupLines (fun item -> fits item.Display) operation group options with
+            | [ comment; body ] ->
+                line comment
+                displayNamed (namedOutput output (multiplicities result) options (fits output.Display) "above") body
             | _ -> failwith "unreachable"
         if result.Warnings.Length > 0 then
             line ""
@@ -1110,7 +1242,7 @@ type LatexFormat private () =
             line "\\end{itemize}"
         let head = StringBuilder()
         head.Append(header operation request.Mode (statusText result)).Append(", report\n")
-            .Append("\\documentclass{article}\n\\usepackage{amsmath}\n")
+            .Append("\\documentclass{article}\n\\usepackage{amsmath}\n").Append(if scaled then graphicx else "")
             // More room between rows, so fractions in adjacent rows do not touch (reports only).
             .Append("\\renewcommand{\\arraystretch}{1.4}\n") |> ignore
         // amsmath's matrix environments take 10 columns unless MaxMatrixCols is raised (array has no such limit).
@@ -1138,8 +1270,8 @@ type LatexFormat private () =
             let detail = status + (if isScalar operation output then "" else ", " + dimensions output.Display options)
             snippet (header operation mode detail :: List.tail (outputLines operation output options))
         else
-            let parts = result.Outputs |> Array.map (fun output -> snippet (outputLines operation output options))
-            let empty = if parts.Length = 0 then "% no outputs\n" else ""
+            let parts = MatrixFiles.ReportedOutputs result.Outputs |> List.map (fun group -> snippet (groupLines (fun _ -> false) operation group options))
+            let empty = if parts.IsEmpty then "% no outputs\n" else ""
             header operation mode status + "\n" + empty + String.Join("\n", parts)
 
     /// A snippet for an input matrix ("A = …"). The cells must already be numbers (MatrixFiles.ToNumericCells).
@@ -1156,11 +1288,14 @@ type LatexFormat private () =
         ArgumentNullException.ThrowIfNull options
         checkOperation operation
         let parts =
-            [ for output in result.Outputs ->
-                  match outputLines operation output options with
+            [ for group in MatrixFiles.ReportedOutputs result.Outputs ->
+                  match groupLines (fun _ -> false) operation group options with
                   | [ comment; body ] -> comment, body
                   | _ -> failwith "unreachable" ]
-        document (header operation mode (statusText result)) (stretches operation parts) parts
+        let named =
+            result.Outputs |> Array.tryFind (fun output -> output.Name = "J")
+            |> Option.bind (fun output -> namedOutput output (multiplicities result) options false "above")
+        document operation (header operation mode (statusText result)) (stretches operation parts) parts named
 
     /// A complete document with one result output.
     static member Document(output: ResultMatrix, operation: string, mode: ArithmeticMode, options: LatexOptions) : string =
@@ -1169,7 +1304,9 @@ type LatexFormat private () =
         checkOperation operation
         let detail = if isScalar operation output then "" else ", " + dimensions output.Display options
         match outputLines operation output options with
-        | [ comment; body ] -> document (header operation mode detail) (stretches operation [ comment, body ]) [ comment, body ]
+        | [ comment; body ] ->
+            document operation (header operation mode detail) (stretches operation [ comment, body ]) [ comment, body ]
+                (namedOutput output null options false null)
         | _ -> failwith "unreachable"
 
     /// A complete document with an input matrix ("A = …").
@@ -1177,4 +1314,4 @@ type LatexFormat private () =
         let lines = LatexFormat.Input(cells, operand, mode, options).TrimEnd('\n').Split('\n')
         let head = lines[0]
         let body = String.Join("\n", lines[1..])
-        document head false [ "% " + operand + ": " + dimensions cells options, body ]
+        document "" head false [ "% " + operand + ": " + dimensions cells options, body ] None

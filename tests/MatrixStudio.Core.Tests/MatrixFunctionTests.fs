@@ -176,12 +176,44 @@ type MatrixFunctionTests() =
         Assert.AreEqual("1 0;0 1", show (output "X1" rotation).Cells)
         Assert.AreEqual("0 1;-1 0", show (output "Y1" rotation).Cells)
 
+    /// Reports write the matrices of a complex conjugate as one sentence; JSON keeps them.
+    [<TestMethod>]
+    member _.ConjugatesInReports() =
+        let report operation text =
+            let r = request operation ArithmeticMode.Exact true (parse text)
+            let result = MatrixEngine.Calculate r
+            result, MatrixFiles.FormatReport(result, "txt"), LatexFormat.Report(r, result, LatexOptions(), none)
+        for operation in [ "power-formula"; "matrix-exp" ] do
+            let result, text, latex = report operation "0 -1 1 0;1 0 0 1;0 0 0 -1;0 0 1 0"
+            Assert.AreEqual(("G1", "N1", null), ((output "G2" result).ConjugateOf, (output "N2" result).ConjugateOf, (output "G1" result).ConjugateOf))
+            Assert.Contains("G2 = conj(G1), N2 = conj(N1)" + Environment.NewLine, text)
+            Assert.DoesNotContain(Environment.NewLine + "G2" + Environment.NewLine, text)
+            Assert.Contains(@"G_{2} = \overline{G_{1}}, \quad N_{2} = \overline{N_{1}}", latex)
+            Assert.DoesNotContain("G_{2} = \\begin", latex)
+            let steps = result.Steps |> Array.filter (fun s -> not (isNull s.Reading) && s.Reading.StartsWith "conjugate")
+            Assert.IsNotEmpty steps
+            Assert.IsTrue(steps |> Array.forall (fun s -> MatrixFiles.ShowsSnapshot s && not (MatrixFiles.ReportsSnapshot s)))
+            use json = System.Text.Json.JsonDocument.Parse(MatrixFiles.FormatReport(result, "json"))
+            let second = json.RootElement.GetProperty("Outputs").EnumerateArray() |> Seq.find (fun o -> o.GetProperty("Name").GetString() = "G2")
+            Assert.AreEqual(4, second.GetProperty("Cells").GetArrayLength())
+            Assert.AreSequenceEqual([| "Name"; "Cells"; "Display"; "CanReuse" |], [| for property in second.EnumerateObject() -> property.Name |])
+            // Only G for simple eigenvalues; conjugate square roots are real numbers and stay.
+            let _, simple, _ = report operation "0 -1;1 0"
+            Assert.Contains("G2 = conj(G1)" + Environment.NewLine, simple)
+            let real, text, _ = report operation "0 2;1 0"
+            Assert.IsNull((output "G2" real).ConjugateOf)
+            Assert.DoesNotContain("conj(", text)
+
     [<TestMethod>]
     member _.NilpotentExponential() =
         let negative (text: string) = parse text |> Array.map (Array.map (fun c -> string (Rational.Subtract(Rational.Zero, Rational.Parse c))))
         for text, expected in [ "0 1 0;0 0 1;0 0 0", "1 1 1/2;0 1 1;0 0 1"; "0 0;0 0", "1 0;0 1"; "2 -4;1 -2", "3 -4;1 -1"; "0", "1" ] do
             let result = exact "matrix-exp" text
-            Assert.AreSequenceEqual([| "result" |], names result)
+            // A matrix named e^A, not a formula: CSV works, and the report says "e^A =".
+            Assert.AreSequenceEqual([| "e^A" |], names result)
+            Assert.IsFalse(MatrixFiles.IsFormulaOutput result.Outputs[0])
+            Assert.Contains("e^A =" + Environment.NewLine, MatrixFiles.FormatReport(result, "txt"))
+            Assert.Contains("e^{A} = \\begin{bmatrix}", LatexFormat.Result(result, "matrix-exp", ArithmeticMode.Exact, LatexOptions()))
             Assert.AreEqual(expected, show result.Outputs[0].Cells, text)
             Assert.IsTrue(result.Outputs[0].CanReuse)
             let inverse = MatrixEngine.Calculate(request "matrix-exp" ArithmeticMode.Exact false (negative text))
@@ -289,10 +321,14 @@ type MatrixFunctionTests() =
                       "\\(G_{2} = V (W^{\\mathsf{T}} V)^{-1} W^{\\mathsf{T}}\\)"; "\\((A - \\lambda_{2} I)^{3}\\)"
                       "\\(N_{2} = (A - \\lambda_{2} I) G_{2}\\), \\(N_{2}^{3} = 0\\)"; "% G_{1}: projection onto the generalized eigenspace of \\lambda_{1}, 4 x 4" ]
         report "matrix-exp" "0 -1 1 0;1 -1 0 1;0 0 0 -1;0 0 1 -1"
-        |> contains [ "e^{A} = e^{-\\frac{1}{2}} (\\cos\\left(\\frac{\\sqrt{3}}{2}\\right) X_{1} {} - \\sqrt{3} \\sin\\left(\\frac{\\sqrt{3}}{2}\\right) Y_{1})"
+        |> contains [ "e^{A} = e^{-\\frac{1}{2}} \\left(\\cos\\left(\\frac{\\sqrt{3}}{2}\\right) X_{1} {} - \\sqrt{3} \\sin\\left(\\frac{\\sqrt{3}}{2}\\right) Y_{1}\\right)"
                       "\\(G_{1}\\) \\({} + N_{1}\\) \\(= \\frac{1}{2} (X_{1} + i \\sqrt{3} Y_{1})\\); \\(X_{1}\\):"; "\\(G_{2}\\) \\(= \\overline{G_{1}}\\)" ]
         report "matrix-exp" "1 2;1 1" |> contains [ "e^{A} = e^{1 + \\sqrt{2}} G_{1} {} + e^{1 - \\sqrt{2}} G_{2}" ]
-        report "matrix-exp" "2 1 0;0 2 1;0 0 2" |> contains [ "e^{A} = e^{2} (G_{1} {} + N_{1} {} + \\frac{1}{2!} N_{1}^{2})" ]
+        report "matrix-exp" "2 1 0;0 2 1;0 0 2" |> contains [ "e^{A} = e^{2} \\left(G_{1} {} + N_{1} {} + \\frac{1}{2!} N_{1}^{2}\\right)" ]
+        // \left and \right stay on one line of the formula: a group is not split, or closed and opened again.
+        report "matrix-exp" "3 0 0;0 2 1;0 0 2" |> contains [ "e^{A} = e^{3} G_{1} {} + e^{2} \\left(G_{2} {} + N_{2}\\right)" ]
+        report "matrix-exp" "2 1 0 0 0;0 2 1 0 0;0 0 2 1 0;0 0 0 2 0;0 0 0 0 1"
+        |> contains [ "e^{A} = {} & e^{2} \\left(G_{1} {} + N_{1} {} + \\frac{1}{2!} N_{1}^{2}\\right. \\\\\n & {} + \\left. \\frac{1}{3!} N_{1}^{3}\\right) {} + e G_{2}\n" ]
         report "matrix-exp" "0 1 0;0 0 1;0 0 0" |> contains [ "\\(A^{3} = 0\\), so \\(e^{A} =\\) \\(I\\) \\({} + A\\) \\({} + \\frac{1}{2!} A^{2}\\)" ]
         // Each step also as one formula.
         let r = request "matrix-exp" ArithmeticMode.Exact true (parse "0 -1 1 0;1 -1 0 1;0 0 0 -1;0 0 1 -1")

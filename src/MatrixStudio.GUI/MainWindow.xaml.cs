@@ -777,7 +777,7 @@ public sealed partial class MainWindow : Window
             bool polynomial = MatrixFiles.IsPolynomialOutput(item);
             // An eigenspace Eₖ is named with its λ (the k-th cell of the output λ); v0.7.0: so are Gₖ, Nₖ, Xₖ and Yₖ.
             string name = eigenvalues ? T("Eigenvalues and Jordan blocks", "特徵值與 Jordan 區塊", "固有値とジョルダン細胞")
-                : OperationText.OutputName(item.Name, resultOperation, text, OperationText.EigenvalueOf(result, item.Name, text));
+                : OperationText.OutputTitle(item, resultOperation, text, OperationText.EigenvalueOf(result, item.Name, text));
             // A named scalar (rank, det(A), M[i,j], …) shows its name; a plain scalar result says "Scalar".
             var caption = StudioVisuals.Caption(scalarResult
                 ? item.Name == "result" ? T("Scalar", "純量", "スカラー") : name
@@ -970,7 +970,7 @@ public sealed partial class MainWindow : Window
                     AutomationProperties.SetAutomationId(caption, "step-snapshot-name");
                     snapshot.Children.Add(caption);
                 }
-                AddPreview(snapshot, item.Snapshot.Display, "step-values");
+                AddPreview(snapshot, item.Snapshot.Display, "step-values", OperationText.RowLabels(item, text));
             }
             stepList.ValueChanged += (_, a) => ShowStep((int)a.NewValue - 1);
             details.Children.Add(stepHeading);
@@ -1067,12 +1067,14 @@ public sealed partial class MainWindow : Window
         return scroll;
     }
 
-    private void AddPreview(StackPanel parent, string[][] values, string id)
+    /// <summary>A matrix, page by page; with rowLabels a table whose first column says what each row is, without brackets.</summary>
+    private void AddPreview(StackPanel parent, string[][] values, string id, string[]? rowLabels = null)
     {
         const int pageRows = 10, pageColumns = 8;
         int row = 0, column = 0;
+        int labels = rowLabels is null ? 0 : 1;
         var grid = new Grid { ColumnSpacing = 17, RowSpacing = 7, Margin = new Thickness(8, 6, 8, 6) };
-        var board = StudioVisuals.Bracketed(grid);
+        FrameworkElement board = rowLabels is null ? StudioVisuals.Bracketed(grid) : grid;
         var scrollContent = new Border { Child = board };
         var output = new ScrollViewer
         {
@@ -1100,11 +1102,19 @@ public sealed partial class MainWindow : Window
             grid.RowDefinitions.Clear();
             int lastRow = Math.Min(values.Length, row + pageRows);
             int lastColumn = Math.Min(values[0].Length, column + pageColumns);
+            if (rowLabels is not null) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             for (int c = column; c < lastColumn; c++)
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 32 });
             for (int r = row; r < lastRow; r++)
             {
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                if (rowLabels is not null)
+                {
+                    var label = StudioVisuals.Caption(rowLabels[r]);
+                    label.VerticalAlignment = VerticalAlignment.Center;
+                    AutomationProperties.SetAutomationId(label, $"{id}-label-{r + 1}");
+                    StudioVisuals.Place(grid, label, r - row, 0);
+                }
                 for (int c = column; c < lastColumn; c++)
                 {
                     // Only the visible page is converted, so a large exact result costs at most 80 cells per page.
@@ -1114,7 +1124,7 @@ public sealed partial class MainWindow : Window
                     number.TextTrimming = TextTrimming.CharacterEllipsis;
                     number.MaxWidth = 320;
                     ToolTipService.SetToolTip(number, shown.ToolTip);
-                    StudioVisuals.Place(grid, number, r - row, c - column);
+                    StudioVisuals.Place(grid, number, r - row, c - column + labels);
                 }
             }
             position.Text = $"{row + 1}–{lastRow} / {values.Length}  ·  {column + 1}–{lastColumn} / {values[0].Length}";

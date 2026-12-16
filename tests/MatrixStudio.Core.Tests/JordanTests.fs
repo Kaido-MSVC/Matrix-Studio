@@ -262,7 +262,7 @@ type JordanTests() =
         Assert.AreSequenceEqual(
             [| "λ1 = 2 with alg = 4: N1 = A − λ1I"
                "k, rank N1^k, blocks of size ≥ k, blocks of size k: 4 − 4 = 0 is reached at k = 3; block sizes 3, 1"
-               "Chain 1 of λ1, length 3: N1^3v = 0, N1^2v ≠ 0; v, N1v, N1^2v: columns 1 to 3 of P in the reverse order"
+               "Chain 1 of λ1, length 3: N1^3v = 0, N1^2v ≠ 0; N1^2v, N1v, v: columns 1 to 3 of P"
                "Chain 2 of λ1, length 1: N1v = 0; v: column 4 of P"
                "P: the chains as columns, in the order of λ"
                "J: the Jordan blocks in the same order"
@@ -270,8 +270,16 @@ type JordanTests() =
                "PJ = AP (the matrix of the step before), so A = PJP^-1" |], descriptions result)
         let snapshots = own result |> Array.map (fun s -> show s.Snapshot)
         Assert.AreEqual("1 2 3;2 1 0;2 1 1;1 0 1", snapshots[1])
-        Assert.AreEqual("0 0 1;0 1 0;0 0 0;1 0 0", snapshots[2])
+        // The chain is written as in P: its snapshot is the first three columns.
+        Assert.AreEqual("1 0 0;0 1 0;0 0 0;0 0 1", snapshots[2])
         Assert.AreEqual(show (output "P" result), snapshots[4])
+        Assert.AreEqual((output "P" result).Cells |> Array.map (Array.truncate 3 >> String.concat " ") |> String.concat ";", snapshots[2])
+        // The rows of the rank table are labelled in TXT; the snapshot (JSON) stays numbers.
+        Assert.AreSequenceEqual([| "k"; "rank"; "at-least"; "exactly" |], MatrixFiles.RowKinds((own result)[1]))
+        Assert.IsNull(MatrixFiles.RowKinds((own result)[2]))
+        let newLine = Environment.NewLine
+        Assert.Contains(String.Join(newLine, "k                  : 1 2 3", "rank N1^k          : 2 1 0", "blocks of size ≥ k : 2 1 1", "blocks of size = k : 1 0 1"),
+                        MatrixFiles.FormatReport(result, "txt"))
         // λ = 0: N = A is not shown again; a conjugate eigenvalue takes one step.
         let zero = (own (calculate true (rational "0 1;0 0")))[0]
         Assert.AreEqual("λ1 = 0 with alg = 2: N1 = A − λ1I = A", zero.Description)
@@ -306,7 +314,8 @@ type JordanTests() =
             [ false, rational "2 1 0 0;0 2 0 1;0 0 2 0;0 0 0 2",
               [ @"\(\lambda_{1} = 2\) with \(\operatorname{alg} = 4\): \(N_{1} = A - \lambda_{1} I\)"
                 @"\(k\), \(\operatorname{rank} N_{1}^{k}\), blocks of size \(\geq k\), blocks of size \(k\): \(4 - 4 = 0\) is reached at \(k = 3\); block sizes \(3, 1\)"
-                @"Chain \(1\) of \(\lambda_{1}\), length \(3\): \(N_{1}^{3} v = 0\), \(N_{1}^{2} v \neq 0\); \(v, N_{1} v, N_{1}^{2} v\): columns \(1\) to \(3\) of \(P\) in the reverse order"
+                @"Chain \(1\) of \(\lambda_{1}\), length \(3\): \(N_{1}^{3} v = 0\), \(N_{1}^{2} v \neq 0\); \(N_{1}^{2} v, N_{1} v, v\): columns \(1\) to \(3\) of \(P\)"
+                "\\begin{array}{l|ccc}\nk & 1 & 2 & 3 \\\\ \\hline\n\\operatorname{rank} N_{1}^{k} & 2 & 1 & 0 \\\\\n\\text{blocks of size } \\geq k & 2 & 1 & 1 \\\\\n\\text{blocks of size } = k & 1 & 0 & 1\n\\end{array}"
                 "J = \\left[\\begin{array}{ccc|c}\n2 & 1 & 0 & 0 \\\\\n0 & 2 & 1 & 0 \\\\\n0 & 0 & 2 & 0 \\\\ \\hline\n0 & 0 & 0 & 2\n\\end{array}\\right]"
                 "% \\operatorname{blocks}: Jordan block sizes, one row for each eigenvalue, 1 x 2\n\\[\n\\operatorname{blocks} = "
                 @"\(PJ\) \(= AP\) (the matrix of the step before), so \(A = PJP^{-1}\)" ]
@@ -325,6 +334,41 @@ type JordanTests() =
             for part in expected do Assert.Contains(part, text)
             Assert.IsTrue(text |> Seq.forall Char.IsAscii)
             for step in (calculate true x).Steps do Assert.IsTrue(LatexFormat.Step(step, false) |> Seq.forall Char.IsAscii)
+        // Wide matrices: smaller type, and scaled to the line only when that is not enough (then graphicx). Narrow
+        // ones, and the matrices of older operations, stay as they are.
+        let sized (text: string) = [ "{\\small"; "{\\footnotesize"; "{\\scriptsize"; "\\resizebox"; "{graphicx}" ] |> List.filter text.Contains
+        Assert.AreSequenceEqual([], sized (report false (rational "2 1;0 2")))
+        // An approximate J too wide for \scriptsize names its eigenvalues by their row of λ, at the normal size and
+        // without graphicx: here twice (the step and the result), exact eigenvalues kept.
+        let named = report false (blocks [ block "7" 2; chained "1 0 0 -2" 1; chained "1 0 0 -3" 1 ])
+        Assert.AreSequenceEqual([], sized named)
+        Assert.Contains("J = \\left[\\begin{array}{cc|c|c|c|c|c|c}\n7 & 1 & 0 & 0 & 0 & 0 & 0 & 0 \\\\\n0 & 7 & 0 & 0 & 0 & 0 & 0 & 0 \\\\ \\hline\n0 & 0 & \\tilde{\\lambda}_{2} & 0", named)
+        Assert.Contains("\\tilde{\\lambda}_{7}\n\\end{array}\\right]\n\\]\nThe entries \\(\\tilde{\\lambda}_{i}\\) are the eigenvalues marked \\(\\approx\\): row \\(i\\) of \\(\\lambda\\) above.", named)
+        Assert.Contains("row \\(i\\) of \\(\\lambda\\) in the result.", named)
+        // A document of J alone has no λ, so the values are listed below it.
+        let result = calculate false (blocks [ block "7" 2; chained "1 0 0 -2" 1; chained "1 0 0 -3" 1 ])
+        let alone = LatexFormat.Document(output "J" result, "jordan", ArithmeticMode.Exact, LatexOptions())
+        Assert.AreSequenceEqual([], sized alone)
+        Assert.Contains("\\begin{aligned}\n\\tilde{\\lambda}_{2} & \\approx 1.44224957 \\\\\n\\tilde{\\lambda}_{3} & \\approx 1.25992105 \\\\", alone)
+        let whole = LatexFormat.Document(result, "jordan", ArithmeticMode.Exact, LatexOptions())
+        Assert.Contains("of \\(\\lambda\\) above.", whole)
+        Assert.AreSequenceEqual([], sized whole)
+        // Two blocks of one root share a name, and a narrower J keeps its values.
+        let repeated = report false (blocks [ chained "1 0 0 -2" 2; chained "1 0 0 -3" 1 ])
+        Assert.Contains("\\tilde{\\lambda}_{", repeated)
+        let narrow = report false (chained "1 0 0 -2" 1)
+        Assert.DoesNotContain("\\tilde{\\lambda}_{", narrow)
+        let display (cell: string) count =
+            let row = String.Join(" & ", Array.create count cell)
+            fst (LatexFit.display $"J = \\begin{{bmatrix}}\n{row} \\\\\n{row}\n\\end{{bmatrix}}")
+        for cell, count, expected in [ "1234567890", 5, []; "123456789", 6, [ "{\\small" ]; "1234567890", 6, [ "{\\footnotesize" ]; "1234567890", 7, [ "{\\scriptsize" ]; "1234567890", 9, [ "{\\scriptsize"; "\\resizebox" ] ] do
+            Assert.AreSequenceEqual(expected, sized (display cell count), $"{count} columns")
+        // A fraction is as wide as its longer part, not as both.
+        Assert.IsLessThan(LatexFit.width "1234", LatexFit.width @"\frac{123}{456}")
+        let wideInput = Array2D.init 2 12 (fun _ _ -> Rational.Create(123456789I, 1I))
+        Assert.AreSequenceEqual([], sized (LatexFormat.Document(calculate false (rational "2 1;0 2") |> output "J", "transpose", ArithmeticMode.Exact, LatexOptions())))
+        let r = CalculationRequest(Operation = "transpose", Mode = ArithmeticMode.Exact, A = cellsOf wideInput)
+        Assert.AreSequenceEqual([], sized (LatexFormat.Report(r, MatrixEngine.Calculate r, LatexOptions(), none)))
         // A shortened J: the dots have no rules beside them, whatever is left out.
         let wide = output "J" (calculate false (blocks [ for i in 1 .. 12 -> block (string i) 2 ]))
         let long = LatexFormat.Output(wide, "jordan", ArithmeticMode.Exact, LatexOptions())
