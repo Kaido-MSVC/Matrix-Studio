@@ -19,7 +19,10 @@ param(
 #     case as a LaTeX report and as a LaTeX snippet;
 #   - floating-point LU (a matrix without and one with row swaps): TXT, JSON, LaTeX snippet and document, reports;
 #   - since v0.6.0: the v0.5.0 operations in both modes with steps (TXT, JSON, LaTeX) and floating-point eigen;
-#   - since v0.7.0: the v0.6.0 char-poly (both modes) and exact eigen, and power in both modes.
+#   - since v0.7.0: the v0.6.0 char-poly (both modes) and exact eigen, and power in both modes;
+#   - since v0.8.0: the floating-point operations that get an exact mode (QR, orthogonalize, SVD, pseudoinverse,
+#     Cholesky, least squares, vectors) and the v0.7.0 operations (quadratic-form, min-poly, jordan, power-formula,
+#     matrix-exp).
 # Each output is a file; the CLI's error stream and exit code go to <name>.stderr.txt. Run it once with the
 # baseline CLI, then with the new CLI and -Baseline pointing at the first directory.
 $ErrorActionPreference = 'Stop'
@@ -230,6 +233,110 @@ foreach ($case in @(@('positive', '5'), @('zero', '0'), @('negative', '-2'))) {
     }
 }
 
+# 6. v0.8.0: what v0.8.0 works on, as v0.7.0 released it. The baseline comes from the v0.7.0 Portable CLI.
+#    a) The floating-point operations that get an exact mode: their floating-point results must not change. Tall,
+#       wide, square and rank-deficient matrices. Every least-squares system here is consistent: for others v0.8.0
+#       changes the residual warning (decision D10), which the tests cover instead.
+Write-Text 'wide23.csv' '1,2,0', '0,1,1'
+Write-Text 'spd3.csv' '4,2,0', '2,5,3', '0,3,6'
+Write-Text 'lsB-ind32.csv' '1', '3', '1'
+Write-Text 'lsB-ind32-two.csv' '1,2', '3,3', '1,-1'
+Write-Text 'vecA3.csv' '1', '2', '3'
+Write-Text 'vecB3.csv' '2', '0', '-1'
+$v070Float = @(
+    @('qr-tall', 'qr', 'ind32.csv', ''),
+    @('qr-square', 'qr', 'lu3.csv', ''),
+    @('qr-wide', 'qr', 'wide23.csv', ''),
+    @('qr-dependent', 'qr', 'dep3.csv', ''),
+    @('orthogonalize-tall', 'orthogonalize', 'ind32.csv', ''),
+    @('orthogonalize-square', 'orthogonalize', 'lu3.csv', ''),
+    @('orthogonalize-wide', 'orthogonalize', 'wide23.csv', ''),
+    @('orthogonalize-dependent', 'orthogonalize', 'dep3.csv', ''),
+    @('svd-tall', 'svd', 'ind32.csv', ''),
+    @('svd-square', 'svd', 'lu3.csv', ''),
+    @('svd-wide', 'svd', 'wide23.csv', ''),
+    @('svd-dependent', 'svd', 'dep3.csv', ''),
+    @('pinv-tall', 'pinv', 'ind32.csv', ''),
+    @('pinv-square', 'pinv', 'lu3.csv', ''),
+    @('pinv-wide', 'pinv', 'wide23.csv', ''),
+    @('pinv-dependent', 'pinv', 'dep3.csv', ''),
+    @('cholesky-definite', 'cholesky', 'spd3.csv', ''),
+    @('cholesky-indefinite', 'cholesky', 'swap3.csv', ''),      # refused
+    @('cholesky-not-symmetric', 'cholesky', 'lu3.csv', ''),     # refused
+    @('least-squares-tall', 'least-squares', 'ind32.csv', 'lsB-ind32.csv'),
+    @('least-squares-two', 'least-squares', 'ind32.csv', 'lsB-ind32-two.csv'),
+    @('least-squares-square', 'least-squares', 'solveA_unique.csv', 'solveB_unique.csv'),
+    @('least-squares-dependent', 'least-squares', 'solveA_rank2.csv', 'solveB_infinite.csv'),
+    @('vector-add', 'vector-add', 'vecA3.csv', 'vecB3.csv'),
+    @('vector-subtract', 'vector-subtract', 'vecA3.csv', 'vecB3.csv'),
+    @('vector-scale', 'vector-scale', 'vecA3.csv', ''),
+    @('dot', 'dot', 'vecA3.csv', 'vecB3.csv'),
+    @('cross', 'cross', 'vecA3.csv', 'vecB3.csv'),
+    @('outer', 'outer', 'vecA3.csv', 'vecB3.csv'),
+    @('length', 'length', 'vecA3.csv', ''),
+    @('normalize', 'normalize', 'vecA3.csv', ''),
+    @('project', 'project', 'vecA3.csv', 'vecB3.csv')
+)
+foreach ($case in $v070Float) {
+    $name, $operation, $a, $b = $case
+    $common = @($operation, '--a', (Join-Path $inputs $a), '--mode', 'float')
+    if ($b) { $common += @('--b', (Join-Path $inputs $b)) }
+    if ($operation -eq 'vector-scale') { $common += @('--scalar', '1/3') }
+    Invoke-Case "v070-$name-float.csv" ($common + @('--format', 'csv'))   # refused with several outputs
+    Invoke-Case "v070-$name-float.txt" ($common + @('--format', 'txt'))
+    Invoke-Case "v070-$name-float.json" ($common + @('--format', 'json'))
+    Invoke-Case "v070-$name-float.tex" ($common + @('--format', 'latex'))
+    Invoke-Case "v070-$name-float-steps.txt" ($common + @('--steps', '--format', 'txt'))
+    Invoke-Case "v070-$name-float-report.txt" ($common + @('--report', '--format', 'txt'))
+    Invoke-Case "v070-$name-float-report.tex" ($common + @('--report', '--format', 'latex'))
+}
+foreach ($operation in 'qr', 'orthogonalize', 'svd', 'pinv') {
+    Invoke-Case "v070-$operation-int-64-float.json" @($operation, '--a', (Join-Path $inputs 'int-64.csv'), '--mode', 'float', '--format', 'json')
+}
+
+#    b) The five v0.7.0 operations, with each kind of result: definite, swapped, added and not symmetric forms; chains,
+#       radicals, complex pairs, unsplit factors (once and repeated); formulas, a nilpotent matrix, refused sizes.
+Write-Text 'qf-hyperbolic2.csv' '0,1', '1,0'
+Write-Text 'qf-swap3.csv' '0,1,2', '1,3,0', '2,0,-1'
+Write-Text 'qf-semi2.csv' '1,2', '2,4'
+Write-Text 'jordan4.csv' '3,1,0,0', '0,3,0,0', '0,0,3,0', '0,0,0,2'
+Write-Text 'jordan-cubic6.csv' '0,0,1,1,0,0', '1,0,1,0,1,0', '0,1,0,0,0,1', '0,0,0,0,0,1', '0,0,0,1,0,1', '0,0,0,0,1,0'
+Write-Text 'nilpotent3.csv' '0,1,2', '0,0,3', '0,0,0'
+Write-Text 'complex2.csv' '1,-2', '2,1'
+Write-Text 'fraction2.csv' '1/2,1/3', '1/4,-2/5'
+$v070 = @(
+    @('quadratic-form-definite', 'quadratic-form', 'spd3.csv', @('exact', 'float'), @()),
+    @('quadratic-form-add', 'quadratic-form', 'qf-hyperbolic2.csv', @('exact', 'float'), @()),
+    @('quadratic-form-swap', 'quadratic-form', 'qf-swap3.csv', @('exact', 'float'), @()),
+    @('quadratic-form-semidefinite', 'quadratic-form', 'qf-semi2.csv', @('exact', 'float'), @()),
+    @('quadratic-form-not-symmetric', 'quadratic-form', 'lu3.csv', @('exact', 'float'), @())
+)
+foreach ($operation in 'min-poly', 'jordan', 'power-formula', 'matrix-exp') {
+    $modes = if ($operation -eq 'matrix-exp') { @('exact', 'float') } else { @('exact') }
+    foreach ($matrix in @('repeated', 'jordan4.csv'), @('radical', 'eig-fib2.csv'), @('complex', 'complex2.csv'),
+                       @('fraction', 'fraction2.csv'), @('nilpotent', 'nilpotent3.csv'), @('unfactored', 'eig-cubic3.csv'),
+                       @('unfactored-repeated', 'jordan-cubic6.csv')) {
+        $v070 += , @("$operation-$($matrix[0])", $operation, $matrix[1], $modes, @())
+    }
+}
+$v070 += , @('jordan-integer-basis', 'jordan', 'fraction2.csv', @('exact'), @('--integer-basis'))
+$v070 += , @('jordan-too-large', 'jordan', 'int-64.csv', @('exact'), @())
+$v070 += , @('min-poly-float-refused', 'min-poly', 'jordan4.csv', @('float'), @())
+foreach ($case in $v070) {
+    $name, $operation, $a, $modes, $options = $case
+    foreach ($mode in $modes) {
+        $common = @($operation, '--a', (Join-Path $inputs $a), '--mode', $mode) + $options
+        Invoke-Case "v070-$name-$mode-steps.txt" ($common + @('--steps', '--format', 'txt'))
+        Invoke-Case "v070-$name-$mode-steps.json" ($common + @('--steps', '--format', 'json'))
+        Invoke-Case "v070-$name-$mode-steps.tex" ($common + @('--steps', '--format', 'latex'))
+        Invoke-Case "v070-$name-$mode.txt" ($common + @('--format', 'txt'))
+        Invoke-Case "v070-$name-$mode.tex" ($common + @('--format', 'latex'))
+        Invoke-Case "v070-$name-$mode-document.tex" ($common + @('--format', 'latex', '--latex-document'))
+        Invoke-Case "v070-$name-$mode-report.txt" ($common + @('--report', '--format', 'txt'))
+        Invoke-Case "v070-$name-$mode-report.tex" ($common + @('--report', '--format', 'latex'))
+    }
+}
+
 $sums = Get-ChildItem -LiteralPath $outputs -File | Sort-Object Name |
     ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
 $sums | Set-Content -LiteralPath (Join-Path $destination 'SHA256SUMS.txt') -Encoding ascii
@@ -264,3 +371,5 @@ if ($Baseline) {
     foreach ($name in $extra) { "  EXTRA: $name" }
     if ($different.Count -gt 0) { exit 1 }
 }
+# Not the exit code of the last case, which the CLI may refuse on purpose.
+exit 0
