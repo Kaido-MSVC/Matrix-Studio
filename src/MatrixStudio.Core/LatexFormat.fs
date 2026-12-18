@@ -607,7 +607,8 @@ type LatexFormat private () =
                "λ≈", "\\tilde{\\lambda}"
                "λ", "\\lambda"
                "k ≥", "k \\geq"
-               "0^0 = 1", "0^{0} = 1" ]
+               "0^0 = 1", "0^{0} = 1"
+               "Aᵀ(b − Ax) = 0", "A^{\\mathsf{T}}(b - Ax) = 0" ]
     /// One of the formulas above, the longer ones first.
     static let warningFormula =
         let alternatives = warningFormulas.Keys |> Seq.sortByDescending _.Length |> Seq.map Regex.Escape |> String.concat "|"

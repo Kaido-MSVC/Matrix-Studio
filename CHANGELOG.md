@@ -1,5 +1,14 @@
 # 版本紀錄
 
+## v0.8.0（開發中）
+
+### 變更
+
+- **浮點最小平方的警告（使用者看到的訊息有改）**：無解的方程組本來就會留下殘差，v0.7.0 卻對這類正確的最小平方解也發出警告。現在改以正規方程式 Aᵀ(b − Ax) = 0 是否在容差內成立來判斷，相對殘差仍照常顯示。
+  - 修改前：`Relative residual exceeds the requested tolerance.`（例如 `[[1,1],[1,0],[0,1]]x = (1,1,1)`，相對殘差 0.3333，解正確）
+  - 修改後：上例不再警告。正規方程式不成立時顯示 `The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance.`（GUI 三語）
+  - 其他運算（`solve`、反矩陣等）的相對殘差警告不變。
+
 ## v0.7.0（2026-12-16）
 
 ### 新增

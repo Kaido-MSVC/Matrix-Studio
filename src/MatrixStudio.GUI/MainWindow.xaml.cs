@@ -1679,6 +1679,9 @@ public sealed partial class MainWindow : Window
     {
         "Relative residual exceeds the requested tolerance." =>
             T(message, "相對殘差超過指定容差。", "相対残差が指定された許容誤差を超えています。"),
+        // v0.8.0 (D10): the least-squares warning follows the normal equations.
+        "The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance." =>
+            T(message, "最小平方解在指定容差內不滿足 Aᵀ(b − Ax) = 0。", "最小二乗解が指定された許容誤差の範囲で Aᵀ(b − Ax) = 0 を満たしていません。"),
         "The matrix is ill-conditioned at the selected tolerance." =>
             T(message, "在指定容差下，矩陣的條件數偏高。", "選択した許容誤差に対して、行列の条件数が大きくなっています。"),
         "The matrix is singular at the selected tolerance." or "The matrix is singular." =>

@@ -62,6 +62,21 @@ module internal Numeric =
     let maxAbs (a: Matrix<double>) =
         a.Enumerate() |> Seq.fold (fun current value -> max current (abs value)) 0.0
 
+    /// The warning of floating-point least-squares (v0.8.0, decision D10).
+    let normalEquationWarning = "The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance."
+
+    /// How far x is from solving the normal equations, per column of b, the largest: ‖Aᵀ(Ax − b)‖ / (σ₁(σ₁‖x‖ + ‖b‖)),
+    /// σ₁ the largest singular value of A. A backward-stable least-squares solution keeps this near the rounding error
+    /// whether or not Ax = b has a solution; singular values cut off below tolerance · σ₁ add at most about tolerance.
+    /// 0 when A, or x and b, are zero.
+    let normalResidual (a: Matrix<double>) (x: Matrix<double>) (b: Matrix<double>) (largest: double) =
+        let r = a * x - b
+        let g = a.TransposeThisAndMultiply r
+        seq { for c in 0 .. b.ColumnCount - 1 ->
+                  let scale = largest * (largest * x.Column(c).L2Norm() + b.Column(c).L2Norm())
+                  if scale = 0.0 then 0.0 else g.Column(c).L2Norm() / scale }
+        |> Seq.fold max 0.0
+
     let vector (a: Matrix<double>) =
         if a.ColumnCount = 1 then a.Column(0)
         elif a.RowCount = 1 then a.Row(0)
@@ -233,7 +248,13 @@ module internal Numeric =
                     if rank = n || leastSquares then [| output "solution" answer |]
                     else [| output "solution" answer; output "null-space" (v.SubMatrix(0,n,rank,n-rank)) |]
                 let status = if leastSquares then "least-squares" elif rank = n then "unique" else "infinite"
-                result status (Some error) outputs
+                if leastSquares then
+                    // Decision D10: an inconsistent system leaves a residual by definition, so the warning follows
+                    // the normal equations Aᵀ(b − Ax) = 0 instead; the relative residual is still reported.
+                    let normal = normalResidual xNorm normalizedSolution yNorm (svd.S[0])
+                    if not (Double.IsFinite normal) || normal > 100.0 * request.Tolerance then trace.Warn normalEquationWarning
+                    CalculationResult(outputs, trace.Steps, status, Nullable(error), trace.Warnings)
+                else result status (Some error) outputs
 
         match request.Operation with
         | "zeros" | "ones" | "identity" | "diagonal" | "random" | "symmetric" | "upper" | "lower" | "hilbert" ->
