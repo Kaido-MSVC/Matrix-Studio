@@ -1,10 +1,10 @@
-# Matrix Studio v0.7.0
+# Matrix Studio v0.8.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.7.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.7.0)
+[Download v0.8.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.8.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.7.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.6.0 or earlier, run the v0.7.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v0.8.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.7.0 or earlier, run the v0.8.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -29,6 +29,7 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - Subspaces, bases, cofactors, and Cramer's rule work in both modes and show their steps, explained in all three languages; LaTeX step reports cover them too.
 - The Decompositions page also has the characteristic polynomial (`char-poly`), and eigendecomposition now works in exact mode too; see [Characteristic polynomial and exact eigenvalues](#characteristic-polynomial-and-exact-eigenvalues).
 - Quadratic forms and definiteness, the minimal polynomial, the Jordan form, and a formula for Aᵏ (Decompositions page), and the matrix exponential eᴬ (matrix workspace, after Power): see [Quadratic forms, the Jordan form, and matrix functions](#quadratic-forms-the-jordan-form-and-matrix-functions).
+- Orthogonal diagonalization and LDLᵀ (Decompositions page), the projection matrix (Linear equations page), and exact modes of QR, least squares, the pseudoinverse, Cholesky, SVD, and the vector operations: see [Orthogonality, least squares, and symmetric matrices](#orthogonality-least-squares-and-symmetric-matrices).
 
 ### Characteristic polynomial and exact eigenvalues
 
@@ -70,6 +71,31 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - **Reports**: for complex conjugate eigenvalues, G₂ and N₂ are the conjugates of G₁ and N₁. TXT reports write `G2 = conj(G1), N2 = conj(N1)` and LaTeX $G_2 = \overline{G_1}$ instead of repeating the matrices; JSON and the GUI still give them in full.
 - **Known limitation**: when p(λ) has two or more quadratic factors and A has very large denominators, those factors may not be found: eigendecomposition then lists λ≈, and the Jordan form has no P (with repeated roots, possibly no J either). The results are still correct, only less complete. Integer and fraction matrices of ordinary size are not affected.
 
+### Orthogonality, least squares, and symmetric matrices
+
+| Operation (CLI name) | Exact | Floating point | Example (exact mode) |
+|---|---|---|---|
+| QR, orthogonalization (`qr`, `orthogonalize`) | 32 × 32 | 2,000 per axis | `[[1,1,0],[1,0,1],[0,1,1]]` → column 1 of Q is (√2/2, √2/2, 0) |
+| Least squares (`least-squares`) | 64 × 64 | 2,000 per axis | A = `[[1,0],[1,1],[1,2]]`, b = (1, 1, 4) → x̂ = (1/2, 3/2), ‖e‖² = 3/2 |
+| Pseudoinverse, projection matrix (`pinv`, `projection-matrix`) | 64 × 64 | 2,000 per axis | The same A → P = `[[5/6,1/3,-1/6],[1/3,1/3,1/3],[-1/6,1/3,5/6]]` |
+| LDLᵀ (`ldlt`) | 64 × 64 | No | `[[4,2],[2,3]]` → multiplier 1/2 in L, D = diag(4, 2) |
+| Cholesky (`cholesky`) | 32 × 32 | 2,000 per axis | The same matrix → L = `[[2,0],[1,√2]]` |
+| Orthogonal diagonalization (`orth-diag`) | 32 × 32 | 2,000 per axis | `[[2,1,0],[1,2,1],[0,1,2]]` → eigenvalues 2+√2, 2, 2−√2 |
+| Singular value decomposition (`svd`) | 32 × 32 | 2,000 per axis | `[[1,1],[0,1],[1,0]]` → σ₁ = √3, σ₂ = 1 |
+
+Vector addition, subtraction, scaling, dot, outer and cross products, length, normalization, and projection work in exact mode too, without steps. The angle is still floating point only.
+
+- **Radicals** are written in lowest terms, such as `2√3/3` or `(1+√5)/2`, and every calculation is checked in exact arithmetic. A number with two or more large prime factors under the root may not be fully reduced; its value is still correct.
+- **QR and orthogonalization**: Gram–Schmidt on the columns of A, with V before normalizing and the squared lengths ‖vₖ‖². A column that depends on earlier ones is skipped, with a warning, so Q is m × r and R is r × n (r is the rank) with rₖₖ > 0. Floating-point QR still gives the full Q, and its signs can differ; A = QR holds in both modes.
+- **Least squares**: the solution x̂ with the smallest norm, the projection p = Ax̂, the error e = b − p, and ‖e‖². The projection matrix P projects onto C(A); the columns of A may be dependent.
+- **LDLᵀ**: A must be symmetric. Gives P, L, and D with PᵀAP = LDLᵀ; rows and columns are swapped together only where a zero pivot needs it. Some matrices have no such factorization, such as `[[0,1],[1,0]]`; use the quadratic form operation for them. Cholesky takes symmetric positive-definite matrices only, and otherwise says whether A is not symmetric, semidefinite, indefinite, or negative definite.
+- **Orthogonal diagonalization**: A must be symmetric. Floating-point mode always gives Q and D. Exact mode gives as much as it can write exactly; the last two cases come with a warning:
+  - Q and D with A = QDQᵀ, and the principal-axes form as the last step.
+  - When normalizing would need nested radicals or two radicals in one entry: V with orthogonal columns that are not normalized, ‖vₖ‖², and D, with AV = VD.
+  - When eigenvalues are roots of a factor of degree 3 or more: only the eigenvalues λ, their multiplicities, and the approximations λ≈.
+- **Exact SVD**: the full U, Σ, and Vᵀ when every σ² (eigenvalue of AᵀA) is rational; otherwise only σ², with a warning. Floating-point mode always gives U, Σ, and Vᵀ.
+- **Reuse**: outputs that are all rational can be sent back to A or B; those with radicals cannot. The lists of λ and σ² are never offered.
+
 ### Visualization and results
 
 - **2D transform**: enter a 2 × 2 linear or 3 × 3 homogeneous matrix, or apply a rotation, scale, shear, reflection, or translation preset. The plot shows the original and transformed grids, the i and j basis vectors, and a sample shape, with the determinant, area scale, orientation reversal, and singular matrices called out. For projective transforms, lines break where points reach infinity (w near 0) and a notice explains why. Use the wheel to zoom, drag to pan, and double-click or press 0 to reset.
@@ -79,7 +105,7 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - **Large results**: an output above 100,000 cells is summarized with its size, maximum, minimum, Frobenius norm (floating point), and time, and can be opened as a heatmap. Copy and CSV or JSON export still contain every value.
 - **Cancel**: the app responds as soon as you select Cancel, and the result is discarded. Until a library call that cannot be interrupted finishes in the background, a new calculation cannot start.
 
-Matrix cells, the scalar field, the fill value, and the 2D transform cells accept [expressions](#expressions) such as `2pi`, `sqrt(2)/2`, or `0.(3)`. Exact mode supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, linear solving, the characteristic polynomial, eigendecomposition, quadratic forms, the minimal polynomial, the Jordan form, the formula of Aᵏ, and the matrix exponential. Without steps, the determinant, rank, elimination, linear solving, inverse, and negative integer powers use Bareiss elimination with the rows of each step computed in parallel, with results identical to v0.2.0 cell for cell; a 64 × 64 integer inverse takes about 0.47 s (CLI, including startup). In floating point, inverses from order 128 use an LU factorization with blocked triangular solves: about 5.8 s for 1000 × 1000. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
+Matrix cells, the scalar field, the fill value, and the 2D transform cells accept [expressions](#expressions) such as `2pi`, `sqrt(2)/2`, or `0.(3)`. Exact mode supports matrix addition, subtraction and multiplication, scalar multiplication and division, powers, transpose, inverse, determinant, rank, trace, Hadamard products, elimination, linear solving, the characteristic polynomial, eigendecomposition, quadratic forms, the minimal polynomial, the Jordan form, the formula of Aᵏ, the matrix exponential, and the operations under [Orthogonality, least squares, and symmetric matrices](#orthogonality-least-squares-and-symmetric-matrices). Without steps, the determinant, rank, elimination, linear solving, inverse, and negative integer powers use Bareiss elimination with the rows of each step computed in parallel, with results identical to v0.2.0 cell for cell; a 64 × 64 integer inverse takes about 0.47 s (CLI, including startup). In floating point, inverses from order 128 use an LU factorization with blocked triangular solves: about 5.8 s for 1000 × 1000. Display precision affects the preview. CSV, TSV, and JSON exports and result reuse retain the full numeric representation.
 
 ### Conventions and caveats
 
@@ -105,6 +131,10 @@ Matrix cells, the scalar field, the fill value, and the 2D transform cells accep
 | Quadratic form and definiteness | 64 × 64 | 2,000 per axis | Exact mode up to 16 × 16: principal minors, the congruence, the standard form |
 | Minimal polynomial, Jordan form, formula of Aᵏ | 32 × 32 | No | Rank sequences, Jordan chains, projections; matrix snapshots up to 16 × 16 |
 | Matrix exponential eᴬ | 32 × 32 | 2,000 per axis | Exact mode: projections or the power series; matrix snapshots up to 16 × 16 |
+| QR, orthogonalization, Cholesky, SVD, orthogonal diagonalization | 32 × 32 | 2,000 per axis | Exact mode up to 16 × 16 |
+| Least squares, pseudoinverse, projection matrix | 64 × 64 | 2,000 per axis | Exact mode up to 16 × 16 |
+| LDLᵀ | 64 × 64 | No | Up to 16 × 16 |
+| Vector operations (not the angle) | 64 × 64 | 2,000 per axis | None |
 
 Past a step limit only the result is shown, with a warning. All steps are also subject to the limit of 150 snapshots with up to 256 cells each.
 
@@ -118,7 +148,7 @@ The "Exact results" setting shows exact results as fractions (the default) or as
 - **Save as .tex**: choose TEX as the file type in Ctrl+E or Export to write a complete document that needs only amsmath and compiles as is, holding the selected output. Input matrices first have their expressions converted to numbers in the current mode; if any cell cannot be evaluated, nothing is exported and the app moves to that cell.
 - **Format**: fractions use `\frac`; with "Exact results" set to repeating decimals, the period is written with `\overline`. Floating-point values use the display precision, with exponents as `\times 10^{n}`. Matrices over 20 rows or 10 columns are shortened with `\cdots`, `\vdots`, and `\ddots`, and the completion message warns when some entries are long enough to overflow the page width. The output is ASCII only and does not depend on the interface language.
 - **Reports as .tex**: choose TEX as the file type in "Export report" to write a complete report that compiles as is: a heading (operation, mode, sizes), the input matrices, every step, the result, and the warnings. Each step is its own paragraph (`\paragraph{Step k}` with the step, such as `R_1 \leftrightarrow R_2`, `R_2 \div 3`, or `R_3 \leftarrow R_3 - 2R_1`), so pages can break between steps. Step matrices are always written in full, without the 20 × 10 shortening; augmented matrices [A | I] and [A | b] get a vertical bar, and `\setcounter{MaxMatrixCols}{N}` is added when the widest matrix has more than 10 columns. Inputs and results of up to 256 cells are written in full too; larger ones are shortened as usual. Reports share the remembered file type with matrix exports.
-- **Wide matrices**: complete documents and reports of quadratic forms, the minimal polynomial, the Jordan form, Aᵏ, and eᴬ estimate the width of each matrix from the longest entry of every column. One that is too wide for the page gets a smaller font size (`\small`, `\footnotesize`, then `\scriptsize`) with less space between the columns; only when that is not enough is it scaled to the line with `\resizebox`, and the document then also needs graphicx. Digits are never dropped. The exception is an approximate J of the Jordan form: instead of being scaled, it writes its approximate eigenvalues as $\tilde{\lambda}_i$ (row i of λ), with a sentence below that says so. The LaTeX of other operations is unchanged.
+- **Wide matrices**: complete documents and reports of quadratic forms, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, and the new operations and exact modes of v0.8.0 estimate the width of each matrix from the longest entry of every column. One that is too wide for the page gets a smaller font size (`\small`, `\footnotesize`, then `\scriptsize`) with less space between the columns; only when that is not enough is it scaled to the line with `\resizebox`, and the document then also needs graphicx. Digits are never dropped. The exception is an approximate J of the Jordan form: instead of being scaled, it writes its approximate eigenvalues as $\tilde{\lambda}_i$ (row i of λ), with a sentence below that says so. The LaTeX of other operations is unchanged.
 - The "LaTeX matrix environment" setting chooses square brackets (`bmatrix`, the default) or parentheses (`pmatrix`).
 
 ## Expressions
@@ -197,6 +227,10 @@ Ctrl+0 on a plot opens About & licenses and leaves the view as it is. The 3D pag
 .\matrixstudio-cli.exe jordan --input A.csv --mode exact --steps --format latex --output jordan.tex
 .\matrixstudio-cli.exe power-formula --input A.csv --mode exact
 .\matrixstudio-cli.exe matrix-exp --input A.csv --output exp.csv --format csv
+.\matrixstudio-cli.exe qr --input A.csv --mode exact --steps
+.\matrixstudio-cli.exe least-squares --a A.csv --b b.csv --mode exact
+.\matrixstudio-cli.exe orth-diag --input A.csv --mode exact --steps --format latex --output orth-diag.tex
+.\matrixstudio-cli.exe ldlt --input A.csv --mode exact
 .\matrixstudio-cli.exe inverse --input large.csv --max-dim 4000 --yes --output inverse.csv --format csv
 ```
 
@@ -213,6 +247,12 @@ Subspace and basis operations take each column of A as one vector; for `span` an
 `min-poly`, `jordan`, and `power-formula` need exact mode; in floating point they are refused with exit code 4 before any file is read. Most results of the five new operations have several outputs, so use TXT, JSON, or LaTeX; a floating-point `matrix-exp`, and an exact one of a nilpotent matrix, is a single matrix and can be CSV or TSV too.
 
 Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage (or a large calculation that was not confirmed), 3 for I/O, 4 for calculation errors, and 130 for cancellation. An inconsistent system is a valid mathematical result.
+
+## Changes from v0.7.0
+
+- Workspaces with one of the three new operations (orthogonal diagonalization, LDLᵀ, projection matrix) or a new exact mode are saved as version 6, which v0.7.0 cannot open (it shows "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.7.0 open in v0.8.0.
+- Floating-point least squares no longer warns that the relative residual exceeds the tolerance just because the system has no solution; it checks Aᵀ(b − Ax) = 0 within the tolerance instead. The solution is the same.
+- Results, steps, and reports of the other existing operations are unchanged.
 
 ## Changes from v0.6.0
 
@@ -247,10 +287,10 @@ Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4
 
 ## Numerical limits
 
-- Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells (2,000 × 2,000 by default in the CLI, adjustable with `--max-dim`; see [CLI examples](#cli-examples)). Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 (32 × 32 for exact eigendecomposition, the minimal polynomial, the Jordan form, Aᵏ, and eᴬ) and 16,384 bits per numerator or denominator.
+- Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells (2,000 × 2,000 by default in the CLI, adjustable with `--max-dim`; see [CLI examples](#cli-examples)). Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 (32 × 32 for exact eigendecomposition, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, QR, orthogonalization, Cholesky, SVD, and orthogonal diagonalization) and 16,384 bits per numerator or denominator.
 - A cell holds at most 10,000 characters. An expression has at most 1,000 characters and 64 levels of nesting, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
 - Floating-point LU and eigendecomposition require square matrices; exact LU takes m × n matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
-- Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns a minimum-norm solution.
+- Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns the minimum-norm solution in both modes.
 - Trace capture stops at 150 snapshots with up to 256 cells each. Cancel discards the result at once, but a library call already in progress finishes in the background, and a new calculation cannot start until it does.
 - Matrix and workspace file I/O is limited to 32 MiB (in the CLI's floating-point mode the limit grows with the cell limit; JSON up to about 2 GiB). The GUI paginates previews, summarizes results above 100,000 cells, and supports copying or exporting the full result.
 

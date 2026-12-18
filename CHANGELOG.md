@@ -1,6 +1,23 @@
 # 版本紀錄
 
-## v0.8.0（開發中）
+## v0.8.0（2026-12-18）
+
+### 新增
+
+- **正交對角化**（矩陣分解頁；CLI `orth-diag`）：對稱矩陣的 A = QDQᵀ。浮點模式輸出 Q、D；精確模式（上限 32 × 32）依能精確寫出的程度，輸出 Q、D，或正交但未正規化的 V、‖v‖²、D，或只有特徵值 λ、重數與近似值 λ≈。步驟最後列出主軸形式。
+- **LDLᵀ 分解**（矩陣分解頁；CLI `ldlt`，只支援精確模式，上限 64 × 64）：輸出 P、L、D，滿足 PᵀAP = LDLᵀ，只在需要時對稱對調列與行。沒有這種分解時說明原因，並建議改用二次型。
+- **投影矩陣**（線性方程式頁；CLI `projection-matrix`，精確模式上限 64 × 64）：到 C(A) 的投影 P，A 的各行可以相依。
+- **既有運算的精確模式**：
+  - `qr`、`orthogonalize`（上限 32 × 32）：Gram–Schmidt，輸出 Q（`qr` 另有 R）、未正規化的 V 與 ‖v‖²；相依的行略過並警告。
+  - `least-squares`（上限 64 × 64）：最小範數解 x̂、投影 p、誤差 e 與 ‖e‖²。
+  - `pinv`（上限 64 × 64）：有理的偽逆矩陣。
+  - `cholesky`（上限 32 × 32）：含根式的 L；A 不是正定矩陣時，說明是不對稱、半正定、不定或負定。
+  - `svd`（上限 32 × 32）：σ² 全為有理數時輸出 U、Σ、Vᵀ，否則只輸出 σ² 並警告。
+  - `vector-add`、`vector-subtract`、`vector-scale`、`dot`、`cross`、`outer`、`length`、`normalize`、`project`（沒有步驟）。
+- **根式**：結果寫成最簡根式，例如 `2√3/3`。每次計算都以精確算術驗算，不成立時報錯，不輸出結果。
+- **步驟與 LaTeX**：除了向量運算，上述精確運算都有步驟（16 × 16 以內；GUI 三語）與 LaTeX 報告，超出頁寬的矩陣會縮小。
+- **GUI**：新運算與精確模式的標題、提示、步驟、警告與錯誤都有繁體中文、英文、日文。含根式的輸出不能送回 A／B，並說明原因。
+- **工作區第 6 版**：只用於三個新運算與上述新的精確模式，v0.7.0 以前的版本會拒絕開啟（「Unsupported workspace data.」）。其他內容仍存為第 1～5 版，v0.2.0～v0.7.0 的工作區都能開啟。
 
 ### 變更
 
@@ -8,6 +25,19 @@
   - 修改前：`Relative residual exceeds the requested tolerance.`（例如 `[[1,1],[1,0],[0,1]]x = (1,1,1)`，相對殘差 0.3333，解正確）
   - 修改後：上例不再警告。正規方程式不成立時顯示 `The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance.`（GUI 三語）
   - 其他運算（`solve`、反矩陣等）的相對殘差警告不變。
+
+### 修正
+
+- CLI 批次清單的路徑或欄位名稱含不完整的 Unicode 跳脫（例如 `"\ud800.csv"`）時，以訊息與結束代碼 3 結束，不再以未處理的例外結束。
+- GUI 補上三則原本只有英文的錯誤訊息翻譯（浮點模式也會看到）：
+  - `A nonzero vector is required.`
+  - `Cholesky requires a symmetric positive-definite matrix.`
+  - `Matrix must be positive definite.`
+
+### 開發與驗收
+
+- 除了上述最小平方的警告，既有運算的輸出、步驟與報告與 v0.7.0 逐位元組相同（`tests/Compare-Baseline.ps1`，2,010 個檔案；LaTeX 第一行的版本註解除外）。見[驗收](docs/VALIDATION.md)。
+- 新增 `tests/MatrixStudio.GUI.Tests/Invoke-V080Smoke.ps1`（GUI 實機執行）。沒有新增相依套件。
 
 ## v0.7.0（2026-12-16）
 

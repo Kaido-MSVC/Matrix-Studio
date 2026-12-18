@@ -1,5 +1,26 @@
 # Matrix Studio 驗收
 
+## v0.8.0
+
+Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。303 項測試（Core 209、CLI 27、GUI 67）全部通過。封裝與 MSI 驗收尚未執行，完成後補上。
+
+- 相容性：`tests/Compare-Baseline.ps1` 以 v0.7.0 發布版 CLI 產生既有運算的 2,010 個輸出作為基準，再與 v0.8.0 比對：1,624 個逐位元組相同；其餘 386 個只有 LaTeX 的版本註解不同（加上 `-NormalizeVersion` 比對）。最小平方警告的變更不在基準內，另以測試涵蓋。
+- 新運算與精確模式的驗證方式：
+
+| 運算 | 計算時的檢查 | 測試的交叉比對 |
+|---|---|---|
+| `qr`、`orthogonalize` | VᵀV 為對角矩陣、VU = A | 25 個隨機矩陣 |
+| `least-squares`、`pinv`、`projection-matrix` | 以精確算術驗算 | Penrose 四條件、P² = P；20 個隨機矩陣，與浮點結果相差 1e-9 以內 |
+| `ldlt` | PᵀAP = LDLᵀ | 400 個隨機矩陣與「試遍所有順序」的結果一致 |
+| `cholesky` | LLᵀ = A | 與浮點結果相差 1e-9 以內 |
+| `orth-diag` | QᵀQ = I、QᵀAQ = D；或 VᵀV = diag(‖v‖²)、AV = VD | 60 個隨機對稱矩陣（三種輸出各 15、17、28 個）；與浮點結果比較 |
+| `svd` | UᵀU = I、VᵀV = I、UᵀAV = Σ | 80 個隨機矩陣（完整 43 個、只有 σ² 37 個）；與浮點結果比較 |
+
+- 時間（單獨量測，上限尺寸）：`qr` 最慢 2.8 秒（Hilbert 矩陣）、`pinv` 1.65 秒、`svd` 0.92 秒、`ldlt` 0.89 秒、`cholesky` 0.57 秒、`orth-diag` 0.50 秒、`least-squares` 0.26 秒、`projection-matrix` 0.23 秒。
+- GUI 以 `tests/MatrixStudio.GUI.Tests/Invoke-V080Smoke.ps1` 實機執行：新運算與精確模式、拒絕訊息與 32 × 32 上限、能否送回 A／B、第 6 版工作區、三語畫面與長根式的複製；另由人工試用，沒有發現問題。
+- 工作區相容性：以 v0.2.0～v0.7.0 發布版的 GUI 實際存出 13 個檔案（第 1～5 版都有），v0.8.0 全部正確開啟，第一個輸出與舊版相同，檔案不變。第 6 版檔案以 v0.7.0、v0.6.0、v0.2.0 開啟都顯示「Unsupported workspace data.」，A、B 與檔案不變，程式可繼續使用。
+- LaTeX：主機未安裝 TeX，範例由人工在 Overleaf 編譯並核對，數學正確。
+
 ## v0.7.0
 
 Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。247 項測試（Core 165、CLI 21、GUI 61）全部通過。
