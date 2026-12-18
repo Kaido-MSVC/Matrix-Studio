@@ -153,6 +153,14 @@ type StepKind =
     /// (R = QᵀA; the snapshot R; Count 1 when a column was skipped, so R is in echelon form and its pivots, not rₖₖ,
     /// are the ‖vₖ‖).
     | GramSchmidt = 18
+    /// Exact least squares (v0.8.0). Reading "normal" (no snapshot: the elimination of [AᵀA | Aᵀb] follows, from its
+    /// "Start"), "minimum-norm" (AᵀA singular: FreeColumns the free variables; the snapshot x̂),
+    /// "projection" (the snapshot p = Ax̂) or "error" (the snapshot e = b − p; Terminal ‖e‖² of each column).
+    | LeastSquares = 19
+    /// A = CF and what is built on it (v0.8.0, exact pinv and projection-matrix). Reading "rref" (the snapshot the RREF
+    /// of A; Pivots the pivot columns, Count the rank), "C" (Pivots), "F", "inverse-C" ((CᵀC)⁻¹), "inverse-F"
+    /// ((FFᵀ)⁻¹), "pinv" (A⁺) or "P" (the projection); Count of "pinv" and "P" is the rank (0: A = 0).
+    | FullRank = 20
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

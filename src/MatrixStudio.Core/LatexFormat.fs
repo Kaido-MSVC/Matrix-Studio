@@ -112,7 +112,11 @@ type LatexFormat private () =
                "A^k", ("A^{k}", None)
                "e^A", ("e^{A}", None)
                // v0.8.0 exact Gram–Schmidt and QR: the squared lengths of the columns of V.
-               "‖v‖²", ("\\lVert \\mathbf{v} \\rVert^{2}", Some "\\lVert v \\rVert^2: squared lengths of the columns of V, ") ]
+               "‖v‖²", ("\\lVert \\mathbf{v} \\rVert^{2}", Some "\\lVert v \\rVert^2: squared lengths of the columns of V, ")
+               // v0.8.0 exact least squares: the projection of b, the error and its squared length.
+               "p", ("p", Some "p = A x: projection of b onto C(A), ")
+               "e", ("e", Some "e = b - p: error, ")
+               "‖e‖²", ("\\lVert e \\rVert^{2}", Some "\\lVert e \\rVert^2: squared length of each column of e, ") ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
@@ -538,10 +542,10 @@ type LatexFormat private () =
               group |> Array.map (fun item -> $"{label item.Name} = \\overline{{{label item.ConjugateOf}}}") |> String.concat ", \\quad " ]
 
     /// The operations whose documents shrink wide matrices (LatexFit). Older ones stay as they were.
-    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp" |], StringComparer.Ordinal)
+    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp"; "projection-matrix" |], StringComparer.Ordinal)
     /// The v0.8.0 exact modes of older operations: fitted and stretched in exact mode only, so their floating-point
     /// documents stay as they were.
-    static let fittedExact = Collections.Generic.HashSet<string>(Orthogonal.operations, StringComparer.Ordinal)
+    static let fittedExact = Collections.Generic.HashSet<string>(Array.append Orthogonal.operations LeastSquares.operations, StringComparer.Ordinal)
     static let isFitted operation mode = fitted.Contains operation || (mode = ArithmeticMode.Exact && fittedExact.Contains operation)
 
     /// A display, and whether it needs graphicx. named: what to write instead when the body is too wide even for the
@@ -756,7 +760,9 @@ type LatexFormat private () =
         | StepKind.JordanRanks
         | StepKind.JordanChain
         | StepKind.SpectralTerm
-        | StepKind.GramSchmidt -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.GramSchmidt
+        | StepKind.LeastSquares
+        | StepKind.FullRank -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -777,7 +783,9 @@ type LatexFormat private () =
         | StepKind.JordanRanks
         | StepKind.JordanChain
         | StepKind.SpectralTerm
-        | StepKind.GramSchmidt -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.GramSchmidt
+        | StepKind.LeastSquares
+        | StepKind.FullRank -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -1156,6 +1164,36 @@ type LatexFormat private () =
                 [ Formula "R = Q^{\\mathsf{T}} A"; Words ":"; Formula "r_{kj} = \\mathbf{q}_{k} \\cdot \\mathbf{a}_{j}"; Words ","
                   Formula "r_{kk} = \\lVert \\mathbf{v}_{k} \\rVert > 0" ]
             | _ -> unknown ()
+        | StepKind.LeastSquares ->
+            match step.Reading with
+            | "normal" ->
+                [ Words "Normal equations"; Formula "A^{\\mathsf{T}} A x = A^{\\mathsf{T}} b"; Words ":"
+                  Formula "\\left[ A^{\\mathsf{T}} A \\mid A^{\\mathsf{T}} b \\right]" ]
+            | "minimum-norm" ->
+                [ Formula "A^{\\mathsf{T}} A"; Words "is singular:"; Formula "x_0"
+                  Words (if step.FreeColumns.Length = 1 then "with the free variable" else "with the free variables")
+                  Formula (step.FreeColumns |> Array.map (indexed "x") |> String.concat ", "); Words "set to 0, then the part in"
+                  Formula "N(A)"; Words "removed:"; Formula "\\hat{x} = x_0 - N (N^{\\mathsf{T}} N)^{-1} N^{\\mathsf{T}} x_0" ]
+            | "projection" -> [ Formula "p = A \\hat{x}"; Words ", the projection of"; Formula "b"; Words "onto"; Formula "C(A)" ]
+            | "error" ->
+                let lengths = if isNull step.Terminal || step.Terminal.Length = 0 then raise (ArgumentException("The step has no value.")) else step.Terminal
+                let values = lengths |> Array.map cell |> String.concat ", "
+                [ Formula "e = b - p"; Words ","; Formula $"\\lVert e \\rVert^{{2}} = {values}"; Words ";"; Formula "A^{\\mathsf{T}} e = 0" ]
+            | _ -> unknown ()
+        | StepKind.FullRank ->
+            match step.Reading with
+            | "rref" ->
+                let pivots = if step.Pivots.Length = 0 then [ Words ": no pivot columns" ] else [ Words ": pivot columns"; Formula (numbers step.Pivots) ]
+                [ Words "RREF of"; Formula "A" ] @ pivots @ [ Words ", rank"; Formula (string step.Count) ]
+            | "C" -> [ Formula "C"; Words ": the pivot columns"; Formula (numbers step.Pivots); Words "of"; Formula "A" ]
+            | "F" -> [ Formula "F"; Words ": the nonzero rows of the RREF,"; Formula "A = CF" ]
+            | "inverse-C" -> [ Formula "(C^{\\mathsf{T}} C)^{-1}" ]
+            | "inverse-F" -> [ Formula "(F F^{\\mathsf{T}})^{-1}" ]
+            | "pinv" when step.Count = 0 -> [ Formula "A = 0"; Words ", so"; Formula "A^{+} = 0" ]
+            | "pinv" -> [ Formula "A^{+} = F^{\\mathsf{T}} (F F^{\\mathsf{T}})^{-1} (C^{\\mathsf{T}} C)^{-1} C^{\\mathsf{T}}" ]
+            | "P" when step.Count = 0 -> [ Formula "A = 0"; Words ", so"; Formula "P = 0" ]
+            | "P" -> [ Formula "P = C (C^{\\mathsf{T}} C)^{-1} C^{\\mathsf{T}}"; Words ", the projection onto"; Formula "C(A)" ]
+            | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -1251,7 +1289,7 @@ type LatexFormat private () =
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
                 | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain
-                | StepKind.SpectralTerm | StepKind.GramSchmidt ->
+                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if not (isNull kinds) then display (rankTable step kinds)
@@ -1263,6 +1301,18 @@ type LatexFormat private () =
                         elif step.Kind = StepKind.GramSchmidt && step.Reading = "vector" && step.FreeIndex >= 1 then $"\\mathbf{{v}}_{{{step.FreeIndex}}} = "
                         elif step.Kind = StepKind.GramSchmidt && step.Reading = "normalize" then "Q = "
                         elif step.Kind = StepKind.GramSchmidt && step.Reading = "R" then "R = "
+                        elif step.Kind = StepKind.LeastSquares && step.Reading = "minimum-norm" then "\\hat{x} = "
+                        elif step.Kind = StepKind.LeastSquares && step.Reading = "projection" then "p = "
+                        elif step.Kind = StepKind.LeastSquares && step.Reading = "error" then "e = "
+                        elif step.Kind = StepKind.FullRank then
+                            match step.Reading with
+                            | "C" -> "C = "
+                            | "F" -> "F = "
+                            | "inverse-C" -> "(C^{\\mathsf{T}} C)^{-1} = "
+                            | "inverse-F" -> "(F F^{\\mathsf{T}})^{-1} = "
+                            | "pinv" -> "A^{+} = "
+                            | "P" -> "P = "
+                            | _ -> ""
                         else ""
                     let isJordan = step.Kind = StepKind.Diagonalize && (step.Reading = "J" || step.Reading = "J-approximate")
                     if isJordan then

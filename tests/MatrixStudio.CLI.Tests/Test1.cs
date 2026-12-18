@@ -243,6 +243,39 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task ProjectionMatrixAndExactLeastSquares()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            var b = Path.Combine(folder.FullName, "b.csv");
+            File.WriteAllText(a, "1,1\n1,1\n1,1\n");
+            File.WriteAllText(b, "1\n2\n4\n");
+            // The new operation, both modes; one output, so CSV works.
+            var exact = await Run("projection-matrix", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual(0, exact.Code, exact.Error);
+            Assert.AreEqual("'1/3,'1/3,'1/3", exact.Output.Split('\n')[0].Trim().Replace("\"", ""));
+            var floating = await Run("projection-matrix", "--input", a, "--format", "csv");
+            Assert.AreEqual(0, floating.Code, floating.Error);
+            Assert.StartsWith("0.333333333333333", floating.Output);
+            var pinv = await Run("pinv", "--input", a, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(0, pinv.Code, pinv.Error);
+            Assert.AreEqual("1/6 1/6 1/6", pinv.Output.Split('\n')[0].Trim());
+            // Exact least squares: four outputs, the minimum-norm solution first; no warning.
+            var least = await Run("least-squares", "--a", a, "--b", b, "--mode", "exact", "--format", "json");
+            Assert.AreEqual(0, least.Code, least.Error);
+            Assert.AreEqual("least-squares", least.Error.Trim());
+            using var report = JsonDocument.Parse(least.Output);
+            var outputs = report.RootElement.GetProperty("Outputs");
+            Assert.AreEqual("solution p e ‖e‖²", string.Join(" ", outputs.EnumerateArray().Select(o => o.GetProperty("Name").GetString())));
+            Assert.AreEqual("7/6", outputs[0].GetProperty("Cells")[0][0].GetString());
+            Assert.AreEqual("14/3", outputs[3].GetProperty("Cells")[0][0].GetString());
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactFormatOption()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");
