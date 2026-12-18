@@ -2,7 +2,7 @@
 
 ## v0.8.0
 
-Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。303 項測試（Core 209、CLI 27、GUI 67）全部通過。封裝與 MSI 驗收尚未執行，完成後補上。
+Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。303 項測試（Core 209、CLI 27、GUI 67）全部通過。
 
 - 相容性：`tests/Compare-Baseline.ps1` 以 v0.7.0 發布版 CLI 產生既有運算的 2,010 個輸出作為基準，再與 v0.8.0 比對：1,624 個逐位元組相同；其餘 386 個只有 LaTeX 的版本註解不同（加上 `-NormalizeVersion` 比對）。最小平方警告的變更不在基準內，另以測試涵蓋。
 - 新運算與精確模式的驗證方式：
@@ -20,6 +20,14 @@ Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。303 項測試（Co
 - GUI 以 `tests/MatrixStudio.GUI.Tests/Invoke-V080Smoke.ps1` 實機執行：新運算與精確模式、拒絕訊息與 32 × 32 上限、能否送回 A／B、第 6 版工作區、三語畫面與長根式的複製；另由人工試用，沒有發現問題。
 - 工作區相容性：以 v0.2.0～v0.7.0 發布版的 GUI 實際存出 13 個檔案（第 1～5 版都有），v0.8.0 全部正確開啟，第一個輸出與舊版相同，檔案不變。第 6 版檔案以 v0.7.0、v0.6.0、v0.2.0 開啟都顯示「Unsupported workspace data.」，A、B 與檔案不變，程式可繼續使用。
 - LaTeX：主機未安裝 TeX，範例由人工在 Overleaf 編譯並核對，數學正確。
+- 封裝：封裝腳本與 v0.7.0 相同。組合 Portable、CLI-only ZIP 與 MSI 由 tag v0.8.0 的 commit e556a26 建置，GUI 與 CLI 內嵌的 revision 都是這個 commit；MSI 的 ProductVersion 為 0.8.0，CLI `--version` 為 v0.8.0。發布後重新下載的附件與 `SHA256SUMS.txt` 相符。
+- 英文 MSI（GitHub Actions `windows-latest`，映像 win25-vs2026 20261213.340.1，工作流程 `MSI acceptance` 第 50272771473 次執行，80 項檢查全部通過）：下載草稿 Release 的附件並核對 SHA-256 與 `SHA256SUMS.txt`，以無介面方式依序執行：
+  - 從 v0.7.0 升級：在 D 槽自訂目錄安裝已發布的 v0.7.0 MSI，再執行 v0.8.0 MSI。保留原路徑，ProductCode 換成 v0.8.0、舊版註冊已移除，「應用程式」顯示 0.8.0，程式檔版本 0.8.0.0（建置 commit e556a26），開始功能表捷徑指向新版。安裝的 714 個檔案與組合 Portable 逐檔 SHA-256 相符。
+  - 降版：已安裝 0.8.0 時執行 0.7.0 MSI 被擋下（1603），0.8.0 維持不變。
+  - 解除安裝：移除檔案、HKLM 註冊、開始功能表與桌面捷徑，沒有殘留檔案。
+  - 全新安裝：不指定目錄，安裝到預設的 `C:\Program Files\Matrix Studio`，版本、捷徑與 714 個檔案的 SHA-256 都正確；再解除安裝一次，同樣沒有殘留。
+  - 預先放入的偏好設定與兩個工作區檔（其中一個由已發布的 v0.7.0 GUI 存出，第 5 版）在每一步之後 SHA-256 都不變。六份安裝日誌都沒有 1321／2911。MSI 未簽署。
+- 升級後開啟舊版工作區：上述 13 個舊版檔案另以 v0.8.0 組合 Portable 的 GUI 在本機開啟，內容都正確還原，計算結果與舊版相同，檔案不變。CI 沒有操作 GUI；安裝的檔案與這份 Portable 逐檔相同。
 
 ## v0.7.0
 
