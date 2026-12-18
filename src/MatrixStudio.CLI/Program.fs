@@ -296,7 +296,14 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                    if job.ValueKind <> JsonValueKind.Object then invalidArg "--batch" "Expected a JSON object."
                    let read key =
                        match job.TryGetProperty(key: string) with
-                       | true, value when value.ValueKind = JsonValueKind.String -> Path.GetFullPath(value.GetString(), directory)
+                       | true, value when value.ValueKind = JsonValueKind.String ->
+                           // An unpaired surrogate escape ("\ud800") is valid JSON but no text: bad file content, exit
+                           // code 3, instead of an unhandled exception (v0.8.0).
+                           let text =
+                               try value.GetString()
+                               with :? InvalidOperationException as error ->
+                                   raise (InvalidDataException($"The batch path for {key} is not valid Unicode text.", error))
+                           Path.GetFullPath(text, directory)
                        | true, _ -> invalidArg "--batch" $"Expected a path string for {key}."
                        | _ -> ""
                    yield read "a", read "b", read "output" |]

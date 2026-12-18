@@ -28,10 +28,6 @@ public static class LatexExport
         RepeatingDecimals = mode == ArithmeticMode.Exact && preferences.ExactDisplay == 1
     };
 
-    /// <summary>The selected output of a result (clamped like Ctrl+E), or null when there is nothing to copy.</summary>
-    public static ResultMatrix? Selected(CalculationResult? result, int selected) =>
-        result?.Outputs is { Length: > 0 } outputs ? outputs[Math.Clamp(selected, 0, outputs.Length - 1)] : null;
-
     /// <summary>The clipboard snippet for one result output.</summary>
     public static LatexText Snippet(ResultMatrix output, string operation, ArithmeticMode mode, LatexOptions options) =>
         Measure(LatexFormat.Output(output, operation, mode, options), output.Display, options);

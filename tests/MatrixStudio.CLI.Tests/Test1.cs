@@ -195,6 +195,54 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task BatchPathThatIsNotTextExitsWithCode3()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            // An unpaired surrogate escape is valid JSON, but no path (v0.8.0: was an unhandled exception).
+            var job = Path.Combine(folder.FullName, "batch.json");
+            File.WriteAllText(job, """[{"a":"\ud800.csv"}]""");
+            var run = await Run("transpose", "--batch", job);
+            Assert.AreEqual(3, run.Code, run.Error);
+            Assert.AreEqual("The batch path for a is not valid Unicode text.", run.Error.Trim());
+            Assert.DoesNotContain("Unhandled", run.Error);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task ExactQrAndVectors()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "1,1,0\n1,0,1\n0,1,1\n");
+            var qr = await Run("qr", "--input", a, "--mode", "exact", "--format", "json");
+            Assert.AreEqual(0, qr.Code, qr.Error);
+            using var report = JsonDocument.Parse(qr.Output);
+            var outputs = report.RootElement.GetProperty("Outputs");
+            Assert.AreEqual("Q R V ‖v‖²", string.Join(" ", outputs.EnumerateArray().Select(o => o.GetProperty("Name").GetString())));
+            Assert.AreEqual("√2/2", outputs[0].GetProperty("Cells")[0][0].GetString());
+            Assert.AreEqual("2√3/3", outputs[1].GetProperty("Cells")[2][2].GetString());
+            // A vector: one output, so CSV works; the length of (1, 2, 3) is √14, quoted with the leading ' of every
+            // cell that is not a plain decimal (as the v0.6.0 radicals).
+            File.WriteAllText(a, "1,2,3\n");
+            var length = await Run("length", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual(0, length.Code, length.Error);
+            Assert.AreEqual("\"'√14\"", length.Output.Trim());
+            var txt = await Run("length", "--input", a, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual("√14", txt.Output.Trim());
+            // angle stays floating point only, with the v0.7.0 message.
+            var angle = await Run("angle", "--a", a, "--b", a, "--mode", "exact");
+            Assert.AreEqual(4, angle.Code);
+            Assert.AreEqual("This operation is unavailable in exact mode.", angle.Error.Trim());
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactFormatOption()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

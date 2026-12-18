@@ -290,7 +290,7 @@ type MatrixFiles private () =
         not (step.Snapshot.Display.Length = 0
              && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize
                  || step.Kind = StepKind.MinimalExponent || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain
-                 || step.Kind = StepKind.SpectralTerm || step.Kind = StepKind.Congruence))
+                 || step.Kind = StepKind.SpectralTerm || step.Kind = StepKind.Congruence || step.Kind = StepKind.GramSchmidt))
 
     /// As ShowsSnapshot, for TXT and LaTeX reports: they leave out the matrices of a complex conjugate (v0.7.0).
     static member internal ReportsSnapshot(step: CalculationStep) =

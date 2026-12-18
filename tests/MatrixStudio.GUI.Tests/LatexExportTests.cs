@@ -71,16 +71,13 @@ public sealed class LatexExportTests
     {
         var lu = MatrixEngine.Calculate(new CalculationRequest { Operation = "lu", A = [["4", "1"], ["2", "3"]] });
         var options = LatexExport.Options(new Preferences(), ArithmeticMode.Float);
-        var second = LatexExport.Selected(lu, 1)!;
+        var second = lu.Outputs[1];
         var snippet = LatexExport.Snippet(second, "lu", ArithmeticMode.Float, options);
         Assert.Contains("L = \\begin{bmatrix}", snippet.Text);
         Assert.DoesNotContain("P = ", snippet.Text);
         Assert.DoesNotContain("U = ", snippet.Text);
         Assert.IsFalse(snippet.Shortened);
         Assert.IsFalse(snippet.LongEntries);
-        // Out of range is clamped as for Ctrl+E; no result or no outputs gives nothing to copy.
-        Assert.AreSame(lu.Outputs[^1], LatexExport.Selected(lu, 9));
-        Assert.IsNull(LatexExport.Selected(null, 0));
         // The .tex file holds only that output, as a complete document.
         var document = LatexExport.Document(second, "lu", ArithmeticMode.Float, options).Text;
         Assert.StartsWith("% Matrix Studio ", document);

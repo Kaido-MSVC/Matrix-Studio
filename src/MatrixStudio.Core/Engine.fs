@@ -16,7 +16,9 @@ type MatrixEngine private () =
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
     static let exact = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "transpose"; "inverse"; "determinant"; "rank"; "trace"; "hadamard"; "ref"; "rref"; "gaussian"; "gauss-jordan"; "solve"; "lu";
                      "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis";
-                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp" |]
+                     "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "cramer"; "char-poly"; "eigen"; "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp";
+                     // v0.8.0 stage 1: Gram–Schmidt, QR and the vectors (angle stays floating point: arccos is not exact).
+                     "qr"; "orthogonalize"; "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "cross"; "outer"; "length"; "normalize"; "project" |]
     // Operations without a floating-point mode (decision D12).
     static let exactOnly = [| "min-poly"; "jordan"; "power-formula" |]
     static let scalarOperations =
@@ -66,6 +68,9 @@ type MatrixEngine private () =
             elif Array.contains request.Operation Eigen.operations then Eigen.run request cancellationToken
             elif Array.contains request.Operation MatrixFunction.operations then MatrixFunction.run request cancellationToken
             elif Array.contains request.Operation QuadraticForm.operations then QuadraticForm.run request cancellationToken
+            // Only the exact mode: floating point stays in Numeric, unchanged (v0.8.0).
+            elif request.Mode = ArithmeticMode.Exact && Array.contains request.Operation Orthogonal.operations then
+                Orthogonal.exact request cancellationToken
             else
                 match request.Mode with
                 | ArithmeticMode.Exact -> Elimination.exact request cancellationToken

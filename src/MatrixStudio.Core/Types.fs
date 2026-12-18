@@ -147,6 +147,11 @@ type StepKind =
     /// (ΣGᵢ = I and Σ(λᵢGᵢ + Nᵢ) = A) or "formula" (Element "A^k" or "e^A", Terminal its terms). For a nilpotent A
     /// "power" (the snapshot A^Count) and "series" (e^A = I + A + … with A^Count = 0).
     | SpectralTerm = 17
+    /// Exact Gram–Schmidt (v0.8.0, qr and orthogonalize). Reading "vector" (vₖ = aⱼ − Σ cᵢvᵢ: Column j, FreeIndex k,
+    /// Terminal the cᵢ = (aⱼ·vᵢ)/‖vᵢ‖² of v₁ … vₖ₋₁, Value ‖vₖ‖²; the snapshot vₖ), "dependent" (aⱼ = Σ cᵢvᵢ, skipped:
+    /// Column j, Terminal the cᵢ; no snapshot), "normalize" (qₖ = vₖ/‖vₖ‖: Terminal the ‖vₖ‖; the snapshot Q) or "R"
+    /// (R = QᵀA; the snapshot R).
+    | GramSchmidt = 18
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

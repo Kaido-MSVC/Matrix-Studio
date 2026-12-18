@@ -17,6 +17,7 @@
     <Compile Include="Eigen.fs" />
     <Compile Include="MatrixFunction.fs" />
     <Compile Include="Quadratic.fs" />
+    <Compile Include="Orthogonal.fs" />
     <Compile Include="Engine.fs" />
     <Compile Include="FileStreams.fs" />
     <Compile Include="MatrixFiles.fs" />
