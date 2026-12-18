@@ -221,7 +221,7 @@ public sealed class V060Tests
                 Assert.AreEqual(version, WorkspaceViewModel.ReadWorkspace(path).Version);
                 File.WriteAllText(path, File.ReadAllText(path).Replace($"\"Version\": {version}", "\"Version\": 4"));
             }
-            File.WriteAllText(path, File.ReadAllText(path).Replace("\"Version\": 4", "\"Version\": 6"));
+            File.WriteAllText(path, File.ReadAllText(path).Replace("\"Version\": 4", "\"Version\": 7"));
             Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path));
         }
         finally { folder.Delete(true); }

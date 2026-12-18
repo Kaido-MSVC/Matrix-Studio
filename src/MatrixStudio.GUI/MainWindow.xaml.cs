@@ -561,12 +561,12 @@ public sealed partial class MainWindow : Window
         else if (operation is "solve" or "least-squares" && a.Rows != b.Rows)
             invalid = T("A and B must have the same row count.", "A 和 B 的列數必須相同。", "A と B の行数をそろえてください。");
         // Exact LU (v0.5.0) takes any m × n matrix; floating-point LU stays square.
-        else if ((operation is "inverse" or "power" or "eigen" or "char-poly" or "cholesky" or "trace" or "determinant" ||
+        else if ((operation is "inverse" or "power" or "eigen" or "char-poly" or "cholesky" or "ldlt" or "orth-diag" or "trace" or "determinant" ||
                   OperationText.NeedsV070(operation) || operation == "lu" && mode == ArithmeticMode.Float) && a.Rows != a.Columns)
             invalid = T("A must be square.", "A 必須為方陣。", "A は正方行列である必要があります。");
         else if (OperationText.Problem(operation, a.Rows, a.Columns, b.Rows, b.Columns, entryRow, entryColumn, expansionIndex, text) is { } problem)
             invalid = problem;
-        else if (OperationText.SizeProblem(operation, mode, a.Rows, text) is { } tooLarge)
+        else if (OperationText.SizeProblem(operation, mode, a.Rows, text, a.Columns) is { } tooLarge)
             invalid = tooLarge;
         else if (page == "vector" && operation != "orthogonalize" && !OperationText.IsNew(operation))
         {
@@ -578,7 +578,7 @@ public sealed partial class MainWindow : Window
             else if (useB && operation != "outer" && a.Rows * a.Columns != b.Rows * b.Columns)
                 invalid = T("Both vectors must have the same length.", "兩個向量長度必須相同。", "ベクトルの長さをそろえてください。");
         }
-        string explanation = operation switch
+        string explanation = OperationText.OrthogonalHint(operation, mode, text) ?? operation switch
         {
             "cholesky" => T("A must be symmetric positive definite. A = LLᵀ.", "A 須為對稱正定矩陣。A = LLᵀ。", "A には対称正定値行列を指定してください。A = LLᵀ。"),
             "lu" => "PA = LU",
@@ -777,7 +777,7 @@ public sealed partial class MainWindow : Window
             bool polynomial = MatrixFiles.IsPolynomialOutput(item);
             // An eigenspace Eₖ is named with its λ (the k-th cell of the output λ); v0.7.0: so are Gₖ, Nₖ, Xₖ and Yₖ.
             string name = eigenvalues ? T("Eigenvalues and Jordan blocks", "特徵值與 Jordan 區塊", "固有値とジョルダン細胞")
-                : OperationText.OutputTitle(item, resultOperation, text, OperationText.EigenvalueOf(result, item.Name, text));
+                : OperationText.OutputTitle(item, resultOperation, text, OperationText.EigenvalueOf(result, item.Name, text), outputMode);
             // A named scalar (rank, det(A), M[i,j], …) shows its name; a plain scalar result says "Scalar".
             var caption = StudioVisuals.Caption(scalarResult
                 ? item.Name == "result" ? T("Scalar", "純量", "スカラー") : name
@@ -984,10 +984,11 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result, request)));
     }
 
-    /// <summary>An output's name on the heatmap page; the v0.7.0 operations name theirs as the workspace does.</summary>
+    /// <summary>An output's name on the heatmap page; the operations and exact modes since v0.7.0 name theirs as the workspace does.</summary>
     private string OutputName(string name) =>
-        model.Result is { } result && model.History.Count > 0 && OperationText.NeedsV070(model.History[0].Operation)
-            ? OperationText.OutputName(name, model.History[0].Operation, text, OperationText.EigenvalueOf(result, name, text))
+        model.Result is { } result && model.History.Count > 0 && model.History[0] is { Operation: var code, Request.Mode: var exactness } &&
+        (OperationText.NeedsV070(code) || OperationText.NeedsV080(code, exactness))
+            ? OperationText.OutputName(name, code, text, OperationText.EigenvalueOf(result, name, text), exactness)
             : OperationText.OutputName(name, null, text);
 
     private static void CopyPlain(string value)
@@ -1641,7 +1642,7 @@ public sealed partial class MainWindow : Window
             mode == ArithmeticMode.Exact ? "exact" : "float", operation,
             new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps,
                 entryRow, entryColumn, expandAlongColumn, expansionIndex, integerBasis));
-        // Version 5 for a v0.7.0 operation, 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
+        // Version 6 for a v0.8.0 operation or exact mode, 5 for a v0.7.0 operation, 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
         // could calculate the content in this mode, so such workspaces still open there, and 2 when v0.3.0 is needed.
         var savedMode = mode;
         await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path,

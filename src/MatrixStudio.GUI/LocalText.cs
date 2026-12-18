@@ -73,6 +73,10 @@ internal sealed class LocalText(string language)
             "min-poly" => ("Minimal polynomial", "最小多項式", "最小多項式"),
             "jordan" => ("Jordan form", "Jordan 標準型", "ジョルダン標準形"),
             "power-formula" => ("Formula of Aᵏ", "Aᵏ 一般式", "Aᵏ の一般式"),
+            // v0.8.0: projection-matrix among the equations, the others among the decompositions.
+            "orth-diag" => ("Orthogonal diagonalization", "正交對角化", "直交対角化"),
+            "ldlt" => ("LDLᵀ decomposition", "LDLᵀ 分解", "LDLᵀ 分解"),
+            "projection-matrix" => ("Projection matrix", "投影矩陣", "射影行列"),
             "matrix-exp" => ("Matrix exponential eᴬ", "矩陣指數 eᴬ", "行列指数関数 eᴬ"),
             // v0.5.0: subspaces and bases (vector page), minors and cofactors (matrix page), Cramer's rule (equations).
             "subspaces" => ("Four fundamental subspaces", "四個基本子空間", "四つの基本部分空間"),

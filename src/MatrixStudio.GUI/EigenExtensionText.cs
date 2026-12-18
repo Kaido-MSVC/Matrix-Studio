@@ -181,10 +181,11 @@ internal static partial class OperationText
     private static string Minus(string? cell) => (cell ?? "").Replace('-', '−');
 
     /// <summary>The title of an output: the formula and the matrix of eᴬ share a name; otherwise as OutputName.</summary>
-    public static string OutputTitle(ResultMatrix item, string? operation, LocalText text, string? lambda = null) =>
+    public static string OutputTitle(ResultMatrix item, string? operation, LocalText text, string? lambda = null,
+        ArithmeticMode mode = ArithmeticMode.Float) =>
         MatrixFiles.IsFormulaOutput(item)
             ? text.Get($"Formula of {FunctionName(item.Name)}", $"{FunctionName(item.Name)} 的公式", $"{FunctionName(item.Name)} の式")
-            : OutputName(item.Name, operation, text, lambda);
+            : OutputName(item.Name, operation, text, lambda, mode);
 
     private static string? ExtensionName(string name, string? operation, string? lambda, LocalText text)
     {

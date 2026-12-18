@@ -209,7 +209,8 @@ module internal Orthogonal =
             let list = skipped |> Array.map (fun j -> string (j + 1)) |> String.concat ", "
             let noun = if skipped.Length = 1 then "Column" else "Columns"
             let verb, was = if skipped.Length = 1 then "depends", "was" else "depend", "were"
-            trace.Warn $"{noun} {list} {verb} on earlier columns and {was} skipped; Q has {r} columns."
+            let size = if r = 1 then "1 column" else $"{r} columns"
+            trace.Warn $"{noun} {list} {verb} on earlier columns and {was} skipped; Q has {size}."
         let outputs =
             [| yield surdOutput "Q" q
                if isQr then yield surdOutput "R" rFactor
