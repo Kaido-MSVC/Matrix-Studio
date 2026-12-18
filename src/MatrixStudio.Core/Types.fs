@@ -150,7 +150,8 @@ type StepKind =
     /// Exact Gram–Schmidt (v0.8.0, qr and orthogonalize). Reading "vector" (vₖ = aⱼ − Σ cᵢvᵢ: Column j, FreeIndex k,
     /// Terminal the cᵢ = (aⱼ·vᵢ)/‖vᵢ‖² of v₁ … vₖ₋₁, Value ‖vₖ‖²; the snapshot vₖ), "dependent" (aⱼ = Σ cᵢvᵢ, skipped:
     /// Column j, Terminal the cᵢ; no snapshot), "normalize" (qₖ = vₖ/‖vₖ‖: Terminal the ‖vₖ‖; the snapshot Q) or "R"
-    /// (R = QᵀA; the snapshot R).
+    /// (R = QᵀA; the snapshot R; Count 1 when a column was skipped, so R is in echelon form and its pivots, not rₖₖ,
+    /// are the ‖vₖ‖).
     | GramSchmidt = 18
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the

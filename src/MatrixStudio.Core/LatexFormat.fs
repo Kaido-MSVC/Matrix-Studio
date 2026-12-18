@@ -1125,7 +1125,11 @@ type LatexFormat private () =
             let bold letter i = $"\\mathbf{{{letter}}}_{{{index i}}}"
             let norm i = "\\lVert " + bold "v" i + " \\rVert"
             let coefficients () = if isNull step.Terminal then raise (ArgumentException("The step has no value.")) else step.Terminal
-            let equation left pieces = Formula (left + " = " + List.head pieces) :: (List.tail pieces |> List.map Formula)
+            // One formula for the whole sum: separate \( \) per term would add a space before each "−" (TeX still
+            // breaks inline math after a binary operator).
+            let equation left (pieces: string list) =
+                let rest = List.tail pieces |> List.map (fun piece -> if piece.StartsWith "{} " then piece.Substring 3 else piece)
+                [ Formula (String.Join(" ", left + " = " + List.head pieces :: rest)) ]
             match step.Reading with
             | "vector" ->
                 let c = coefficients ()
@@ -1143,6 +1147,10 @@ type LatexFormat private () =
                 let last = lengths.Length - 1
                 [ Formula "Q"; Words ":"; Formula "\\mathbf{q}_{k} = \\mathbf{v}_{k} / \\lVert \\mathbf{v}_{k} \\rVert"; Words "with" ]
                 @ [ for i, v in Array.indexed lengths -> Formula ($"{norm (i + 1)} = {cell v}" + (if i < last then "," else "")) ]
+            | "R" when step.Count = 1 ->
+                [ Formula "R = Q^{\\mathsf{T}} A"; Words ":"; Formula "r_{kj} = \\mathbf{q}_{k} \\cdot \\mathbf{a}_{j}"
+                  Words ", in echelon form: the first nonzero entry of row"; Formula "k"; Words "is"
+                  Formula "\\lVert \\mathbf{v}_{k} \\rVert > 0" ]
             | "R" ->
                 [ Formula "R = Q^{\\mathsf{T}} A"; Words ":"; Formula "r_{kj} = \\mathbf{q}_{k} \\cdot \\mathbf{a}_{j}"; Words ","
                   Formula "r_{kk} = \\lVert \\mathbf{v}_{k} \\rVert > 0" ]

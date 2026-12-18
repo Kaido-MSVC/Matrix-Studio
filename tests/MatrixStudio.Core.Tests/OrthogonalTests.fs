@@ -102,6 +102,10 @@ type OrthogonalTests() =
         for operation in [ "qr"; "orthogonalize" ] do
             let error = Assert.Throws<ArgumentException>(fun () -> calculate operation false "0 0;0 0" |> ignore)
             Assert.AreEqual("A has rank 0: there is no nonzero column to orthogonalize.", error.Message)
+            // Floating point is unchanged (compared with the v0.7.0 CLI): Householder of the zero matrix, no error.
+            let floating = MatrixEngine.Calculate(CalculationRequest(Operation = operation, A = parse "0 0;0 0"))
+            Assert.AreEqual(2, (output (if operation = "qr" then "Q" else "result") floating).Cells.Length)
+            Assert.IsEmpty(floating.Warnings)
 
     [<TestMethod>]
     member _.RadicalsAreSimplified() =
@@ -165,8 +169,18 @@ type OrthogonalTests() =
         let latex step = LatexFormat.Step(step, false)
         Assert.AreEqual(@"\mathbf{v}_{1} = \mathbf{a}_{1}\text{, } \lVert \mathbf{v}_{1} \rVert^{2} = 14", latex steps[0])
         Assert.AreEqual(@"\mathbf{a}_{2} = 2\mathbf{v}_{1}\text{: depends on earlier columns, skipped}", latex steps[1])
-        Assert.AreEqual(@"\mathbf{v}_{2} = \mathbf{a}_{3} {} - \frac{11}{14}\mathbf{v}_{1}\text{, } \lVert \mathbf{v}_{2} \rVert^{2} = \frac{75}{14}", latex steps[2])
+        // The sum is one formula: no extra space before "−" (Overleaf check of stage 1).
+        Assert.AreEqual(@"\mathbf{v}_{2} = \mathbf{a}_{3} - \frac{11}{14}\mathbf{v}_{1}\text{, } \lVert \mathbf{v}_{2} \rVert^{2} = \frac{75}{14}", latex steps[2])
+        Assert.AreEqual(@"\(\mathbf{v}_{2} = \mathbf{a}_{3} - \frac{11}{14}\mathbf{v}_{1}\), \(\lVert \mathbf{v}_{2} \rVert^{2} = \frac{75}{14}\)",
+                        LatexFormat.StepHeading(steps[2], false))
         StringAssert.Contains(latex steps[3], @"\lVert \mathbf{v}_{2} \rVert = \frac{5\sqrt{42}}{14}")
+        // A skipped column leaves R in echelon form: r22 = 0 here, the pivot of each row is the length.
+        Assert.AreEqual("R = QᵀA: rₖⱼ = qₖ · aⱼ, in echelon form: the first nonzero entry of row k is ‖vₖ‖ > 0", steps[4].Description)
+        Assert.AreEqual(@"R = Q^{\mathsf{T}} A\text{: } r_{kj} = \mathbf{q}_{k} \cdot \mathbf{a}_{j}\text{, in echelon form: the first nonzero entry of row } k \text{ is } \lVert \mathbf{v}_{k} \rVert > 0",
+                        latex steps[4])
+        let square = (calculate "qr" true "1 1 0;1 0 1;0 1 1").Steps |> Array.last
+        Assert.AreEqual("R = QᵀA: rₖⱼ = qₖ · aⱼ, rₖₖ = ‖vₖ‖ > 0", square.Description)
+        Assert.AreEqual(@"R = Q^{\mathsf{T}} A\text{: } r_{kj} = \mathbf{q}_{k} \cdot \mathbf{a}_{j}\text{, } r_{kk} = \lVert \mathbf{v}_{k} \rVert > 0", latex square)
         let options = LatexOptions()
         let report = LatexFormat.Report(request "qr" true (parse "1 2 3;2 4 1;3 6 2"), result, options, CancellationToken.None)
         StringAssert.Contains(report, @"\mathbf{v}_{2} = \begin{bmatrix}")

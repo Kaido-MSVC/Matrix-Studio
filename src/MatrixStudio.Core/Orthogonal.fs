@@ -197,8 +197,13 @@ module internal Orthogonal =
             trace.RecordDetail($"Q: qₖ = vₖ/‖vₖ‖ with {list}", Array2D.map Surd.format q, StepKind.GramSchmidt, 0, 0, null, 0,
                                { detail "normalize" with Terminal = norms })
             if isQr then
-                trace.RecordDetail("R = QᵀA: rₖⱼ = qₖ · aⱼ, rₖₖ = ‖vₖ‖ > 0", Array2D.map Surd.format rFactor, StepKind.GramSchmidt, 0, 0, null, 0,
-                                   detail "R")
+                // With a skipped column R is r × n in echelon form: rₖₖ is not the pivot, the first nonzero entry is.
+                let echelon = r < n
+                let text =
+                    if echelon then "R = QᵀA: rₖⱼ = qₖ · aⱼ, in echelon form: the first nonzero entry of row k is ‖vₖ‖ > 0"
+                    else "R = QᵀA: rₖⱼ = qₖ · aⱼ, rₖₖ = ‖vₖ‖ > 0"
+                trace.RecordDetail(text, Array2D.map Surd.format rFactor, StepKind.GramSchmidt, 0, 0, null, 0,
+                                   { detail "R" with Count = (if echelon then 1 else 0) })
         let skipped = [| 0 .. n - 1 |] |> Array.filter (fun j -> not (Array.contains j f.Kept))
         if skipped.Length > 0 then
             let list = skipped |> Array.map (fun j -> string (j + 1)) |> String.concat ", "
