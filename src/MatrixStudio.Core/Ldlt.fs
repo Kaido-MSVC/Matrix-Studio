@@ -39,8 +39,10 @@ module internal Ldlt =
         "A has no LDLᵀ factorization with symmetric row and column swaps: in every order, elimination reaches a zero pivot " +
         "with a nonzero entry below it. quadratic-form diagonalizes A by congruence (PᵀAP = D), adding rows where swaps are not enough."
 
+    /// The search stopped: it neither found an order nor showed that none exists, so A may still have one.
     let undecided =
-        $"No LDLᵀ factorization with symmetric row and column swaps was found within the search limit ({searchLimit} pivot sets). " +
+        $"The search for an order of the pivots stopped at its limit ({searchLimit} pivot sets) without deciding whether A has an " +
+        "LDLᵀ factorization with symmetric row and column swaps; it may still have one. " +
         "quadratic-form diagonalizes A by congruence (PᵀAP = D), adding rows where swaps are not enough."
 
     type private Order =
@@ -57,7 +59,10 @@ module internal Ldlt =
     /// So P = I whenever elimination without swaps works. s depends only on the set taken, not on the order, so a set
     /// that failed is not tried again. The first pivot met is not always right: in [[1,1,−1],[1,1,−2],[−1,−2,1]]
     /// pivot 1 leaves [[0,−1],[−1,0]], pivot 2 works.
-    let private pivotOrder (token: CancellationToken) (a: Rational[,]) =
+    /// The answer is fixed: the first order that these rules reach (nothing depends on hashing or timing), so the same
+    /// A always gives the same P. It is not always the lexicographically first order of all: trying the other blocks too
+    /// would multiply the work by every independent block. limit: the pivot sets tried before giving up.
+    let internal pivotOrderWithin (limit: int) (token: CancellationToken) (a: Rational[,]) =
         let n = a.GetLength 0
         let bit i = 1UL <<< i
         let failed = HashSet<uint64>()
@@ -87,7 +92,7 @@ module internal Ldlt =
                     | i :: rest ->
                         let set = taken ||| bit i
                         if failed.Contains set then next rest
-                        elif expanded >= searchLimit then Undecided
+                        elif expanded >= limit then Undecided
                         else
                             expanded <- expanded + 1
                             let t = Array2D.copy s
@@ -107,6 +112,8 @@ module internal Ldlt =
         | Found order -> Ok (Array.ofList order)
         | Impossible -> Error impossible
         | Undecided -> Error undecided
+
+    let private pivotOrder token a = pivotOrderWithin searchLimit token a
 
     /// The congruence of a matrix that needs no swap (PᵀAP after pivotOrder, or a positive-definite A), the
     /// "Eliminate" of QuadraticForm.diagonalize alone: Rᵣ ← Rᵣ − f·Rₖ, Cᵣ ← Cᵣ − f·Cₖ. A zero pivot is left where it
@@ -202,9 +209,10 @@ module internal Ldlt =
         let reason =
             match plus, minus, zero with
             | _, 0, _ -> $"A is positive semidefinite but singular ({inertia}). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia."
-            | 0, _, 0 -> $"A is negative definite ({inertia}). quadratic-form gives its inertia and standard form."
-            | 0, _, _ -> $"A is negative semidefinite ({inertia}). quadratic-form gives its inertia and standard form."
-            | _ -> $"A is indefinite ({inertia}). quadratic-form gives its inertia and standard form."
+            // −A is positive (semi)definite: its pivots never need a swap that does not work, so ldlt always succeeds.
+            | 0, _, 0 -> $"A is negative definite ({inertia}). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia and standard form."
+            | 0, _, _ -> $"A is negative semidefinite ({inertia}). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia and standard form."
+            | _ -> $"A is indefinite ({inertia}). ldlt factors it as PᵀAP = LDLᵀ when symmetric swaps are enough; quadratic-form gives its inertia and standard form."
         "Cholesky requires a symmetric positive-definite matrix: " + reason
 
     /// Exact cholesky up to 32 × 32: L (n × n, lower triangular, lₖₖ > 0) with A = LLᵀ; "L" as in floating point.

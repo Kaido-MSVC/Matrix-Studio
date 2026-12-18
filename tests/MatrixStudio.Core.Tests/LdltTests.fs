@@ -149,6 +149,23 @@ type LdltTests() =
         Assert.IsLessThan(10.0, watch.Elapsed.TotalSeconds)
 
     [<TestMethod>]
+    member _.SearchLimitAndFixedOrder() =
+        // Stopping at the limit decides nothing: its message does not say that no factorization exists.
+        let tricky = rational (parse "1 1 -1;1 1 -2;-1 -2 1")
+        let stopped = Ldlt.pivotOrderWithin 0 CancellationToken.None tricky
+        Assert.AreEqual(Error Ldlt.undecided, stopped)
+        StringAssert.Contains(Ldlt.undecided, "it may still have one")
+        Assert.DoesNotContain("has no LDLᵀ", Ldlt.undecided)
+        Assert.AreEqual(Ok [| 1; 2; 0 |], Ldlt.pivotOrderWithin 4096 CancellationToken.None tricky)
+        // One pivot set is enough here (2, then 3 and 1 follow without a choice); the impossible case still says so.
+        Assert.AreEqual(Error Ldlt.impossible, Ldlt.pivotOrderWithin 4096 CancellationToken.None (rational (parse "0 1 1;1 0 1;1 1 0")))
+        // The same input gives the same P every time, and the first order of the rules: candidates in index order.
+        let a = "0 1 2 0;1 0 3 1;2 3 1 1;0 1 1 2"
+        let first = rows "P" (exact "ldlt" a false)
+        for _ in 1 .. 5 do Assert.AreEqual(first, rows "P" (exact "ldlt" a false))
+        factors a (exact "ldlt" a false)
+
+    [<TestMethod>]
     member _.SearchAgreesWithEveryOrder() =
         // Small symmetric matrices with many zeros: the search succeeds exactly when some order works (all n! tried).
         let random = Random(20261218)
@@ -172,12 +189,16 @@ type LdltTests() =
     member _.CholeskyRefuses() =
         let head = "Cholesky requires a symmetric positive-definite matrix: "
         Assert.AreEqual(head + "A is not symmetric.", fails "cholesky" "2 1;0 2")
-        Assert.AreEqual(head + "A is indefinite (n₊ = 1, n₋ = 1, n₀ = 0). quadratic-form gives its inertia and standard form.", fails "cholesky" "1 2;2 1")
+        Assert.AreEqual(head + "A is indefinite (n₊ = 1, n₋ = 1, n₀ = 0). ldlt factors it as PᵀAP = LDLᵀ when symmetric swaps are enough; quadratic-form gives its inertia and standard form.", fails "cholesky" "1 2;2 1")
         Assert.AreEqual(head + "A is positive semidefinite but singular (n₊ = 1, n₋ = 0, n₀ = 1). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia.",
                         fails "cholesky" "1 1;1 1")
-        Assert.AreEqual(head + "A is negative definite (n₊ = 0, n₋ = 2, n₀ = 0). quadratic-form gives its inertia and standard form.", fails "cholesky" "-2 1;1 -2")
-        Assert.AreEqual(head + "A is negative semidefinite (n₊ = 0, n₋ = 1, n₀ = 1). quadratic-form gives its inertia and standard form.", fails "cholesky" "-1 0;0 0")
+        Assert.AreEqual(head + "A is negative definite (n₊ = 0, n₋ = 2, n₀ = 0). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia and standard form.", fails "cholesky" "-2 1;1 -2")
+        Assert.AreEqual(head + "A is negative semidefinite (n₊ = 0, n₋ = 1, n₀ = 1). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia and standard form.", fails "cholesky" "-1 0;0 0")
         Assert.AreEqual(head + "A is positive semidefinite but singular (n₊ = 0, n₋ = 0, n₀ = 2). ldlt factors it as PᵀAP = LDLᵀ; quadratic-form gives its inertia.", fails "cholesky" "0 0;0 0")
+        // What the messages promise: ldlt factors these (stage 3 review: [[1,2,0],[2,1,0],[0,0,3]]).
+        for a in [ "1 2 0;2 1 0;0 0 3"; "1 2;2 1"; "-2 1;1 -2"; "-1 0;0 0"; "1 1;1 1"; "0 0;0 0"; "0 1;1 1" ] do
+            StringAssert.Contains(fails "cholesky" a, "ldlt factors it", a)
+            factors a (exact "ldlt" a false)
         // A zero first pivot: indefinite, though swaps would help LDLᵀ.
         StringAssert.StartsWith(fails "cholesky" "0 1;1 1", head + "A is indefinite")
         Assert.AreEqual("A square matrix is required.", fails "cholesky" "1 2")
