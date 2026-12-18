@@ -122,7 +122,7 @@ module internal Orthogonal =
         orthogonal && product
 
     /// The output of cells; reusable (can be sent to A or B) only without a radical, as the v0.6.0 eigenvectors.
-    let private surdOutput name (cells: Surd[,]) =
+    let surdOutput name (cells: Surd[,]) =
         let text = Array2D.map Surd.format cells |> Limits.jagged
         let rational = seq { for i in 0 .. cells.GetLength 0 - 1 do for j in 0 .. cells.GetLength 1 - 1 -> Surd.isRational cells[i,j] } |> Seq.forall id
         ResultMatrix(name, text, text, rational)
@@ -132,7 +132,7 @@ module internal Orthogonal =
         Limits.output name field.Format field.Pretty cells
 
     /// The Field of the step snapshots: they are written as text already (rational V, or Q and R with radicals).
-    let private textField: Field<string> =
+    let textField: Field<string> =
         let fail _ _ = raise (InvalidOperationException("Internal check failed: arithmetic on step text."))
         let text: string -> string = id
         { Zero = "0"; One = "1"; Add = fail; Subtract = fail; Multiply = fail; Divide = fail

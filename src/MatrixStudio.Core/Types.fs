@@ -162,6 +162,10 @@ type StepKind =
     /// of A; Pivots the pivot columns, Count the rank), "C" (Pivots), "F", "inverse-C" ((CᵀC)⁻¹), "inverse-F"
     /// ((FFᵀ)⁻¹), "pinv" (A⁺) or "P" (the projection); Count of "pinv" and "P" is the rank (0: A = 0).
     | FullRank = 20
+    /// ldlt and exact Cholesky (v0.8.0); the eliminations between are StepKind.Congruence "eliminate". Reading "order"
+    /// (the snapshot PᵀAP; Pivots the rows of A in their new order), "L" (the snapshot L of ldlt; Count 1 when P ≠ I),
+    /// "unit" (the snapshot M of A = MDMᵀ) or "cholesky" (the snapshot L = M√D; Terminal the √dₖ).
+    | SymmetricFactor = 21
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

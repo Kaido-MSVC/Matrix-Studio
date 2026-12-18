@@ -276,6 +276,43 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task LdltAndExactCholesky()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var swap = Path.Combine(folder.FullName, "swap.csv");
+            var two = Path.Combine(folder.FullName, "two.csv");
+            var hyperbolic = Path.Combine(folder.FullName, "hyperbolic.csv");
+            File.WriteAllText(swap, "0,1,2\n1,0,3\n2,3,1\n");
+            File.WriteAllText(two, "2,1\n1,2\n");
+            File.WriteAllText(hyperbolic, "0,1\n1,0\n");
+            var ldlt = await Run("ldlt", "--input", swap, "--mode", "exact", "--format", "json");
+            Assert.AreEqual(0, ldlt.Code, ldlt.Error);
+            using (var report = JsonDocument.Parse(ldlt.Output))
+            {
+                var outputs = report.RootElement.GetProperty("Outputs");
+                Assert.AreEqual("P L D", string.Join(" ", outputs.EnumerateArray().Select(o => o.GetProperty("Name").GetString())));
+                Assert.AreEqual("-11/4", outputs[2].GetProperty("Cells")[2][2].GetString());
+            }
+            // No floating-point mode; no factorization: the calculation error code with the message.
+            var floating = await Run("ldlt", "--input", swap, "--format", "txt");
+            Assert.AreEqual(4, floating.Code);
+            StringAssert.Contains(floating.Error, "This operation requires exact mode.");
+            var none = await Run("ldlt", "--input", hyperbolic, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(4, none.Code);
+            StringAssert.Contains(none.Error, "quadratic-form");
+            var cholesky = await Run("cholesky", "--input", two, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(0, cholesky.Code, cholesky.Error);
+            Assert.AreEqual("√2 0\n√2/2 √6/2", cholesky.Output.Replace("\r", "").Trim());
+            var refused = await Run("cholesky", "--input", hyperbolic, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(4, refused.Code);
+            StringAssert.Contains(refused.Error, "A is indefinite (n₊ = 1, n₋ = 1, n₀ = 0)");
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactFormatOption()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

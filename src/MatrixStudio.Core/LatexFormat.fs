@@ -542,10 +542,10 @@ type LatexFormat private () =
               group |> Array.map (fun item -> $"{label item.Name} = \\overline{{{label item.ConjugateOf}}}") |> String.concat ", \\quad " ]
 
     /// The operations whose documents shrink wide matrices (LatexFit). Older ones stay as they were.
-    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp"; "projection-matrix" |], StringComparer.Ordinal)
+    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp"; "projection-matrix"; "ldlt" |], StringComparer.Ordinal)
     /// The v0.8.0 exact modes of older operations: fitted and stretched in exact mode only, so their floating-point
     /// documents stay as they were.
-    static let fittedExact = Collections.Generic.HashSet<string>(Array.append Orthogonal.operations LeastSquares.operations, StringComparer.Ordinal)
+    static let fittedExact = Collections.Generic.HashSet<string>(Array.concat [ Orthogonal.operations; LeastSquares.operations; [| "cholesky" |] ], StringComparer.Ordinal)
     static let isFitted operation mode = fitted.Contains operation || (mode = ArithmeticMode.Exact && fittedExact.Contains operation)
 
     /// A display, and whether it needs graphicx. named: what to write instead when the body is too wide even for the
@@ -762,7 +762,8 @@ type LatexFormat private () =
         | StepKind.SpectralTerm
         | StepKind.GramSchmidt
         | StepKind.LeastSquares
-        | StepKind.FullRank -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.FullRank
+        | StepKind.SymmetricFactor -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -785,7 +786,8 @@ type LatexFormat private () =
         | StepKind.SpectralTerm
         | StepKind.GramSchmidt
         | StepKind.LeastSquares
-        | StepKind.FullRank -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.FullRank
+        | StepKind.SymmetricFactor -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -1197,6 +1199,23 @@ type LatexFormat private () =
             | "P" when step.Count = 0 -> [ Formula "A = 0"; Words ", so"; Formula "P = 0" ]
             | "P" -> [ Formula "P = C (C^{\\mathsf{T}} C)^{-1} C^{\\mathsf{T}}"; Words ", the projection onto"; Formula "C(A)" ]
             | _ -> unknown ()
+        | StepKind.SymmetricFactor ->
+            match step.Reading with
+            | "order" ->
+                [ Formula "P^{\\mathsf{T}} A P"; Words ": the rows and columns of"; Formula "A"; Words "in the order"; Formula (numbers step.Pivots)
+                  Words ", so that no zero pivot has a nonzero entry below it" ]
+            | "L" ->
+                let equation = if step.Count = 1 then "P^{\\mathsf{T}} A P = L D L^{\\mathsf{T}}" else "A = L D L^{\\mathsf{T}}"
+                [ Formula "L"; Words ": unit lower triangular,"; Formula "l_{rk}"; Words "the multiples of the steps above;"; Formula equation ]
+            | "unit" ->
+                [ Formula "M"; Words ": unit lower triangular,"; Formula "m_{rk}"; Words "the multiples of the steps above;"
+                  Formula "A = M D M^{\\mathsf{T}}"; Words ", all"; Formula "d_k > 0" ]
+            | "cholesky" ->
+                let roots = if isNull step.Terminal || step.Terminal.Length = 0 then raise (ArgumentException("The step has no value.")) else step.Terminal
+                let last = roots.Length - 1
+                let list = [ for k, v in Array.indexed roots -> Formula ("\\sqrt{" + indexed "d" (k + 1) + "} = " + cell v + (if k < last then "," else "")) ]
+                [ Formula "L = M \\sqrt{D}"; Words ": column"; Formula "k"; Words "of"; Formula "M"; Words "times"; Formula "\\sqrt{d_k}"; Words ";" ] @ list
+            | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -1292,7 +1311,7 @@ type LatexFormat private () =
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
                 | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain
-                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank ->
+                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if not (isNull kinds) then display (rankTable step kinds)
@@ -1317,6 +1336,12 @@ type LatexFormat private () =
                             | "inverse-F" -> "(F F^{\\mathsf{T}})^{-1} = "
                             | "pinv" -> "A^{+} = "
                             | "P" -> "P = "
+                            | _ -> ""
+                        elif step.Kind = StepKind.SymmetricFactor then
+                            match step.Reading with
+                            | "order" -> "P^{\\mathsf{T}} A P = "
+                            | "L" | "cholesky" -> "L = "
+                            | "unit" -> "M = "
                             | _ -> ""
                         else ""
                     let isJordan = step.Kind = StepKind.Diagonalize && (step.Reading = "J" || step.Reading = "J-approximate")

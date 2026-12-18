@@ -10,7 +10,7 @@ type MatrixEngine private () =
                      "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
-    static let decompositions = [| "lu"; "qr"; "cholesky"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly"; "jordan"; "power-formula" |]
+    static let decompositions = [| "lu"; "qr"; "cholesky"; "ldlt"; "quadratic-form"; "svd"; "eigen"; "char-poly"; "min-poly"; "jordan"; "power-formula" |]
     static let equations = [| "solve"; "gaussian"; "gauss-jordan"; "ref"; "rref"; "least-squares"; "projection-matrix"; "cramer" |]
     static let binary = [| "add"; "subtract"; "multiply"; "hadamard"; "kronecker"; "solve"; "least-squares"; "vector-add"; "vector-subtract"; "dot"; "outer"; "cross"; "angle"; "project";
                       "span"; "coordinates"; "change-of-basis"; "cramer" |]
@@ -20,9 +20,11 @@ type MatrixEngine private () =
                      // v0.8.0 stage 1: Gram–Schmidt, QR and the vectors (angle stays floating point: arccos is not exact).
                      "qr"; "orthogonalize"; "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "cross"; "outer"; "length"; "normalize"; "project";
                      // v0.8.0 stage 2: rational results (decision D6: 64 × 64).
-                     "least-squares"; "pinv"; "projection-matrix" |]
+                     "least-squares"; "pinv"; "projection-matrix";
+                     // v0.8.0 stage 3 (ldlt only exact, 64 × 64; exact Cholesky 32 × 32).
+                     "ldlt"; "cholesky" |]
     // Operations without a floating-point mode (decision D12).
-    static let exactOnly = [| "min-poly"; "jordan"; "power-formula" |]
+    static let exactOnly = [| "min-poly"; "jordan"; "power-formula"; "ldlt" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]
@@ -77,6 +79,9 @@ type MatrixEngine private () =
             elif request.Operation = "projection-matrix" then LeastSquares.run request cancellationToken
             elif request.Mode = ArithmeticMode.Exact && Array.contains request.Operation LeastSquares.operations then
                 LeastSquares.exact request cancellationToken
+            // ldlt has only the exact mode; floating-point Cholesky stays in Numeric.
+            elif request.Mode = ArithmeticMode.Exact && Array.contains request.Operation Ldlt.operations then
+                Ldlt.exact request cancellationToken
             else
                 match request.Mode with
                 | ArithmeticMode.Exact -> Elimination.exact request cancellationToken
