@@ -458,7 +458,7 @@ module internal Eigen =
         | RadicalValue q -> q.D.Sign > 0
 
     let private fromApproximations = "Whether every eigenvalue is real was decided from approximations."
-    let private unresolvedValues = "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors."
+    let unresolvedValues = "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors."
     let missingRoots = "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out."
 
     /// Whether every eigenvalue of x is real; a warning is added when only the approximations could tell.

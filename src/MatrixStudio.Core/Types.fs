@@ -170,7 +170,9 @@ type StepKind =
     /// (Gram–Schmidt in an eigenspace: Space "E{i}", FreeIndex k, Pivots the earlier vᵢ of the eigenspace, Terminal
     /// their coefficients (bₖ·vᵢ)/‖vᵢ‖²; the snapshot vₖ), "normalize" (the snapshot Q; Terminal the ‖vₖ‖²), "V" (the
     /// snapshot V, not normalized; Terminal the ‖vₖ‖²), "D" (the snapshot D; Count 1 with V: AV = VD) or "axes" (no
-    /// snapshot; Terminal the eigenvalues, q = Σ λₖyₖ²).
+    /// snapshot; Terminal the eigenvalues, q = Σ λₖyₖ²) or "unsplit" (level 3, no snapshot: the FreeIndex-th unsplit factor
+    /// has no rational root; Value its coefficients, Element and Minor |c₀| and cₙ, Terminal r, q(r), q(−r) for each
+    /// candidate r, Count 1 when it has degree 3).
     | OrthogonalDiagonal = 22
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the

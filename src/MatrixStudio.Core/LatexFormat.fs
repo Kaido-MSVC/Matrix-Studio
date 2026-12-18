@@ -1251,6 +1251,26 @@ type LatexFormat private () =
                 [ Formula "D"; Words ": the eigenvalues in the same order;"
                   Formula "V^{\\mathsf{T}} V = \\operatorname{diag}(\\lVert \\mathbf{v}_{k} \\rVert^{2})"; Words "and"; Formula "AV = VD" ]
             | "D" -> [ Formula "D"; Words ": the eigenvalues in the same order;"; Formula "Q^{\\mathsf{T}} A Q = D"; Words ", so"; Formula "A = Q D Q^{\\mathsf{T}}" ]
+            | "unsplit" ->
+                let name = $"q_{{{index step.FreeIndex}}}"
+                let head =
+                    [ Formula $"{name}(\\lambda) = {polynomial step.Value}"; Words ": no rational root; candidates"; Formula "\\pm p/q"
+                      Words "with"; Formula $"p \\mid {cell step.Element}"; Words "and"; Formula $"q \\mid {cell step.Minor}" ]
+                let rs = if isNull step.Terminal then [||] else step.Terminal |> Array.chunkBySize 3
+                let listed =
+                    if rs.Length = 0 then [ Words ": too many to list, none is a root." ]
+                    else
+                        [ Words ":"; Formula (rs |> Array.map (fun r -> "\\pm " + cell r[0]) |> String.concat ", "); Words ";" ]
+                        @ [ for i, r in Array.indexed rs ->
+                                Formula ($"{name}({cell r[0]}) = {cell r[1]}, \\ {name}(-{cell r[0]}) = {cell r[2]}" + (if i < rs.Length - 1 then "," else ".")) ]
+                let degree = step.Value.Split(' ').Length - 1
+                let reason =
+                    if step.Count = 1 then
+                        [ Words "Degree 3 without a rational root: irreducible,"; Words "so its roots are neither rational nor of the form"; Formula "a + b\\sqrt{d}" ]
+                    else
+                        [ Words $"Degree {degree}: no rational root and no quadratic factor was found,"
+                          Words "so its roots are left as decimal approximations." ]
+                head @ listed @ reason
             | "axes" ->
                 let pieces = [ for k, c in Array.indexed (values ()) do if c <> "0" then yield term false c (indexed "y" (k + 1) + "^{2}") ]
                 let sum =

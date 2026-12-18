@@ -118,12 +118,27 @@ type OrthDiagTests() =
         // Level 3: an irreducible cubic, no exact eigenvalue: λ≈ only.
         let cubic = exact "0 1 0;1 0 1;0 1 1" false
         Assert.AreEqual("λ≈", names cubic)
-        Assert.AreEqual(OrthDiag.noExactQ, cubic.Warnings[0])
-        Assert.IsFalse(cubic.Warnings |> Array.exists (fun w -> w.StartsWith "P and D"))
+        // One warning: eigen's own on the approximations is merged into it.
+        Assert.AreEqual(OrthDiag.noExactQ, String.concat "|" cubic.Warnings)
+        Assert.IsLessThanOrEqualTo(200, OrthDiag.noExactQ.Length)
+        // Steps: why the cubic has no exact roots (the rational root candidates), no eigenvector steps.
+        let steps = (exact "0 1 0;1 0 1;0 1 1" true).Steps
+        let unsplit = steps |> Array.find (fun s -> s.Reading = "unsplit")
+        Assert.AreEqual("q1(λ) = λ^3-λ^2-2λ+1: no rational root; candidates ±p/q with p | 1 and q | 1: ±1; q1(1) = -1, q1(-1) = 1. "
+                        + "Degree 3 without a rational root: irreducible, so its roots are neither rational nor a + b√d.", unsplit.Description)
+        Assert.AreEqual(@"q_{1}(\lambda) = \lambda^{3} - \lambda^{2} - 2\lambda + 1\text{: no rational root; candidates } \pm p/q \text{ with } p \mid 1 \text{ and } q \mid 1\text{: } \pm 1\text{; } q_{1}(1) = -1, \ q_{1}(-1) = 1. \text{ Degree 3 without a rational root: irreducible, } \text{ so its roots are neither rational nor of the form } a + b\sqrt{d}",
+                        LatexFormat.Step(unsplit, false))
         // Level 3 with an exact eigenvalue too: λ and alg for it.
         let mixed = exact "0 1 0 0;1 0 1 0;0 1 1 0;0 0 0 5" false
         Assert.AreEqual("λ alg λ≈", names mixed)
         Assert.AreEqual("5", rows "λ" mixed)
+        // The eigenvalue 5 has an eigenspace, but level 3 gives eigenvalues only: no eigenspace steps either.
+        let steps = (exact "0 1 0 0;1 0 1 0;0 1 1 0;0 0 0 5" true).Steps
+        Assert.IsFalse(steps |> Array.exists (fun s -> s.Kind = StepKind.ReadBasis || s.Description.StartsWith "E1"))
+        Assert.AreEqual("unsplit", steps[steps.Length - 1].Reading)
+        // 8λ³ − 12λ² − 4λ + 3: p | 3 and q | 8.
+        let fractional = (exact "0 1/2 0;1/2 0 1/2;0 1/2 3/2" true).Steps |> Array.find (fun s -> s.Reading = "unsplit")
+        StringAssert.Contains(fractional.Description, "p | 3 and q | 8: ±1/8, ±1/4, ±3/8, ±1/2, ±3/4, ±1, ±3/2, ±3;")
         // Both warnings fit LaTeX as plain text.
         for warning in [ OrthDiag.notNormalized; OrthDiag.noExactQ ] do
             let request = CalculationRequest(Operation = "orth-diag", Mode = ArithmeticMode.Exact, A = parse "1 1;1 0")
@@ -172,9 +187,12 @@ type OrthDiagTests() =
                 Assert.AreEqual(fd[j][j], ed[j][j], 1e-9, a)
                 let sign = if Seq.sum (seq { for i in 0 .. eq.Length - 1 -> eq[i][j] * fq[i][j] }) < 0.0 then -1.0 else 1.0
                 for i in 0 .. eq.Length - 1 do Assert.AreEqual(fq[i][j], sign * eq[i][j], 1e-9, $"{a} [{i},{j}]")
-        // Floating point: largest first, each column's first clearly nonzero entry positive.
+        // Floating point: largest first, each column's first clearly nonzero entry positive; entries below the sign
+        // rule's threshold shown as 0 (−1.4E-17 before).
         let f = floating "2 1 0;1 2 1;0 1 2"
         Assert.StartsWith("3.41421356", (output "D" f).Cells[0][0])
+        Assert.AreEqual("0", (output "Q" f).Cells[1][1])
+        Assert.AreEqual("0", (output "Q" f).Display[1][1])
         for j in 0 .. 2 do
             Assert.IsGreaterThan(0.0, (numbers (output "Q" f).Cells |> Array.map (fun row -> row[j]) |> Array.find (fun x -> abs x > 1e-8)))
 

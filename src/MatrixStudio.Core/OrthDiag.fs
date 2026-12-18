@@ -39,8 +39,69 @@ module internal OrthDiag =
     /// Level 2 and 3 warnings (plain text: LaTeX writes them as they are).
     let notNormalized =
         "Q has no exact form: normalizing some columns would need nested radicals or two radicals in one entry. V is shown instead: orthogonal columns, not normalized."
+    /// Level 3: one warning in place of eigen's own on the approximations (Eigen.unresolvedValues).
     let noExactQ =
-        "Q has no exact form: some eigenvalues are roots of a factor of degree 3 or more. Floating-point mode gives Q and D."
+        "Q has no exact form: some eigenvalues are roots of a factor of degree 3 or more and are shown only as decimal approximations. Floating-point mode gives Q and D."
+
+    // ---- Level 3: why a factor has no exact roots ----
+
+    /// The divisors of |x|, when |x| ≤ 10⁶.
+    let private divisors (x: BigInteger) =
+        let x = BigInteger.Abs x
+        if x > BigInteger 1000000 then None
+        else
+            let n = int x
+            Some [ for d in 1 .. n do if n % d = 0 then yield d ]
+
+    /// The candidates p/q > 0 of the rational root theorem for an integer polynomial (p | c₀, q | cₙ), at most 8 and
+    /// in increasing order; None when there are more or the coefficients are too large to list them.
+    let private candidates (constant: BigInteger) (leading: BigInteger) =
+        match divisors constant, divisors leading with
+        | Some ps, Some qs ->
+            let values =
+                [ for p in ps do for q in qs -> Rational.Create(BigInteger p, BigInteger q) ]
+                |> List.distinctBy string |> List.sortBy Radical.toDouble
+            if values.Length <= 8 then Some values else None
+        | _ -> None
+
+    let private evaluate (p: Rational[]) (x: Rational) = p |> Array.fold (fun acc c -> Rational.Add(Rational.Multiply(acc, x), c)) Rational.Zero
+
+    /// The step for the k-th unsplit factor (monic, highest power first): no rational root (the candidates ±p/q of the
+    /// integer polynomial, each value nonzero), and why its roots have no exact form. Value: the coefficient list;
+    /// Element, Minor: |c₀| and cₙ; Terminal: r, q(r), q(−r) for each candidate (empty when not listed); Count 1:
+    /// degree 3, so irreducible.
+    let private unsplitStep (trace: Trace<string>) k (u: Eigen.Unresolved) =
+        let lcm = u.Factor |> Array.fold (fun l c -> l / BigInteger.GreatestCommonDivisor(l, c.Denominator) * c.Denominator) BigInteger.One
+        let integers = u.Factor |> Array.map (fun c -> c.Numerator * (lcm / c.Denominator))
+        let g = integers |> Array.fold (fun g c -> BigInteger.GreatestCommonDivisor(g, c)) BigInteger.Zero
+        let integers = integers |> Array.map (fun c -> c / g)
+        let constant, leading = BigInteger.Abs integers[integers.Length - 1], integers[0]
+        let name = $"q{k}"
+        let found = candidates constant leading
+        let terminal =
+            match found with
+            | Some values ->
+                [| for r in values do
+                     let plus, minus = evaluate u.Factor r, evaluate u.Factor (Rational.Subtract(Rational.Zero, r))
+                     assertion (not plus.IsZero && not minus.IsZero) "an unsplit factor has no rational root"
+                     yield! [| string r; string plus; string minus |] |]
+            | None -> [||]
+        let listed =
+            if terminal.Length = 0 then "too many to list, none is a root"
+            else
+                let rs = terminal |> Array.chunkBySize 3
+                let list = rs |> Array.map (fun r -> "±" + r[0]) |> String.concat ", "
+                let values = rs |> Array.map (fun r -> $"{name}({r[0]}) = {r[1]}, {name}(-{r[0]}) = {r[2]}") |> String.concat ", "
+                $"{list}; {values}"
+        let degree = u.Factor.Length - 1
+        let reason =
+            if u.Irreducible then "Degree 3 without a rational root: irreducible, so its roots are neither rational nor a + b√d."
+            else $"Degree {degree}: no rational root and no quadratic factor was found, so its roots are left as decimal approximations."
+        trace.RecordDetail($"{name}(λ) = {EigenSteps.polynomialText u.Factor}: no rational root; candidates ±p/q with p | {constant} and q | {leading}: {listed}. {reason}",
+                           Array2D.zeroCreate 0 0, StepKind.OrthogonalDiagonal, 0, 0, null, 0,
+                           { StepDetail.Empty with Reading = "unsplit"; FreeIndex = k; Value = EigenSteps.coefficientsText u.Factor
+                                                   Element = string constant; Minor = string leading; Terminal = terminal
+                                                   Count = (if u.Irreducible then 1 else 0) })
 
     // ---- Exact square roots and cells ----
 
@@ -264,7 +325,7 @@ module internal OrthDiag =
         assertion result.Diagonalizable "a symmetric matrix is diagonalizable"
         let spectrum, spaces = result.Spectrum, result.Spaces
         // Eigen's own: P and D belong to eigen.
-        let warnings = ResizeArray<string>(result.Warnings |> Array.filter (fun w -> not (w.StartsWith "P and D are not shown")))
+        let warnings = ResizeArray<string>(result.Warnings |> Array.filter (fun w -> not (w.StartsWith "P and D are not shown") && w <> Eigen.unresolvedValues))
         let outputs = ResizeArray<ResultMatrix>()
         let tail = EigenSteps.textTrace (request.ShowSteps && n * n <= EigenSteps.cellLimit) token
         let detail reading = { StepDetail.Empty with Reading = reading }
@@ -283,6 +344,7 @@ module internal OrthDiag =
                 let column (texts: string[]) = texts |> Array.map (fun t -> [| t |])
                 outputs.Add(ResultMatrix("λ≈", column cells, column shown, false))
             if spectrum.Unresolved |> Array.exists (fun u -> u.Roots.Length <> u.Factor.Length - 1) then warnings.Add Eigen.missingRoots
+            if tail.CanRecord then spectrum.Unresolved |> Array.iteri (fun k u -> unsplitStep tail (k + 1) u)
         else
             let columns = orthogonalColumns token spaces
             assertion (columns.Length = n) "V is n × n"
@@ -354,8 +416,11 @@ module internal OrthDiag =
                 let factors = EigenSteps.textTrace true token
                 let roots, quadratics, unsplit = Eigen.factorLists spectrum
                 EigenSteps.factorization factors spectrum.Polynomial roots quadratics unsplit
-                EigenSteps.assemble (Array.append head.Steps factors.Steps) result.SpaceSteps tail.Steps
-                                    (Seq.concat [ warnings :> seq<string>; head.Warnings; factors.Warnings; result.StepWarnings; tail.Warnings ])
+                // Level 3 gives the eigenvalues only: no eigenspace steps.
+                let level3 = spectrum.Unresolved.Length > 0
+                let spaceSteps, spaceWarnings = if level3 then [||], [||] else result.SpaceSteps, result.StepWarnings
+                EigenSteps.assemble (Array.append head.Steps factors.Steps) spaceSteps tail.Steps
+                                    (Seq.concat [ warnings :> seq<string>; head.Warnings; factors.Warnings; spaceWarnings; tail.Warnings ])
         CalculationResult(outputs.ToArray(), steps, "", Nullable(), allWarnings)
 
     // ---- Floating point ----
@@ -402,7 +467,13 @@ module internal OrthDiag =
         let display = Limits.display request.Precision
         let d = Array2D.init n n (fun i j -> if i = j then values[i] * scale else 0.0)
         let reported = if Double.IsFinite residual then Nullable(residual) else Nullable()
-        CalculationResult([| Limits.output "Q" format display (q.ToArray()); Limits.output "D" format display d |], [||], "", reported, warnings)
+        // Shown: an entry within 1e-8 of the column's largest, below the sign rule's threshold, as 0 (v0.8.0).
+        let shown = q.ToArray()
+        for c in 0 .. n - 1 do
+            let largest = q.Column(c).AbsoluteMaximum()
+            for i in 0 .. n - 1 do
+                if abs shown[i,c] <= 1e-8 * largest then shown[i,c] <- 0.0
+        CalculationResult([| Limits.output "Q" format display shown; Limits.output "D" format display d |], [||], "", reported, warnings)
 
     let run (request: CalculationRequest) (token: CancellationToken) =
         match request.Mode with
