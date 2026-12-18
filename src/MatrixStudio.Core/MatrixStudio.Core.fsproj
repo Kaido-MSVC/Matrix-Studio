@@ -21,6 +21,7 @@
     <Compile Include="LeastSquares.fs" />
     <Compile Include="Ldlt.fs" />
     <Compile Include="OrthDiag.fs" />
+    <Compile Include="Svd.fs" />
     <Compile Include="Engine.fs" />
     <Compile Include="FileStreams.fs" />
     <Compile Include="MatrixFiles.fs" />

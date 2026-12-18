@@ -24,7 +24,9 @@ type MatrixEngine private () =
                      // v0.8.0 stage 3 (ldlt only exact, 64 × 64; exact Cholesky 32 × 32).
                      "ldlt"; "cholesky";
                      // v0.8.0 stage 4 (32 × 32, as exact eigen).
-                     "orth-diag" |]
+                     "orth-diag";
+                     // v0.8.0 stage 5 (32 per axis; floating point stays in Numeric).
+                     "svd" |]
     // Operations without a floating-point mode (decision D12).
     static let exactOnly = [| "min-poly"; "jordan"; "power-formula"; "ldlt" |]
     static let scalarOperations =
@@ -80,6 +82,7 @@ type MatrixEngine private () =
             // projection-matrix in both modes; least-squares and pinv only exact (floating point stays in Numeric).
             elif request.Operation = "projection-matrix" then LeastSquares.run request cancellationToken
             elif request.Operation = "orth-diag" then OrthDiag.run request cancellationToken
+            elif request.Mode = ArithmeticMode.Exact && request.Operation = "svd" then ExactSvd.exact request cancellationToken
             elif request.Mode = ArithmeticMode.Exact && Array.contains request.Operation LeastSquares.operations then
                 LeastSquares.exact request cancellationToken
             // ldlt has only the exact mode; floating-point Cholesky stays in Numeric.

@@ -116,7 +116,10 @@ type LatexFormat private () =
                // v0.8.0 exact least squares: the projection of b, the error and its squared length.
                "p", ("p", Some "p = A x: projection of b onto C(A), ")
                "e", ("e", Some "e = b - p: error, ")
-               "‖e‖²", ("\\lVert e \\rVert^{2}", Some "\\lVert e \\rVert^2: squared length of each column of e, ") ]
+               "‖e‖²", ("\\lVert e \\rVert^{2}", Some "\\lVert e \\rVert^2: squared length of each column of e, ")
+               // v0.8.0 exact SVD when σ² are not all rational.
+               "σ²", ("\\sigma^{2}", Some "\\sigma^2: squared singular values (eigenvalues of A^T A), ")
+               "σ²≈", ("\\tilde{\\sigma}^{2}", Some "\\tilde{\\sigma}^2: approximate squared singular values, ") ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
@@ -545,7 +548,7 @@ type LatexFormat private () =
     static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp"; "projection-matrix"; "ldlt"; "orth-diag" |], StringComparer.Ordinal)
     /// The v0.8.0 exact modes of older operations: fitted and stretched in exact mode only, so their floating-point
     /// documents stay as they were.
-    static let fittedExact = Collections.Generic.HashSet<string>(Array.concat [ Orthogonal.operations; LeastSquares.operations; [| "cholesky" |] ], StringComparer.Ordinal)
+    static let fittedExact = Collections.Generic.HashSet<string>(Array.concat [ Orthogonal.operations; LeastSquares.operations; [| "cholesky"; "svd" |] ], StringComparer.Ordinal)
     static let isFitted operation mode = fitted.Contains operation || (mode = ArithmeticMode.Exact && fittedExact.Contains operation)
 
     /// A display, and whether it needs graphicx. named: what to write instead when the body is too wide even for the
@@ -612,7 +615,12 @@ type LatexFormat private () =
                "λ", "\\lambda"
                "k ≥", "k \\geq"
                "0^0 = 1", "0^{0} = 1"
-               "Aᵀ(b − Ax) = 0", "A^{\\mathsf{T}}(b - Ax) = 0" ]
+               "Aᵀ(b − Ax) = 0", "A^{\\mathsf{T}}(b - Ax) = 0"
+               // v0.8.0 exact SVD.
+               "σ²", "\\sigma^{2}"
+               "AᵀA", "A^{\\mathsf{T}} A"
+               "Σ", "\\Sigma"
+               "Vᵀ", "V^{\\mathsf{T}}" ]
     /// One of the formulas above, the longer ones first.
     static let warningFormula =
         let alternatives = warningFormulas.Keys |> Seq.sortByDescending _.Length |> Seq.map Regex.Escape |> String.concat "|"
@@ -764,7 +772,8 @@ type LatexFormat private () =
         | StepKind.LeastSquares
         | StepKind.FullRank
         | StepKind.SymmetricFactor
-        | StepKind.OrthogonalDiagonal -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.OrthogonalDiagonal
+        | StepKind.SingularValue -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -789,7 +798,8 @@ type LatexFormat private () =
         | StepKind.LeastSquares
         | StepKind.FullRank
         | StepKind.SymmetricFactor
-        | StepKind.OrthogonalDiagonal -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.OrthogonalDiagonal
+        | StepKind.SingularValue -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -1218,6 +1228,36 @@ type LatexFormat private () =
                 let list = [ for k, v in Array.indexed roots -> Formula ("\\sqrt{" + indexed "d" (k + 1) + "} = " + cell v + (if k < last then "," else "")) ]
                 [ Formula "L = M \\sqrt{D}"; Words ": column"; Formula "k"; Words "of"; Formula "M"; Words "times"; Formula "\\sqrt{d_k}"; Words ";" ] @ list
             | _ -> unknown ()
+        | StepKind.SingularValue ->
+            let texts () = if isNull step.Terminal || step.Terminal.Length = 0 then raise (ArgumentException("The step has no value.")) else step.Terminal
+            let gram = "A^{\\mathsf{T}} A"
+            let squares letter first =
+                let ls = texts ()
+                [ for k, l in Array.indexed ls ->
+                      Formula ($"\\lVert \\mathbf{{{letter}}}_{{{index (first + k)}}} \\rVert^{{2}} = " + cell l + (if k < ls.Length - 1 then "," else "")) ]
+            match step.Reading with
+            | "gram" -> [ Formula gram; Words ": its eigenvalues are the"; Formula "\\sigma_{k}^{2}" ]
+            | "characteristic" -> [ Formula ($"p(\\lambda) = \\det(\\lambda I - {gram}) = " + polynomial step.Value) ]
+            | "space" ->
+                let i = index step.FreeIndex
+                [ Formula (space ()); Words ": a basis of"; Formula $"N({gram} - \\lambda_{{{i}}} I)"; Words ","; Formula $"\\lambda_{{{i}}} = {cell step.Value}" ]
+            | "V" -> [ Formula "V"; Words ": the columns"; Formula "\\mathbf{v}_{k} / \\lVert \\mathbf{v}_{k} \\rVert"; Words ";" ] @ squares "v" 1
+            | "sigma" ->
+                let ss = texts ()
+                [ Formula "\\sigma_{k} = \\sqrt{\\lambda_{k}}"; Words ":" ]
+                @ [ for k, t in Array.indexed ss -> Formula ($"\\sigma_{{{index (k + 1)}}} = {cell t}" + (if k < ss.Length - 1 then "," else "")) ]
+            | "U" ->
+                let range = if step.Count = 1 then "k = 1" else $"k = 1, \\ldots, {index step.Count}"
+                [ Formula "\\mathbf{u}_{k} = A \\mathbf{v}_{k} / \\sigma_{k}"; Words ","; Formula range ]
+            | "left-null" ->
+                [ Formula "N(A^{\\mathsf{T}})"; Words ": a basis from the RREF of"; Formula "A^{\\mathsf{T}}"; Words ", for columns"
+                  Formula (index step.FreeIndex); Words "to"; Formula (index step.Count); Words "of"; Formula "U" ]
+            | "complete" ->
+                [ Formula "U"; Words ": columns"; Formula (index step.FreeIndex); Words "to"; Formula (index step.Count); Words "from"
+                  Formula "N(A^{\\mathsf{T}})"; Words ", Gram-Schmidt, normalized;" ] @ squares "w" step.FreeIndex
+            | "Sigma" -> [ Formula "\\Sigma"; Words ": the"; Formula "\\sigma_{k}"; Words "on the diagonal;"; Formula "A = U \\Sigma V^{\\mathsf{T}}" ]
+            | "sigma2" -> [ Formula "\\sigma_{k}^{2}"; Words ": the eigenvalues of"; Formula gram; Words ", from the largest" ]
+            | _ -> unknown ()
         | StepKind.OrthogonalDiagonal ->
             let values () = if isNull step.Terminal || step.Terminal.Length = 0 then raise (ArgumentException("The step has no value.")) else step.Terminal
             let vector k = $"\\mathbf{{v}}_{{{index k}}}"
@@ -1374,7 +1414,7 @@ type LatexFormat private () =
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
                 | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain
-                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor | StepKind.OrthogonalDiagonal ->
+                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor | StepKind.OrthogonalDiagonal | StepKind.SingularValue ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if not (isNull kinds) then display (rankTable step kinds)
@@ -1399,6 +1439,14 @@ type LatexFormat private () =
                             | "inverse-F" -> "(F F^{\\mathsf{T}})^{-1} = "
                             | "pinv" -> "A^{+} = "
                             | "P" -> "P = "
+                            | _ -> ""
+                        elif step.Kind = StepKind.SingularValue then
+                            match step.Reading with
+                            | "gram" -> "A^{\\mathsf{T}} A = "
+                            | "V" -> "V = "
+                            | "complete" -> "U = "
+                            | "Sigma" -> "\\Sigma = "
+                            | "sigma2" -> "\\sigma^{2} = "
                             | _ -> ""
                         elif step.Kind = StepKind.OrthogonalDiagonal then
                             match step.Reading with

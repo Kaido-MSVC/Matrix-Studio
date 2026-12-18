@@ -28,9 +28,9 @@ module internal OrthDiag =
     /// The most rows of exact orth-diag (decision D6: eigenvalues and radicals), as exact eigen.
     let order = 32
 
-    let private assertion holds what = if not holds then raise (InvalidOperationException($"Internal check failed: {what}."))
+    let assertion holds what = if not holds then raise (InvalidOperationException($"Internal check failed: {what}."))
 
-    let private same (a: Rational) (b: Rational) = a.Numerator = b.Numerator && a.Denominator = b.Denominator
+    let same (a: Rational) (b: Rational) = a.Numerator = b.Numerator && a.Denominator = b.Denominator
     let private ofInteger (n: BigInteger) = Rational.Create(n, BigInteger.One)
 
     let notSymmetric =
@@ -70,7 +70,7 @@ module internal OrthDiag =
     /// integer polynomial, each value nonzero), and why its roots have no exact form. Value: the coefficient list;
     /// Element, Minor: |c₀| and cₙ; Terminal: r, q(r), q(−r) for each candidate (empty when not listed); Count 1:
     /// degree 3, so irreducible.
-    let private unsplitStep (trace: Trace<string>) k (u: Eigen.Unresolved) =
+    let unsplitStep (trace: Trace<string>) k (u: Eigen.Unresolved) =
         let lcm = u.Factor |> Array.fold (fun l c -> l / BigInteger.GreatestCommonDivisor(l, c.Denominator) * c.Denominator) BigInteger.One
         let integers = u.Factor |> Array.map (fun c -> c.Numerator * (lcm / c.Denominator))
         let g = integers |> Array.fold (fun g c -> BigInteger.GreatestCommonDivisor(g, c)) BigInteger.Zero
@@ -145,13 +145,13 @@ module internal OrthDiag =
         |> List.map (fun c -> if Radical.sign c.A c.B d < 0 then Radical.subtract (Radical.ofRational d Rational.Zero) c else c)
         |> List.tryFind (fun c -> Radical.isZero (Radical.subtract (Radical.multiply c c) x))
 
-    let private cellText (c: AxisCell) =
+    let cellText (c: AxisCell) =
         if c.D.IsOne then Surd.format ({ C = c.R; M = c.M }: Surd)
         else Radical.format (Radical.create c.D c.R c.S)
 
-    let private isRationalCell (c: AxisCell) = (c.D.IsOne || c.S.IsZero) && (c.M.IsOne || c.R.IsZero)
+    let isRationalCell (c: AxisCell) = (c.D.IsOne || c.S.IsZero) && (c.M.IsOne || c.R.IsZero)
 
-    let private ofValue (value: Eigen.Eigenvalue) =
+    let ofValue (value: Eigen.Eigenvalue) =
         match value with
         | Eigen.RationalValue r -> { R = r; S = Rational.Zero; D = BigInteger.One; M = BigInteger.One }
         | Eigen.RadicalValue q -> { R = q.A; S = q.B; D = q.D; M = BigInteger.One }
@@ -169,7 +169,7 @@ module internal OrthDiag =
               yield m, Rational.Multiply(c.S, ofInteger g) ]
 
     /// sum += x·y, kept as one rational per square-free radicand.
-    let private accumulate (sum: Dictionary<BigInteger, Rational>) (x: AxisCell) (y: AxisCell) =
+    let accumulate (sum: Dictionary<BigInteger, Rational>) (x: AxisCell) (y: AxisCell) =
         for m1, c1 in terms x do
             for m2, c2 in terms y do
                 let g, m = rootProduct m1 m2
@@ -180,16 +180,16 @@ module internal OrthDiag =
 
     /// Whether a sum equals a cell. Square roots of different square-free integers are linearly independent over ℚ,
     /// so the sums are equal exactly when the rational of every radicand is.
-    let private equals (sum: Dictionary<BigInteger, Rational>) (expected: AxisCell) =
+    let equals (sum: Dictionary<BigInteger, Rational>) (expected: AxisCell) =
         let target = Dictionary<BigInteger, Rational>()
         accumulate target expected { R = Rational.One; S = Rational.Zero; D = BigInteger.One; M = BigInteger.One }
         let value (d: Dictionary<BigInteger, Rational>) m = match d.TryGetValue m with | true, v -> v | _ -> Rational.Zero
         Seq.append sum.Keys target.Keys |> Seq.forall (fun m -> same (value sum m) (value target m))
 
-    let private zero = { R = Rational.Zero; S = Rational.Zero; D = BigInteger.One; M = BigInteger.One }
+    let zero = { R = Rational.Zero; S = Rational.Zero; D = BigInteger.One; M = BigInteger.One }
 
     /// Whether XᵀY = E (columns as cells), entry by entry.
-    let private isProduct (token: CancellationToken) (x: AxisCell[][]) (y: AxisCell[][]) (expected: int -> int -> AxisCell) =
+    let isProduct (token: CancellationToken) (x: AxisCell[][]) (y: AxisCell[][]) (expected: int -> int -> AxisCell) =
         seq { for i in 0 .. x.Length - 1 do
                   token.ThrowIfCancellationRequested()
                   for j in 0 .. y.Length - 1 ->
@@ -239,11 +239,11 @@ module internal OrthDiag =
 
     /// One column of V: its eigenvalue, eigenspace (1-based), vₖ, ‖vₖ‖², the coefficients on the earlier vᵢ of
     /// its eigenspace (global 0-based indices) and bₖ, the column of P it came from.
-    type private Column =
+    type Column =
         { Value: Eigen.Eigenvalue; Space: int; V: AxisCell[]; Length: AxisCell; Coefficients: string[]; Minus: string[]; Earlier: int[]; B: string[] }
 
     /// The columns of V, eigenspace by eigenspace in the order of λ.
-    let private orthogonalColumns (token: CancellationToken) (spaces: (Eigen.Eigenvalue * int * Eigen.Basis)[]) =
+    let orthogonalColumns (token: CancellationToken) (spaces: (Eigen.Eigenvalue * int * Eigen.Basis)[]) =
         let result = ResizeArray<Column>()
         spaces |> Array.iteri (fun s (value, algebraic, basis) ->
             let first = result.Count
@@ -277,7 +277,7 @@ module internal OrthDiag =
         result.ToArray()
 
     /// qₖ = vₖ/‖vₖ‖ when it has an exact form here (level 1), else None.
-    let private normalize (column: Column) =
+    let normalize (column: Column) =
         let l = column.Length
         if l.D.IsOne then
             // √m times a rational vector: 1/√s = (k/p)√m.
@@ -309,9 +309,24 @@ module internal OrthDiag =
                     else yield false, $"({cell}){names[i]}" ]
         first + (terms |> List.map (fun (negative, t) -> (if negative then " − " else " + ") + t) |> String.concat "")
 
-    let private jagged (cells: string[,]) = Limits.jagged cells
+    let jagged (cells: string[,]) = Limits.jagged cells
 
-    let private textOutput name (cells: string[,]) reusable = ResultMatrix(name, jagged cells, jagged cells, reusable)
+    let textOutput name (cells: string[,]) reusable = ResultMatrix(name, jagged cells, jagged cells, reusable)
+
+    /// The steps P (the bₖ as columns) and, for each column after the first of its eigenspace, its Gram–Schmidt.
+    let recordColumns (tail: Trace<string>) (columns: Column[]) =
+        let n = columns[0].B.Length
+        let detail reading = { StepDetail.Empty with Reading = reading }
+        let p = Array2D.init n columns.Length (fun i j -> columns[j].B[i])
+        tail.RecordDetail("P: the eigenvectors bₖ as columns, in the order of λ", p, StepKind.OrthogonalDiagonal, 0, 0, null, 0, detail "P")
+        columns |> Array.iteri (fun k c ->
+            if c.Earlier.Length > 0 then
+                let names = c.Earlier |> Array.map (fun i -> $"v{i + 1}")
+                let equation = combination $"b{k + 1}" c.Minus names
+                tail.RecordDetail($"E{c.Space}: v{k + 1} = {equation}", Array2D.init n 1 (fun i _ -> cellText c.V[i]), StepKind.OrthogonalDiagonal,
+                                  0, 0, null, 0,
+                                  { detail "vector" with Space = $"E{c.Space}"; FreeIndex = k + 1; Pivots = c.Earlier |> Array.map (fun i -> i + 1)
+                                                         Terminal = c.Coefficients }))
 
     // ---- Exact ----
 
@@ -356,17 +371,7 @@ module internal OrthDiag =
             let rationalValues = diagonal |> Array.forall isRationalCell
             let normalized = columns |> Array.map normalize
             let matrix (cs: AxisCell[][]) = Array2D.init n n (fun i j -> cellText (cs[j][i]))
-            if tail.CanRecord then
-                let p = Array2D.init n n (fun i j -> columns[j].B[i])
-                tail.RecordDetail("P: the eigenvectors bₖ as columns, in the order of λ", p, StepKind.OrthogonalDiagonal, 0, 0, null, 0, detail "P")
-                columns |> Array.iteri (fun k c ->
-                    if c.Earlier.Length > 0 then
-                        let names = c.Earlier |> Array.map (fun i -> $"v{i + 1}")
-                        let equation = combination $"b{k + 1}" c.Minus names
-                        tail.RecordDetail($"E{c.Space}: v{k + 1} = {equation}", Array2D.init n 1 (fun i _ -> cellText c.V[i]), StepKind.OrthogonalDiagonal,
-                                          0, 0, null, 0,
-                                          { detail "vector" with Space = $"E{c.Space}"; FreeIndex = k + 1; Pivots = c.Earlier |> Array.map (fun i -> i + 1)
-                                                                 Terminal = c.Coefficients }))
+            if tail.CanRecord then recordColumns tail columns
             let list = lengths |> Array.mapi (fun k t -> $"‖v{k + 1}‖² = {t}") |> String.concat ", "
             if normalized |> Array.forall Option.isSome then
                 // Level 1: Q and D; QᵀQ = I and QᵀAQ = D, exactly.

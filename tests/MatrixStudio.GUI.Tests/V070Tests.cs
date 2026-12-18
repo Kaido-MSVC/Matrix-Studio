@@ -59,9 +59,10 @@ public sealed class V070Tests
             foreach (var language in new[] { En, Zh, Ja }) Assert.AreNotEqual(operation, language.Operation(operation));
         }
         Assert.IsNull(OperationText.SizeProblem("matrix-exp", ArithmeticMode.Float, 1000, Zh));
-        // The operations that need floating point keep their text.
-        Assert.AreEqual("此運算須使用浮點數模式。", OperationText.ModeProblem("svd", ArithmeticMode.Exact, Zh));
-        Assert.IsNull(OperationText.ModeProblem("svd", ArithmeticMode.Float, Zh));
+        // The operations that need floating point keep their text (svd has an exact mode since v0.8.0; angle stays).
+        Assert.AreEqual("此運算須使用浮點數模式。", OperationText.ModeProblem("angle", ArithmeticMode.Exact, Zh));
+        Assert.IsNull(OperationText.ModeProblem("angle", ArithmeticMode.Float, Zh));
+        Assert.IsNull(OperationText.ModeProblem("svd", ArithmeticMode.Exact, Zh));
         Assert.AreEqual("A = PJP⁻¹，J 為上 Jordan 區塊。", OperationText.Hint("jordan", Zh));
         Assert.IsNull(OperationText.Hint("lu", Zh));
         Assert.IsTrue(OperationText.ShowsIntegerBasis("jordan", ArithmeticMode.Exact));

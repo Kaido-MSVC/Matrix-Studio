@@ -349,6 +349,33 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task ExactSvd()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            var quadratic = Path.Combine(folder.FullName, "quadratic.csv");
+            File.WriteAllText(a, "3,0\n4,5\n");
+            File.WriteAllText(quadratic, "1,1\n0,1\n");
+            var exact = await Run("svd", "--input", a, "--mode", "exact", "--format", "json");
+            Assert.AreEqual(0, exact.Code, exact.Error);
+            using (var report = JsonDocument.Parse(exact.Output))
+            {
+                var outputs = report.RootElement.GetProperty("Outputs");
+                Assert.AreEqual("U Σ Vᵀ", string.Join(" ", outputs.EnumerateArray().Select(o => o.GetProperty("Name").GetString())));
+                Assert.AreEqual("3√5", outputs[1].GetProperty("Cells")[0][0].GetString());
+            }
+            // σ² only: the warning on standard error.
+            var squares = await Run("svd", "--input", quadratic, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(0, squares.Code, squares.Error);
+            StringAssert.Contains(squares.Error, "Warning: Some σ² (the eigenvalues of AᵀA) are not rational");
+            StringAssert.Contains(squares.Output, "(3+√5)/2");
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactFormatOption()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

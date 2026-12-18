@@ -174,6 +174,13 @@ type StepKind =
     /// has no rational root; Value its coefficients, Element and Minor |c₀| and cₙ, Terminal r, q(r), q(−r) for each
     /// candidate r, Count 1 when it has degree 3).
     | OrthogonalDiagonal = 22
+    /// v0.8.0 exact SVD (Svd.fs). Reading "gram" (the snapshot AᵀA), "characteristic" (no snapshot; Value the
+    /// coefficients of p(λ) = det(λI − AᵀA)), "space" (the snapshot a basis of E{i}; FreeIndex i, Value λᵢ), "V" (the
+    /// snapshot V; Terminal the ‖vₖ‖²), "sigma" (no snapshot; Terminal the σₖ, Count the rank r), "U" (the snapshot
+    /// u₁ … uᵣ; Count r), "left-null" (the snapshot a basis of N(Aᵀ); FreeIndex r + 1, Count m), "complete" (the
+    /// snapshot U; FreeIndex r + 1, Count m, Terminal the ‖wₖ‖²), "Sigma" (the snapshot Σ) or "sigma2" (the snapshot
+    /// σ², when not all are rational).
+    | SingularValue = 23
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.
