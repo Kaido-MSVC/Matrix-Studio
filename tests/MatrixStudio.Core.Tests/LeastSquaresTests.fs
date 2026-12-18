@@ -181,11 +181,20 @@ type LeastSquaresTests() =
         Assert.AreEqual(2, line.Steps[1].SplitColumn)
         Assert.AreEqual("e = b − p, ‖e‖² = 3/2; Aᵀe = 0", line.Steps[7].Description)
         let deficient = this.Exact("least-squares", "1 1;1 1;1 1", "1;2;4", true)
-        Assert.AreEqual("minimum-norm", deficient.Steps[deficient.Steps.Length - 3].Reading)
+        // x₀, then N, then x̂ (stage 2 review): three steps before p and e.
+        let count = deficient.Steps.Length
+        Assert.AreEqual("particular null-space minimum-norm projection error",
+                        deficient.Steps[count - 5 ..] |> Array.map (fun s -> s.Reading) |> String.concat " ")
+        Assert.AreEqual("AᵀA is singular: x₀, the solution with x2 set to 0", deficient.Steps[count - 5].Description)
+        Assert.AreEqual("0", deficient.Steps[count - 5].Snapshot.Cells[1][0])
+        Assert.AreEqual("-1;1", deficient.Steps[count - 4].Snapshot.Cells |> Array.map (String.concat " ") |> String.concat ";")
+        Assert.AreEqual("7/6;7/6", deficient.Steps[count - 3].Snapshot.Cells |> Array.map (String.concat " ") |> String.concat ";")
         let latex step = LatexFormat.Step(step, false)
         Assert.AreEqual(@"\text{Normal equations } A^{\mathsf{T}} A x = A^{\mathsf{T}} b\text{: } \left[ A^{\mathsf{T}} A \mid A^{\mathsf{T}} b \right]", latex line.Steps[0])
         Assert.AreEqual(@"e = b - p\text{, } \lVert e \rVert^{2} = \frac{3}{2}\text{; } A^{\mathsf{T}} e = 0", latex line.Steps[7])
-        StringAssert.Contains(latex deficient.Steps[deficient.Steps.Length - 3], @"\text{ with the free variable } x_2 \text{ set to 0, then the part in }")
+        Assert.AreEqual(@"A^{\mathsf{T}} A \text{ is singular: } x_0\text{, the solution with the free variable } x_2 \text{ set to 0}", latex deficient.Steps[count - 5])
+        Assert.AreEqual(@"N\text{: a basis of } N(A) = N(A^{\mathsf{T}} A)\text{, one column for each free variable}", latex deficient.Steps[count - 4])
+        Assert.AreEqual(@"\hat{x} = x_0 - N (N^{\mathsf{T}} N)^{-1} N^{\mathsf{T}} x_0\text{, the solution orthogonal to } N(A)", latex deficient.Steps[count - 3])
         let pinv = this.Exact("pinv", "1 1;1 1;1 1", steps = true)
         Assert.AreEqual("rref | C | F | inverse-C | inverse-F | pinv", steps pinv)
         Assert.AreEqual(@"A^{+} = F^{\mathsf{T}} (F F^{\mathsf{T}})^{-1} (C^{\mathsf{T}} C)^{-1} C^{\mathsf{T}}", latex pinv.Steps[5])
@@ -194,7 +203,8 @@ type LeastSquaresTests() =
         Assert.AreEqual("rref | pinv", steps zero)
         Assert.AreEqual(@"A = 0\text{, so } A^{+} = 0", latex zero.Steps[1])
         let projection = this.Exact("projection-matrix", "1 0;1 1;1 2", steps = true)
-        Assert.AreEqual("rref | C | F | inverse-C | P", steps projection)
+        // No F: P = C(CᵀC)⁻¹Cᵀ does not use it (stage 2 review); pinv keeps it.
+        Assert.AreEqual("rref | C | inverse-C | P", steps projection)
         let options = LatexOptions()
         let report (operation, a, b, result) =
             let request = CalculationRequest(Operation = operation, Mode = ArithmeticMode.Exact, A = parse a, B = parse b, ShowSteps = true)

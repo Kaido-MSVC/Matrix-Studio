@@ -1169,11 +1169,14 @@ type LatexFormat private () =
             | "normal" ->
                 [ Words "Normal equations"; Formula "A^{\\mathsf{T}} A x = A^{\\mathsf{T}} b"; Words ":"
                   Formula "\\left[ A^{\\mathsf{T}} A \\mid A^{\\mathsf{T}} b \\right]" ]
-            | "minimum-norm" ->
+            | "particular" ->
                 [ Formula "A^{\\mathsf{T}} A"; Words "is singular:"; Formula "x_0"
-                  Words (if step.FreeColumns.Length = 1 then "with the free variable" else "with the free variables")
-                  Formula (step.FreeColumns |> Array.map (indexed "x") |> String.concat ", "); Words "set to 0, then the part in"
-                  Formula "N(A)"; Words "removed:"; Formula "\\hat{x} = x_0 - N (N^{\\mathsf{T}} N)^{-1} N^{\\mathsf{T}} x_0" ]
+                  Words (if step.FreeColumns.Length = 1 then ", the solution with the free variable" else ", the solution with the free variables")
+                  Formula (step.FreeColumns |> Array.map (indexed "x") |> String.concat ", "); Words "set to 0" ]
+            | "null-space" ->
+                [ Formula "N"; Words ": a basis of"; Formula "N(A) = N(A^{\\mathsf{T}} A)"; Words ", one column for each free variable" ]
+            | "minimum-norm" ->
+                [ Formula "\\hat{x} = x_0 - N (N^{\\mathsf{T}} N)^{-1} N^{\\mathsf{T}} x_0"; Words ", the solution orthogonal to"; Formula "N(A)" ]
             | "projection" -> [ Formula "p = A \\hat{x}"; Words ", the projection of"; Formula "b"; Words "onto"; Formula "C(A)" ]
             | "error" ->
                 let lengths = if isNull step.Terminal || step.Terminal.Length = 0 then raise (ArgumentException("The step has no value.")) else step.Terminal
@@ -1301,6 +1304,8 @@ type LatexFormat private () =
                         elif step.Kind = StepKind.GramSchmidt && step.Reading = "vector" && step.FreeIndex >= 1 then $"\\mathbf{{v}}_{{{step.FreeIndex}}} = "
                         elif step.Kind = StepKind.GramSchmidt && step.Reading = "normalize" then "Q = "
                         elif step.Kind = StepKind.GramSchmidt && step.Reading = "R" then "R = "
+                        elif step.Kind = StepKind.LeastSquares && step.Reading = "particular" then "x_0 = "
+                        elif step.Kind = StepKind.LeastSquares && step.Reading = "null-space" then "N = "
                         elif step.Kind = StepKind.LeastSquares && step.Reading = "minimum-norm" then "\\hat{x} = "
                         elif step.Kind = StepKind.LeastSquares && step.Reading = "projection" then "p = "
                         elif step.Kind = StepKind.LeastSquares && step.Reading = "error" then "e = "

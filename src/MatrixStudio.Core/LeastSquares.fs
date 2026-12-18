@@ -94,8 +94,8 @@ module internal LeastSquares =
         if request.ShowSteps && a.Length > 256 then trace.Record("A", a)
         trace
 
-    /// The RREF and A = CF as steps (pinv and projection-matrix).
-    let private recordFactors (trace: Trace<Rational>) (rref: Rational[,]) (pivots: int[]) (c: Rational[,]) (f: Rational[,]) =
+    /// The RREF and A = CF as steps: C for both, F only for pinv (P = C(CᵀC)⁻¹Cᵀ does not use it).
+    let private recordFactors (trace: Trace<Rational>) (rref: Rational[,]) (pivots: int[]) (c: Rational[,]) (f: Rational[,] option) =
         if trace.CanRecord then
             let shown = pivots |> Array.map (fun p -> p + 1)
             let list = shown |> Array.map string |> String.concat ", "
@@ -104,7 +104,7 @@ module internal LeastSquares =
                                { detail "rref" with Pivots = shown; Count = pivots.Length })
             if pivots.Length > 0 then
                 trace.RecordDetail($"C: the pivot columns {list} of A", c, StepKind.FullRank, 0, 0, null, 0, { detail "C" with Pivots = shown })
-                trace.RecordDetail("F: the nonzero rows of the RREF, A = CF", f, StepKind.FullRank, 0, 0, null, 0, detail "F")
+                f |> Option.iter (fun f -> trace.RecordDetail("F: the nonzero rows of the RREF, A = CF", f, StepKind.FullRank, 0, 0, null, 0, detail "F"))
 
     /// Exact pinv up to 64 × 64: A⁺ (n × m), "result" as in floating point; the zero matrix for rank 0.
     let private pseudoinverse (request: CalculationRequest) (token: CancellationToken) =
@@ -112,7 +112,7 @@ module internal LeastSquares =
         let m, n = a.GetLength 0, a.GetLength 1
         let trace = startTrace request token a
         let rref, pivots, c, f = factorization token a
-        recordFactors trace rref pivots c f
+        recordFactors trace rref pivots c (Some f)
         let x =
             if pivots.Length = 0 then Array2D.create n m Rational.Zero
             else
@@ -134,8 +134,8 @@ module internal LeastSquares =
         let a = Expression.readExact "A" token request.A
         let m = a.GetLength 0
         let trace = startTrace request token a
-        let rref, pivots, c, f = factorization token a
-        recordFactors trace rref pivots c f
+        let rref, pivots, c, _ = factorization token a
+        recordFactors trace rref pivots c None
         let p =
             if pivots.Length = 0 then Array2D.create m m Rational.Zero
             else
@@ -183,8 +183,11 @@ module internal LeastSquares =
                 assertion (multiply token bt x |> Seq.cast<Rational> |> Seq.forall (fun v -> v.IsZero)) "x̂ is orthogonal to N(A)"
                 if trace.CanRecord then
                     let free = [| 0 .. n - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots)) |> Array.map (fun c -> c + 1)
-                    trace.RecordDetail("AᵀA is singular: x₀ with the free variables 0, then the part in N(A) removed, x̂ = x₀ − N(NᵀN)⁻¹Nᵀx₀",
-                                       x, StepKind.LeastSquares, 0, 0, null, 0, { detail "minimum-norm" with Free = free })
+                    let names = free |> Array.map (fun c -> $"x{c}") |> String.concat ", "
+                    let record text snapshot reading = trace.RecordDetail(text, snapshot, StepKind.LeastSquares, 0, 0, null, 0, { detail reading with Free = free })
+                    record $"AᵀA is singular: x₀, the solution with {names} set to 0" x0 "particular"
+                    record "N: a basis of N(A) = N(AᵀA), one column for each free variable" basis "null-space"
+                    record "x̂ = x₀ − N(NᵀN)⁻¹Nᵀx₀, the solution orthogonal to N(A)" x "minimum-norm"
                 x
         let p = multiply token a x
         let e = Array2D.init m k (fun i j -> Rational.Subtract(b[i,j], p[i,j]))

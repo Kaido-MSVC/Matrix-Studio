@@ -154,7 +154,8 @@ type StepKind =
     /// are the ‖vₖ‖).
     | GramSchmidt = 18
     /// Exact least squares (v0.8.0). Reading "normal" (no snapshot: the elimination of [AᵀA | Aᵀb] follows, from its
-    /// "Start"), "minimum-norm" (AᵀA singular: FreeColumns the free variables; the snapshot x̂),
+    /// "Start"), "particular", "null-space" and "minimum-norm" (AᵀA singular, FreeColumns the free variables: the snapshots x₀ with
+    /// them 0, the basis N of N(A), and x̂ = x₀ − N(NᵀN)⁻¹Nᵀx₀),
     /// "projection" (the snapshot p = Ax̂) or "error" (the snapshot e = b − p; Terminal ‖e‖² of each column).
     | LeastSquares = 19
     /// A = CF and what is built on it (v0.8.0, exact pinv and projection-matrix). Reading "rref" (the snapshot the RREF
