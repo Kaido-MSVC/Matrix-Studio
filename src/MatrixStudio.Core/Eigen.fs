@@ -459,7 +459,7 @@ module internal Eigen =
 
     let private fromApproximations = "Whether every eigenvalue is real was decided from approximations."
     let private unresolvedValues = "Some eigenvalues are roots of a factor of degree 3 or more; they are shown as decimal approximations, without eigenvectors."
-    let private missingRoots = "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out."
+    let missingRoots = "Some roots of the factors q(λ) could not be approximated; λ≈ leaves them out."
 
     /// Whether every eigenvalue of x is real; a warning is added when only the approximations could tell.
     let private allReal (token: CancellationToken) (x: Rational[,]) (spectrum: Spectrum) (warnings: ResizeArray<string>) =
@@ -659,7 +659,7 @@ module internal Eigen =
         text, dropped
 
     /// The cells and the display texts of approximations with their proven bounds, and the warnings about them.
-    let private approximationTexts precision (warnings: ResizeArray<string>) (roots: (Complex * float)[]) =
+    let approximationTexts precision (warnings: ResizeArray<string>) (roots: (Complex * float)[]) =
         let cells = roots |> Array.map (fun (z, e) -> fst (provenText 17 true z e))
         let shown = roots |> Array.map (fun (z, e) -> provenText precision false z e)
         if roots |> Array.exists (fun (_, e) -> not (Double.IsFinite e)) then

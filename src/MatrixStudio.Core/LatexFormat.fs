@@ -542,7 +542,7 @@ type LatexFormat private () =
               group |> Array.map (fun item -> $"{label item.Name} = \\overline{{{label item.ConjugateOf}}}") |> String.concat ", \\quad " ]
 
     /// The operations whose documents shrink wide matrices (LatexFit). Older ones stay as they were.
-    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp"; "projection-matrix"; "ldlt" |], StringComparer.Ordinal)
+    static let fitted = Collections.Generic.HashSet<string>([| "quadratic-form"; "min-poly"; "jordan"; "power-formula"; "matrix-exp"; "projection-matrix"; "ldlt"; "orth-diag" |], StringComparer.Ordinal)
     /// The v0.8.0 exact modes of older operations: fitted and stretched in exact mode only, so their floating-point
     /// documents stay as they were.
     static let fittedExact = Collections.Generic.HashSet<string>(Array.concat [ Orthogonal.operations; LeastSquares.operations; [| "cholesky" |] ], StringComparer.Ordinal)
@@ -763,7 +763,8 @@ type LatexFormat private () =
         | StepKind.GramSchmidt
         | StepKind.LeastSquares
         | StepKind.FullRank
-        | StepKind.SymmetricFactor -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.SymmetricFactor
+        | StepKind.OrthogonalDiagonal -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -787,7 +788,8 @@ type LatexFormat private () =
         | StepKind.GramSchmidt
         | StepKind.LeastSquares
         | StepKind.FullRank
-        | StepKind.SymmetricFactor -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.SymmetricFactor
+        | StepKind.OrthogonalDiagonal -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -1216,6 +1218,47 @@ type LatexFormat private () =
                 let list = [ for k, v in Array.indexed roots -> Formula ("\\sqrt{" + indexed "d" (k + 1) + "} = " + cell v + (if k < last then "," else "")) ]
                 [ Formula "L = M \\sqrt{D}"; Words ": column"; Formula "k"; Words "of"; Formula "M"; Words "times"; Formula "\\sqrt{d_k}"; Words ";" ] @ list
             | _ -> unknown ()
+        | StepKind.OrthogonalDiagonal ->
+            let values () = if isNull step.Terminal || step.Terminal.Length = 0 then raise (ArgumentException("The step has no value.")) else step.Terminal
+            let vector k = $"\\mathbf{{v}}_{{{index k}}}"
+            /// One term c·name: a single term (a fraction, c√m) keeps its sign; a sum a + b√d is one coefficient in
+            /// parentheses ((a + b√d)/q, a fraction of them, needs none). minus: the term is subtracted.
+            let term minus (c: string) name =
+                if isNull c then raise (ArgumentException("The step has no value."))
+                let negative = c.StartsWith '-'
+                let magnitude = if negative then c.Substring 1 else c
+                if not (magnitude.Contains '+' || magnitude.Contains '-') then
+                    let latex = if magnitude = "1" then "" else cell magnitude
+                    (if negative <> minus then " - " else " + "), latex + name
+                elif c.StartsWith '(' then (if minus then " - " else " + "), cell c + " " + name
+                else (if minus then " - " else " + "), $"\\left({cell c}\\right) " + name
+            let lengths () =
+                let ls = values ()
+                [ for k, l in Array.indexed ls -> Formula ($"\\lVert {vector (k + 1)} \\rVert^{{2}} = " + cell l + (if k < ls.Length - 1 then "," else "")) ]
+            match step.Reading with
+            | "P" -> [ Formula "P"; Words ": the eigenvectors"; Formula "\\mathbf{b}_{k}"; Words "as columns, in the order of"; Formula "\\lambda" ]
+            | "vector" ->
+                let cs = values ()
+                if step.Pivots.Length <> cs.Length then raise (ArgumentException("The step has no columns."))
+                let rest =
+                    Array.zip cs step.Pivots |> Array.filter (fun (c, _) -> c <> "0")
+                    |> Array.map (fun (c, i) -> let sign, body = term true c (vector i) in sign + body) |> String.concat ""
+                [ Formula (space ()); Words ":"; Formula ($"{vector step.FreeIndex} = \\mathbf{{b}}_{{{index step.FreeIndex}}}" + rest) ]
+            | "normalize" ->
+                [ Formula "Q"; Words ":"; Formula $"\\mathbf{{q}}_{{k}} = \\mathbf{{v}}_{{k}} / \\lVert \\mathbf{{v}}_{{k}} \\rVert"; Words ";" ] @ lengths ()
+            | "V" -> [ Formula "V"; Words ": orthogonal columns"; Formula "\\mathbf{v}_{k}"; Words ", not normalized;" ] @ lengths ()
+            | "D" when step.Count = 1 ->
+                [ Formula "D"; Words ": the eigenvalues in the same order;"
+                  Formula "V^{\\mathsf{T}} V = \\operatorname{diag}(\\lVert \\mathbf{v}_{k} \\rVert^{2})"; Words "and"; Formula "AV = VD" ]
+            | "D" -> [ Formula "D"; Words ": the eigenvalues in the same order;"; Formula "Q^{\\mathsf{T}} A Q = D"; Words ", so"; Formula "A = Q D Q^{\\mathsf{T}}" ]
+            | "axes" ->
+                let pieces = [ for k, c in Array.indexed (values ()) do if c <> "0" then yield term false c (indexed "y" (k + 1) + "^{2}") ]
+                let sum =
+                    match pieces with
+                    | [] -> "0"
+                    | (sign, first) :: rest -> (if sign = " - " then "-" else "") + first + (rest |> List.map (fun (s, t) -> s + t) |> String.concat "")
+                [ Words "With"; Formula "x = Qy"; Words ":"; Formula ("q = x^{\\mathsf{T}} A x = " + sum) ]
+            | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -1311,7 +1354,7 @@ type LatexFormat private () =
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
                 | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain
-                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor ->
+                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor | StepKind.OrthogonalDiagonal ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if not (isNull kinds) then display (rankTable step kinds)
@@ -1336,6 +1379,14 @@ type LatexFormat private () =
                             | "inverse-F" -> "(F F^{\\mathsf{T}})^{-1} = "
                             | "pinv" -> "A^{+} = "
                             | "P" -> "P = "
+                            | _ -> ""
+                        elif step.Kind = StepKind.OrthogonalDiagonal then
+                            match step.Reading with
+                            | "P" -> "P = "
+                            | "vector" when step.FreeIndex >= 1 -> $"\\mathbf{{v}}_{{{step.FreeIndex}}} = "
+                            | "normalize" -> "Q = "
+                            | "V" -> "V = "
+                            | "D" -> "D = "
                             | _ -> ""
                         elif step.Kind = StepKind.SymmetricFactor then
                             match step.Reading with

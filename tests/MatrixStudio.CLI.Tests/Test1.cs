@@ -313,6 +313,42 @@ public sealed class CliTests
     }
 
     [TestMethod]
+    public async Task OrthogonalDiagonalization()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            var fibonacci = Path.Combine(folder.FullName, "fibonacci.csv");
+            var nonsymmetric = Path.Combine(folder.FullName, "nonsymmetric.csv");
+            File.WriteAllText(a, "2,1,0\n1,2,1\n0,1,2\n");
+            File.WriteAllText(fibonacci, "1,1\n1,0\n");
+            File.WriteAllText(nonsymmetric, "1,2\n3,4\n");
+            var exact = await Run("orth-diag", "--input", a, "--mode", "exact", "--format", "json");
+            Assert.AreEqual(0, exact.Code, exact.Error);
+            using (var report = JsonDocument.Parse(exact.Output))
+            {
+                var outputs = report.RootElement.GetProperty("Outputs");
+                Assert.AreEqual("Q D", string.Join(" ", outputs.EnumerateArray().Select(o => o.GetProperty("Name").GetString())));
+                Assert.AreEqual("√2/2", outputs[0].GetProperty("Cells")[1][0].GetString());
+                Assert.AreEqual("2+√2", outputs[1].GetProperty("Cells")[0][0].GetString());
+            }
+            // Level 2: the warning on standard error, V among the outputs.
+            var level2 = await Run("orth-diag", "--input", fibonacci, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(0, level2.Code, level2.Error);
+            StringAssert.Contains(level2.Error, "Warning: Q has no exact form");
+            StringAssert.Contains(level2.Output, "‖v‖²");
+            var floating = await Run("orth-diag", "--input", a, "--format", "txt");
+            Assert.AreEqual(0, floating.Code, floating.Error);
+            StringAssert.Contains(floating.Output, "3.414213562");
+            var refused = await Run("orth-diag", "--input", nonsymmetric, "--mode", "exact", "--format", "txt");
+            Assert.AreEqual(4, refused.Code);
+            StringAssert.Contains(refused.Error, "A is not symmetric");
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ExactFormatOption()
     {
         var folder = Directory.CreateTempSubdirectory("matrix-cli-");

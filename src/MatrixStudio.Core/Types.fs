@@ -166,6 +166,12 @@ type StepKind =
     /// (the snapshot PᵀAP; Pivots the rows of A in their new order), "L" (the snapshot L of ldlt; Count 1 when P ≠ I),
     /// "unit" (the snapshot M of A = MDMᵀ) or "cholesky" (the snapshot L = M√D; Terminal the √dₖ).
     | SymmetricFactor = 21
+    /// Exact orth-diag (v0.8.0) after the steps of exact eigen. Reading "P" (the snapshot P, columns bₖ), "vector"
+    /// (Gram–Schmidt in an eigenspace: Space "E{i}", FreeIndex k, Pivots the earlier vᵢ of the eigenspace, Terminal
+    /// their coefficients (bₖ·vᵢ)/‖vᵢ‖²; the snapshot vₖ), "normalize" (the snapshot Q; Terminal the ‖vₖ‖²), "V" (the
+    /// snapshot V, not normalized; Terminal the ‖vₖ‖²), "D" (the snapshot D; Count 1 with V: AV = VD) or "axes" (no
+    /// snapshot; Terminal the eigenvalues, q = Σ λₖyₖ²).
+    | OrthogonalDiagonal = 22
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.

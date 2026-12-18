@@ -29,6 +29,7 @@
     <Compile Include="OrthogonalTests.fs" />
     <Compile Include="LeastSquaresTests.fs" />
     <Compile Include="LdltTests.fs" />
+    <Compile Include="OrthDiagTests.fs" />
     <PackageReference Include="MSTest" Version="4.5.3" />
     <PackageReference Update="FSharp.Core" Version="11.0.102" />
     <ProjectReference Include="../../src/MatrixStudio.Core/MatrixStudio.Core.fsproj" />
