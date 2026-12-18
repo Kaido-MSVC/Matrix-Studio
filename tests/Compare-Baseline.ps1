@@ -22,7 +22,9 @@ param(
 #   - since v0.7.0: the v0.6.0 char-poly (both modes) and exact eigen, and power in both modes;
 #   - since v0.8.0: the floating-point operations that get an exact mode (QR, orthogonalize, SVD, pseudoinverse,
 #     Cholesky, least squares, vectors) and the v0.7.0 operations (quadratic-form, min-poly, jordan, power-formula,
-#     matrix-exp).
+#     matrix-exp);
+#   - since v0.9.0: the v0.8.0 operations and exact modes, the exact operations that will take a parameter, and every
+#     spelling of a number that v0.8.0 imports from CSV, TSV, JSON and plain text.
 # Each output is a file; the CLI's error stream and exit code go to <name>.stderr.txt. Run it once with the
 # baseline CLI, then with the new CLI and -Baseline pointing at the first directory.
 $ErrorActionPreference = 'Stop'
@@ -335,6 +337,121 @@ foreach ($case in $v070) {
         Invoke-Case "v070-$name-$mode-report.txt" ($common + @('--report', '--format', 'txt'))
         Invoke-Case "v070-$name-$mode-report.tex" ($common + @('--report', '--format', 'latex'))
     }
+}
+
+# 7. v0.9.0: the baseline comes from the v0.8.0 Portable CLI.
+#    a) The v0.8.0 operations and exact modes. orth-diag at each level of exactness (rational with a repeated eigenvalue,
+#       radicals, an unsplit cubic), ldlt with and without swaps and refused, svd with rational and irrational σ².
+Write-Text 'sym-cubic3.csv' '1,1,0', '1,0,1', '0,1,2'
+Write-Text 'sym-swap3.csv' '0,1,0', '1,0,0', '0,0,2'
+Write-Text 'svd-rational2.csv' '3,0', '4,5'
+Write-Text 'zero2.csv' '0,0', '0,0'
+Write-Text 'solveB_two.csv' '1', '1/2'
+$v080 = @(
+    @('orth-diag-rational', 'orth-diag', 'eig-rank1.csv', '', @('exact', 'float')),
+    @('orth-diag-radical', 'orth-diag', 'eig-sym3.csv', '', @('exact', 'float')),
+    @('orth-diag-golden', 'orth-diag', 'eig-fib2.csv', '', @('exact', 'float')),
+    @('orth-diag-unfactored', 'orth-diag', 'sym-cubic3.csv', '', @('exact', 'float')),
+    @('orth-diag-not-symmetric', 'orth-diag', 'lu3.csv', '', @('exact', 'float')),   # refused
+    @('ldlt-definite', 'ldlt', 'spd3.csv', '', @('exact')),
+    @('ldlt-swap', 'ldlt', 'qf-swap3.csv', '', @('exact')),
+    @('ldlt-none', 'ldlt', 'qf-hyperbolic2.csv', '', @('exact')),                    # refused
+    @('projection-tall', 'projection-matrix', 'ind32.csv', '', @('exact', 'float')),
+    @('projection-dependent', 'projection-matrix', 'dep3.csv', '', @('exact', 'float')),
+    @('qr-tall', 'qr', 'ind32.csv', '', @('exact')),
+    @('qr-dependent', 'qr', 'dep3.csv', '', @('exact')),
+    @('orthogonalize-wide', 'orthogonalize', 'wide23.csv', '', @('exact')),
+    @('cholesky-definite', 'cholesky', 'spd3.csv', '', @('exact')),
+    @('cholesky-indefinite', 'cholesky', 'swap3.csv', '', @('exact')),               # refused
+    @('svd-rational', 'svd', 'svd-rational2.csv', '', @('exact')),
+    @('svd-semidefinite', 'svd', 'qf-semi2.csv', '', @('exact')),
+    @('svd-tall', 'svd', 'ind32.csv', '', @('exact')),
+    @('svd-irrational', 'svd', 'eig-jordan2.csv', '', @('exact')),                   # only σ²
+    @('pinv-wide', 'pinv', 'wide23.csv', '', @('exact')),
+    @('pinv-dependent', 'pinv', 'dep3.csv', '', @('exact')),
+    @('least-squares-inconsistent', 'least-squares', 'ind32.csv', 'vecA3.csv', @('exact', 'float')),
+    @('least-squares-dependent', 'least-squares', 'solveA_rank2.csv', 'solveB_none.csv', @('exact', 'float')),
+    @('vector-add', 'vector-add', 'vecA3.csv', 'vecB3.csv', @('exact')),
+    @('vector-subtract', 'vector-subtract', 'vecA3.csv', 'vecB3.csv', @('exact')),
+    @('vector-scale', 'vector-scale', 'vecA3.csv', '', @('exact')),
+    @('dot', 'dot', 'vecA3.csv', 'vecB3.csv', @('exact')),
+    @('cross', 'cross', 'vecA3.csv', 'vecB3.csv', @('exact')),
+    @('outer', 'outer', 'vecA3.csv', 'vecB3.csv', @('exact')),
+    @('length', 'length', 'vecA3.csv', '', @('exact')),
+    @('normalize', 'normalize', 'vecA3.csv', '', @('exact')),
+    @('project', 'project', 'vecA3.csv', 'vecB3.csv', @('exact')),
+    #    b) Exact operations that v0.9.0 extends to a parameter and that the sections above cover little or not at all.
+    @('add', 'add', 'fraction2.csv', 'mulA.csv', @('exact', 'float')),
+    @('subtract', 'subtract', 'fraction2.csv', 'mulA.csv', @('exact', 'float')),
+    @('multiply-wide', 'multiply', 'wide23.csv', 'ind32.csv', @('exact', 'float')),
+    @('scale', 'scale', 'fraction2.csv', '', @('exact', 'float')),
+    @('transpose', 'transpose', 'wide23.csv', '', @('exact', 'float')),
+    @('trace', 'trace', 'fraction2.csv', '', @('exact', 'float')),
+    @('determinant-singular', 'determinant', 'dep3.csv', '', @('exact')),
+    @('determinant-fraction', 'determinant', 'fraction2.csv', '', @('exact')),
+    @('rank-dependent', 'rank', 'sub34.csv', '', @('exact')),
+    @('ref-wide', 'ref', 'sub34.csv', '', @('exact')),
+    @('rref-wide', 'rref', 'sub34.csv', '', @('exact')),
+    @('rref-zero', 'rref', 'zero2.csv', '', @('exact')),
+    @('inverse-singular', 'inverse', 'dep3.csv', '', @('exact')),                    # refused
+    @('solve-wide', 'solve', 'wide23.csv', 'solveB_two.csv', @('exact')),
+    @('solve-two', 'solve', 'mulA.csv', 'mulB.csv', @('exact')),
+    @('null-space-trivial', 'null-space', 'ind32.csv', '', @('exact')),
+    @('independence-independent', 'independence', 'ind32.csv', '', @('exact')),
+    @('char-poly-fraction', 'char-poly', 'fraction2.csv', '', @('exact')),
+    @('quadratic-form-zero', 'quadratic-form', 'zero2.csv', '', @('exact'))
+)
+foreach ($case in $v080) {
+    $name, $operation, $a, $b, $modes = $case
+    foreach ($mode in $modes) {
+        $common = @($operation, '--a', (Join-Path $inputs $a), '--mode', $mode)
+        if ($b) { $common += @('--b', (Join-Path $inputs $b)) }
+        if ($operation -in 'scale', 'vector-scale') { $common += @('--scalar', '-2/3') }
+        Invoke-Case "v080-$name-$mode.csv" ($common + @('--format', 'csv'))          # refused with several outputs
+        Invoke-Case "v080-$name-$mode.txt" ($common + @('--format', 'txt'))
+        Invoke-Case "v080-$name-$mode.json" ($common + @('--format', 'json'))
+        Invoke-Case "v080-$name-$mode.tex" ($common + @('--format', 'latex'))
+        Invoke-Case "v080-$name-$mode-document.tex" ($common + @('--format', 'latex', '--latex-document'))
+        Invoke-Case "v080-$name-$mode-steps.txt" ($common + @('--steps', '--format', 'txt'))
+        Invoke-Case "v080-$name-$mode-steps.json" ($common + @('--steps', '--format', 'json'))
+        Invoke-Case "v080-$name-$mode-steps.tex" ($common + @('--steps', '--format', 'latex'))
+    }
+}
+
+#    c) File import (v0.9.0 decision D4: files also take expressions, but a file v0.8.0 reads must give exactly the same
+#       matrix). scale by 1 writes the matrix as it was read. Files refused for their layout stay refused; files refused
+#       only because a cell is an expression are not here, as v0.9.0 reads them.
+function Write-Raw([string]$Name, [string]$Text, [switch]$Bom) {
+    [IO.File]::WriteAllText((Join-Path $inputs $Name), $Text, [Text.UTF8Encoding]::new([bool]$Bom))
+}
+Write-Raw 'import-plain.csv' "1,-2,+3`n.5,4.,-0.25`n007,-0,12345678901234567890`n"
+Write-Raw 'import-fractions.csv' "1/2,-3/4,+5/6`n2/-4,-6/-8,0/7`n"
+Write-Raw 'import-scientific.csv' "1e3,2.5E-3,-1.e2`n+.5e+1,0e9,1E0`n"
+Write-Raw 'import-quoted.csv' "`"1`",`"'1/2`",'3/4`r`n`"-5`",`" 6 `",`"'-7/8`"`r`n"
+Write-Raw 'import-blank-lines.csv' "`n1 , 2`r`n`r`n   `n 3,4`n`n"
+Write-Raw 'import-bom.csv' "1,2`n3,4`n" -Bom
+Write-Raw 'import-no-newline.csv' '1,2'
+Write-Raw 'import-tabs.tsv' "1`t1/2`n3`t-2.5`n"
+Write-Raw 'import-quoted.tsv' "`"'1/3`"`t2`n`"4`"`t`"'-5/6`"`n"
+Write-Raw 'import-spaces.txt' "1   1/2 -3`n 4`t5.5 6 `n"
+Write-Raw 'import-commas.txt' "1,1/2`n3,4`n"
+Write-Raw 'import-numbers.json' '[[1, -2.50, 1E-2], [0.25, 3e2, 12345678901234567890]]'
+Write-Raw 'import-strings.json' '[["1", "-2/3", " 4 "], ["1e3", ".5", "+6."]]'
+Write-Raw 'import-ragged.csv' "1,2`n3`n"                 # refused, as are the rest
+Write-Raw 'import-trailing-comma.csv' "1,2,`n3,4,`n"
+Write-Raw 'import-empty.csv' ''
+Write-Raw 'import-zero-denominator.csv' "1/0,1`n"
+Write-Raw 'import-ragged.json' '[[1, 2], [3]]'
+Write-Raw 'import-object.json' '{"A": [[1]]}'
+Write-Raw 'import-true.json' '[[true]]'
+foreach ($file in Get-ChildItem -LiteralPath $inputs -File -Filter 'import-*' | Sort-Object Name) {
+    foreach ($mode in 'exact', 'float') {
+        Invoke-Case "$($file.Name)-$mode.json" @('scale', '--scalar', '1', '--a', $file.FullName, '--mode', $mode, '--precision', '17', '--format', 'json')
+    }
+}
+# Every other input file of this script as well: it is read as A, so the matrix itself is compared, not only results.
+foreach ($file in Get-ChildItem -LiteralPath $inputs -File -Filter '*.csv' | Where-Object Name -notlike 'import-*' | Sort-Object Name) {
+    Invoke-Case "read-$($file.BaseName).json" @('scale', '--scalar', '1', '--a', $file.FullName, '--mode', 'exact', '--format', 'json')
 }
 
 $sums = Get-ChildItem -LiteralPath $outputs -File | Sort-Object Name |
