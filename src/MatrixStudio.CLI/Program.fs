@@ -51,7 +51,8 @@ let private help () =
     printfn "  A latex report is a complete .tex file: inputs, each step as its own paragraph with the"
     printfn "  matrix in full (augmented [A | B] with a bar), result and warnings; it raises MaxMatrixCols"
     printfn "  for wide steps. --latex-env and --exact-format repeating apply; --latex-document is implied."
-    printfn "  Documents and reports of quadratic-form, min-poly, jordan, power-formula and matrix-exp set"
+    printfn "  Documents and reports of quadratic-form, min-poly, jordan, power-formula, matrix-exp, ldlt,"
+    printfn "  orth-diag and projection-matrix, and of the exact modes under Orthogonality below, set"
     printfn "  matrices wider than the page in smaller type, or scaled (with graphicx). A wide approximate J"
     printfn "  of jordan names its eigenvalues by their row of λ instead."
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
@@ -65,7 +66,8 @@ let private help () =
     printfn "  and N(A^T); an empty basis is left out. independence writes the rank and, when the vectors"
     printfn "  are dependent, the coefficients. Results with several outputs use txt, json or latex."
     printfn "  --integer-basis   exact mode: N(A), N(A^T), R(A), dependence coefficients and the eigenvectors"
-    printfn "  of eigen (the chains of jordan) as integer vectors."
+    printfn "  of eigen (the chains of jordan) as integer vectors; also the eigenvectors that orth-diag and"
+    printfn "  svd start from, so V of orth-diag can change by a factor (Q, U and V^T do not)."
     printfn "  Floating point checks the elimination rank against the singular values (--tolerance);"
     printfn "  subspaces and extend-basis accept up to 1,000 rows and columns."
     printfn "Cofactors and Cramer's rule"
@@ -120,6 +122,27 @@ let private help () =
     printfn "  the line q = ... . The normal form has the signs of D only: z_i = sqrt(|d_i|) y_i."
     printfn "  Floating point: also the eigenvalues λ; |λ| up to --tolerance times the largest |λ| counts as"
     printfn "  zero, so a semidefinite result depends on it (use exact mode for a proven one). No steps."
+    printfn "Orthogonality, least squares and symmetric matrices"
+    printfn "  Exact mode writes square roots in lowest terms, such as 2√3/3 or (1+√5)/2; every result is"
+    printfn "  checked exactly. Up to 32 rows and columns: qr, orthogonalize, cholesky, svd, orth-diag; up to"
+    printfn "  64: least-squares, pinv, projection-matrix, ldlt and the vector operations (not angle). Steps"
+    printfn "  up to 16 x 16, in exact mode; none for the vector operations."
+    printfn "  qr, orthogonalize --mode exact: Gram-Schmidt on the columns of A. Dependent columns are"
+    printfn "  skipped (with a warning), so Q is m x r and R is r x n with positive pivots ‖v_k‖; also the"
+    printfn "  rational V before normalizing and the squared lengths ‖v‖². Floating-point qr is unchanged:"
+    printfn "  a full Q, and its signs can differ."
+    printfn "  least-squares --mode exact: the solution of A^T A x = A^T b with the smallest norm, the"
+    printfn "  projection p = A x, the error e = b - p and ‖e‖². pinv --mode exact: the rational A^+."
+    printfn "  projection-matrix writes P, the projection onto the column space of A, for any A."
+    printfn "  ldlt (--mode exact only): symmetric A; P, L and D with P^T A P = L D L^T. Rows and columns are"
+    printfn "  swapped together only where a zero pivot needs it. Some matrices have no such form, e.g."
+    printfn "  [[0,1],[1,0]]; quadratic-form handles those. cholesky --mode exact: A = L L^T for a symmetric"
+    printfn "  positive-definite A; otherwise the message says what A is."
+    printfn "  orth-diag: symmetric A; Q and D with A = Q D Q^T. Exact mode gives the most it can write"
+    printfn "  exactly: Q and D; or orthogonal columns V with ‖v‖² and D (A V = V D); or only the eigenvalues"
+    printfn "  λ, alg and λ≈, with a warning. Floating point always gives Q and D."
+    printfn "  svd --mode exact: U, Σ and V^T (U and V square) when every σ² is rational; otherwise only σ²,"
+    printfn "  the eigenvalues of A^T A, with a warning. Floating point always gives U, Σ and V^T."
     printfn "Exit codes 0 success, 2 usage (or a large calculation not confirmed), 3 input/output,"
     printfn "4 calculation (also: needs exact mode, not enough memory), 130 cancellation."
 
@@ -295,7 +318,12 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
             [| for job in root.EnumerateArray() do
                    if job.ValueKind <> JsonValueKind.Object then invalidArg "--batch" "Expected a JSON object."
                    let read key =
-                       match job.TryGetProperty(key: string) with
+                       // A property name can have such an escape too; it is compared as text.
+                       let found =
+                           try job.TryGetProperty(key: string)
+                           with :? InvalidOperationException as error ->
+                               raise (InvalidDataException("A property name in the batch file is not valid Unicode text.", error))
+                       match found with
                        | true, value when value.ValueKind = JsonValueKind.String ->
                            // An unpaired surrogate escape ("\ud800") is valid JSON but no text: bad file content, exit
                            // code 3, instead of an unhandled exception (v0.8.0).

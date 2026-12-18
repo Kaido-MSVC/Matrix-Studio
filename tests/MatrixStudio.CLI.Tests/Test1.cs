@@ -207,6 +207,11 @@ public sealed class CliTests
             Assert.AreEqual(3, run.Code, run.Error);
             Assert.AreEqual("The batch path for a is not valid Unicode text.", run.Error.Trim());
             Assert.DoesNotContain("Unhandled", run.Error);
+            // The same in a property name.
+            File.WriteAllText(job, """[{"\ud800":"x.csv","a":"x.csv"}]""");
+            run = await Run("transpose", "--batch", job);
+            Assert.AreEqual(3, run.Code, run.Error);
+            Assert.AreEqual("A property name in the batch file is not valid Unicode text.", run.Error.Trim());
         }
         finally { folder.Delete(true); }
     }
