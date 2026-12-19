@@ -119,7 +119,11 @@ type LatexFormat private () =
                "‖e‖²", ("\\lVert e \\rVert^{2}", Some "\\lVert e \\rVert^2: squared length of each column of e, ")
                // v0.8.0 exact SVD when σ² are not all rational.
                "σ²", ("\\sigma^{2}", Some "\\sigma^2: squared singular values (eigenvalues of A^T A), ")
-               "σ²≈", ("\\tilde{\\sigma}^{2}", Some "\\tilde{\\sigma}^2: approximate squared singular values, ") ]
+               "σ²≈", ("\\tilde{\\sigma}^{2}", Some "\\tilde{\\sigma}^2: approximate squared singular values, ")
+               // v0.9.0: the outputs of a case.
+               "ref", ("\\operatorname{ref}(A)", Some "ref(A): a row echelon form, ")
+               "rref", ("\\operatorname{rref}(A)", Some "rref(A): reduced row echelon form, ")
+               "inverse", ("A^{-1}", Some "A^{-1}: inverse, ") ]
 
     /// M[i,j] and C[i,j] (minor), 1-based, up to two digits each: "M_{1,2}".
     static let entryName = Regex(@"^([MC])\[([0-9]{1,2}),([0-9]{1,2})\]$", RegexOptions.CultureInvariant)
@@ -231,6 +235,7 @@ type LatexFormat private () =
     /// The LaTeX name of an output and the start of its comment line ("result": no name, "result: ").
     static let name (output: string) =
         if output = "result" then None, "result: "
+        elif output = "power" then None, "power: "   // the exponent is not part of a result
         else
             let found, entry = if isNull output then false, (null, None) else outputNames.TryGetValue output
             let entryMatch = if found || isNull output then null else entryName.Match output
@@ -458,29 +463,37 @@ type LatexFormat private () =
                     else string parts.TopConstant
                 (if parts.Negative then "-" else "") + constant + factorsLatex name parts.TopFactors
 
+    /// When a case applies: "k \neq 1,\ k \neq -2", "k = 1", "k^{3} - k - 1 = 0 \ (k \approx 1.324717957)" (v0.9.0).
+    static let caseCondition (parameter: string) repeating (item: ParameterCase) =
+        let letter = parameterName parameter
+        let cell text = LatexFormat.Cell(text, repeating)
+        match item.Kind with
+        | "value" -> $"{letter} = {cell item.Value}"
+        | "roots" ->
+            let roots = item.Approximate |> Array.map cell |> String.concat ",\\ "
+            $"{cell item.Polynomial} = 0 \\ ({letter} \\approx {roots})"
+        | "general" ->
+            item.Excluded |> Array.map (fun x -> if x.Contains parameter then $"{cell x} \\neq 0" else $"{letter} \\neq {cell x}") |> String.concat ",\\ "
+        | _ -> raise (ArgumentException("Unknown kind of case."))
+
+    /// The statuses of a case, as they are written in running text.
+    static let caseStatuses = set [ "invertible"; "singular"; "unique"; "infinite"; "inconsistent" ]
+    static let caseStatus (item: ParameterCase) =
+        if item.Status = "" || caseStatuses.Contains item.Status then item.Status else raise (ArgumentException("Unknown status."))
+
+    /// Whether every case is one number (the rank), so that they fit one formula (casesLatex).
+    static let isRankByCases operation = operation = "rank"
+
     /// "\operatorname{rank}(A) = \begin{cases} 3, & k \neq 1,\ k \neq -2 \quad \text{(invertible)} \\ … \end{cases}": the
     /// cases of a result that is one number in each (v0.9.0).
     static let casesLatex (parameter: string) (cases: ParameterCase array) repeating =
-        let letter = parameterName parameter
         let cell text = LatexFormat.Cell(text, repeating)
-        let condition (item: ParameterCase) =
-            match item.Kind with
-            | "value" -> $"{letter} = {cell item.Value}"
-            | "roots" ->
-                let roots = item.Approximate |> Array.map cell |> String.concat ",\\ "
-                $"{cell item.Polynomial} = 0 \\ ({letter} \\approx {roots})"
-            | "general" ->
-                item.Excluded |> Array.map (fun x -> if x.Contains parameter then $"{cell x} \\neq 0" else $"{letter} \\neq {cell x}") |> String.concat ",\\ "
-            | _ -> raise (ArgumentException("Unknown kind of case."))
+        let condition = caseCondition parameter repeating
         let lines =
             cases |> Array.map (fun item ->
                 match item.Outputs with
                 | [| output |] when output.Name = "rank" ->
-                    let status =
-                        match item.Status with
-                        | "" -> ""
-                        | "invertible" | "singular" -> $" \\quad \\text{{({item.Status})}}"
-                        | _ -> raise (ArgumentException("Unknown status."))
+                    let status = match caseStatus item with "" -> "" | status -> $" \\quad \\text{{({status})}}"
                     let rank = output.Display[0][0]
                     $"{cell rank}, & {condition item}{status}"
                 | _ -> raise (ArgumentException("Unknown outputs of a case.")))
@@ -619,6 +632,19 @@ type LatexFormat private () =
             [ comment; (match label with Some l -> $"{l} = {body}" | None -> body) ]
 
     static let outputLines operation output o = outputLinesWith false operation output o
+
+    /// The cases of a result with matrices, for a document (v0.9.0): the comment lines of each display with the heading of
+    /// a case before its first one, and the display's body (null for a case without outputs).
+    static let caseParts full operation (result: CalculationResult) (o: LatexOptions) : (string * string) list =
+        [ for i, item in Array.indexed result.Cases do
+              let condition = caseCondition result.Parameters[0] o.RepeatingDecimals item
+              let status = match caseStatus item with "" -> "" | status -> ": " + status
+              let heading = $"\n\\paragraph{{Case {i + 1}}} {{\\raggedright \\({condition}\\){status}\\par}}"
+              if item.Outputs.Length = 0 then yield heading, null
+              for j, output in Array.indexed item.Outputs do
+                  match outputLinesWith (full output) operation output o with
+                  | [ comment; body ] -> yield (if j = 0 then heading + "\n" + comment else comment), body
+                  | _ -> failwith "unreachable" ]
 
     /// The lines of one output, or of the complex conjugates of one eigenvalue: "G_{2} = \overline{G_{1}}, \quad …"
     /// (v0.7.0, see MatrixFiles.ReportedOutputs).
@@ -788,13 +814,14 @@ type LatexFormat private () =
     static let stretches (operation: string) mode parameter (parts: (string * string) list) =
         (parameter || operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan"
          || operation = "power-formula" || operation = "matrix-exp" || (mode = ArithmeticMode.Exact && fittedExact.Contains operation))
-        && parts |> List.exists (fun (_, body) -> (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\sqrt")))
+        && parts |> List.exists (fun (_, body) -> not (isNull body) && (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\sqrt")))
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
     /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
     static let document fit (head: string) (stretch: bool) (parts: (string * string) list) (named: (string * string) option) =
         let shown =
             parts |> List.map (fun (comment, body) ->
+                if isNull body then comment, ("", false) else
                 comment, displayed fit body (if body.StartsWith("J = ", StringComparison.Ordinal) then named else None))
         let sb = StringBuilder()
         sb.Append(head).Append('\n').Append("\\documentclass{article}\n\\usepackage{amsmath}\n") |> ignore
@@ -802,7 +829,8 @@ type LatexFormat private () =
         if stretch then sb.Append("\\renewcommand{\\arraystretch}{1.4}\n") |> ignore
         sb.Append("\\begin{document}\n") |> ignore
         for comment, (display, _) in shown do
-            sb.Append(comment).Append('\n').Append(display).Append('\n') |> ignore
+            sb.Append(comment).Append('\n') |> ignore
+            if display <> "" then sb.Append(display).Append('\n') |> ignore
         sb.Append("\\end{document}\n").ToString()
 
     /// One cell as LaTeX: "-7/3" → "-\frac{7}{3}", "2.(3)" → "2.\overline{3}", "1.5E-05" → "1.5 \times 10^{-5}",
@@ -1459,6 +1487,16 @@ type LatexFormat private () =
             | "unchanged" -> [ Formula (productLatex step.Value + " = 0"); Words $": the rank is still {step.Count}" ]
             | "roots" -> [ Formula (productLatex step.Value + " = 0"); Words $": the rank is {step.Count}" ]
             | "no-real-root" -> [ Formula (productLatex step.Value); Words "has no real root" ]
+            | "candidates" -> [ Formula (productLatex step.Value + " = 0"); Words ": the result is calculated anew for each of these values" ]
+            | "same" -> [ Formula (productLatex step.Value + " = 0"); Words ": the general result holds" ]
+            | "roots-status" ->
+                let what =
+                    match step.Space with
+                    | "" -> $": the rank is {step.Count}"
+                    | "unique" | "infinite" -> $": {step.Space}, the rank of A is {step.Count}"
+                    | "inconsistent" | "singular" -> ": " + step.Space
+                    | _ -> unknown ()
+                [ Formula (productLatex step.Value + " = 0"); Words what ]
             | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
@@ -1625,8 +1663,15 @@ type LatexFormat private () =
         if result.RelativeResidual.HasValue then
             line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")
         if not (isNull result.Cases) then
-            line "% by cases"
-            display (casesLatex result.Parameters[0] result.Cases repeating)
+            if isRankByCases operation then
+                line "% by cases"
+                display (casesLatex result.Parameters[0] result.Cases repeating)
+            else
+                for item in result.Cases do
+                    for output in item.Outputs do wide output.Display (fits output.Display)
+                for comment, body in caseParts (fun output -> fits output.Display) operation result options do
+                    line comment
+                    if not (isNull body) then display body
         elif result.Outputs.Length = 0 then line "No outputs."
         for group in MatrixFiles.ReportedOutputs result.Outputs do
             let output = group[0]
@@ -1669,7 +1714,15 @@ type LatexFormat private () =
         let status = headText result
         // A snippet is only mathematics: what is never 0 for real values is a comment.
         let notes = result.Warnings |> Array.choose noRealRoot |> Array.map (fun text -> "% " + text.Replace("$", "")) |> List.ofArray
-        if not (isNull result.Cases) then
+        if not (isNull result.Cases) && not (isRankByCases operation) then
+            // Each condition is a formula of its own, followed by the outputs of the case.
+            let parts =
+                [ for i, item in Array.indexed result.Cases do
+                      let status = match caseStatus item with "" -> "" | status -> $" \\quad \\text{{({status})}}"
+                      yield snippet [ "% case " + string (i + 1); caseCondition result.Parameters[0] options.RepeatingDecimals item + status ]
+                      for output in item.Outputs do yield snippet (outputLines operation output options) ]
+            snippet (header operation mode status :: notes) + "\n" + String.Join("\n", parts)
+        elif not (isNull result.Cases) then
             snippet (header operation mode status :: notes @ [ casesLatex result.Parameters[0] result.Cases options.RepeatingDecimals ])
         elif result.Outputs.Length = 1 then
             let output = result.Outputs[0]
@@ -1698,7 +1751,9 @@ type LatexFormat private () =
                   match groupLines (fun _ -> false) operation group options with
                   | [ comment; body ] -> yield comment, body
                   | _ -> failwith "unreachable"
-              if not (isNull result.Cases) then yield "% by cases", casesLatex result.Parameters[0] result.Cases options.RepeatingDecimals ]
+              if not (isNull result.Cases) then
+                  if isRankByCases operation then yield "% by cases", casesLatex result.Parameters[0] result.Cases options.RepeatingDecimals
+                  else yield! caseParts (fun _ -> false) operation result options ]
         let named =
             result.Outputs |> Array.tryFind (fun output -> output.Name = "J")
             |> Option.bind (fun output -> namedOutput output (multiplicities result) options false "above")

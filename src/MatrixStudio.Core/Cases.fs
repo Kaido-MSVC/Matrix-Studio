@@ -15,7 +15,6 @@ open System.Threading
 ///    roots is only noted.
 module internal CaseAnalysis =
     let private assertion condition what = if not condition then invalidOp $"Internal check failed: {what}."
-    let private tooLarge () = Limits.fail "An intermediate fraction exceeds 16,384 bits."
     let private isZero (p: Rational[]) = p.Length = 1 && p[0].IsZero
     let private ofIntegers (p: BigInteger[]) = p |> Array.map (fun c -> Rational.Create(c, BigInteger.One))
 
@@ -69,8 +68,7 @@ module internal CaseAnalysis =
                 rank <- rank + 1
         { Rank = rank; Minor = previous; Negative = negative }
 
-    let private gcd token (p: BigInteger[]) (q: BigInteger[]) =
-        try Poly.gcdInteger Poly.bitLimit token p q with Poly.TooLarge -> tooLarge ()
+    let private gcd = Parametric.gcd
 
     /// Raised when a polynomial turns out to have a factor of its own: the rank may differ between their roots.
     exception private Splits of BigInteger[]
@@ -230,17 +228,14 @@ module internal CaseAnalysis =
         member _.Result = steps.ToArray() |> Array.truncate stepLimit
         member _.Warnings = if truncated || steps.Count > stepLimit then [| stepWarning |] else [||]
 
-    /// The elimination in general with its steps, over ℚ(k): constants as pivots where there are some, else the lowest
-    /// degree, and a note before a division by a pivot with the parameter. Returns the rank and the signed product of
-    /// the pivots.
-    let private generalSteps (steps: Steps) token parameter (a: Rational[][,]) =
-        let format = Parametric.text token parameter
-        let field =
-            { Parametric.field token parameter with
-                Add = Parametric.add; Subtract = Parametric.subtract; Multiply = Parametric.multiply; Divide = Parametric.divide
-                Score = fun f -> if Parametric.isZero f then 0.0 else 1.0 / (1.0 + double (Parametric.degreeOf f)) }
-        let parts = ResizeArray<CalculationStep>()
-        let trace = Trace(field, true, token)
+    /// ℚ(k) for the elimination in general: constants as pivots where there are some, else the lowest degree.
+    let private generalField token parameter =
+        { Parametric.field token parameter with
+            Add = Parametric.add; Subtract = Parametric.subtract; Multiply = Parametric.multiply; Divide = Parametric.divide
+            Score = fun f -> if Parametric.isZero f then 0.0 else 1.0 / (1.0 + double (Parametric.degreeOf f)) }
+
+    /// The elimination in general, with a note before a division by a pivot with the parameter.
+    let private generalElimination (trace: Trace<RationalFunction>) field token parameter reduced columns (a: Rational[][,]) =
         let onPivot (pivot: RationalFunction) =
             if (Parametric.tryConstant pivot).IsNone then
                 let p = pivot.Numerator |> Parametric.primitivePart |> Parametric.factors token
@@ -250,13 +245,32 @@ module internal CaseAnalysis =
                     let value = Parametric.factoredText token parameter (ofIntegers p)
                     trace.RecordDetail($"Assume {value} ≠ 0", Array2D.zeroCreate 0 0, StepKind.ParameterCase, 0, 0, null, 0,
                                        { StepDetail.Empty with Reading = "assume"; Element = parameter; Value = value })
-        let m, pivots, swaps = Elimination.reduceWith onPivot field trace false 0.0 (a.GetLength 1) (Array2D.map Parametric.polynomial a)
+        Elimination.reduceWith onPivot field trace reduced 0.0 columns (Array2D.map Parametric.polynomial a)
+
+    /// The steps of the echelon form in general; returns the rank and the signed product of the pivots.
+    let private generalSteps (steps: Steps) token parameter (a: Rational[][,]) =
+        let field = generalField token parameter
+        let trace = Trace(field, true, token)
+        let m, pivots, swaps = generalElimination trace field token parameter false (a.GetLength 1) a
         steps.Add trace
         let product = pivots |> Array.mapi (fun r c -> m[r,c]) |> Array.fold Parametric.multiply Parametric.unit
         pivots.Length, (if swaps % 2 = 0 then product else Parametric.negate product)
 
     let private noRealRoot parameter f =
         $"{Parametric.integerText parameter f} has no real root, so it is never 0 for real {parameter}."
+
+    /// A result by cases: the general one, the special values from large to small, the roots of polynomials.
+    let private assemble parameter (steps: Steps) warnings general (values: (Radical.Real * string * string * ResultMatrix[])[])
+                         (others: (BigInteger[] * string[] * string * ResultMatrix[])[]) =
+        let values = values |> Array.sortWith (fun (x, _, _, _) (y, _, _, _) -> Radical.compareReal y x)
+        let others = others |> Array.map (fun (f, approximate, status, outputs) -> Parametric.integerText parameter f, approximate, status, outputs)
+        let excluded = Array.append (values |> Array.map (fun (_, text, _, _) -> text)) (others |> Array.map (fun (text, _, _, _) -> text))
+        let status, outputs = general
+        let cases =
+            [| yield ParameterCase("general", null, null, null, excluded, status, outputs)
+               for _, text, status, outputs in values do yield ParameterCase("value", text, null, null, null, status, outputs)
+               for text, approximate, status, outputs in others do yield ParameterCase("roots", null, text, approximate, null, status, outputs) |]
+        CalculationResult([||], steps.Result, "depends-on-parameter", Nullable(), warnings, [| parameter |], cases)
 
     /// det(A), the same polynomial for every value of the parameter: no cases.
     let determinant (token: CancellationToken) showSteps parameter (a: Rational[][,]) =
@@ -331,8 +345,6 @@ module internal CaseAnalysis =
                 else Parametric.factors token (Parametric.primitivePart general.Minor) |> Array.map fst
             let found =
                 [ for f in factors do
-                      // Left whole past the bit limit, f could have repeated roots; rankAtRoots needs it square-free.
-                      if f.Length > 2 && (gcd token f (Poly.derivativeInteger f)).Length > 1 then tooLarge ()
                       for piece, rank in rankAtRoots token a f -> piece, rank, (if rank = r then NoRealRoot else rootsOf token digits piece) ]
             for f, rank, roots in found do
                 token.ThrowIfCancellationRequested()
@@ -358,12 +370,195 @@ module internal CaseAnalysis =
         if values.Count = 0 && others.Count = 0 then
             CalculationResult([| output "result" r |], steps.Result, "", Nullable(), warnings, [| parameter |])
         else
-            let ordered = values.ToArray() |> Array.sortWith (fun (x, _, _) (y, _, _) -> Radical.compareReal y x)
-            let others = others.ToArray() |> Array.map (fun (f, approximate, rank) -> Parametric.integerText parameter f, approximate, rank)
-            let excluded = Array.append (ordered |> Array.map (fun (_, text, _) -> text)) (others |> Array.map (fun (text, _, _) -> text))
-            let cases =
-                [| yield ParameterCase("general", null, null, null, excluded, status r, [| output "rank" r |])
-                   for _, text, rank in ordered do yield ParameterCase("value", text, null, null, null, status rank, [| output "rank" rank |])
-                   for text, approximate, rank in others do
-                       yield ParameterCase("roots", null, text, approximate, null, status rank, [| output "rank" rank |]) |]
-            CalculationResult([||], steps.Result, "depends-on-parameter", Nullable(), warnings, [| parameter |], cases)
+            let case rank = status rank, [| output "rank" rank |]
+            assemble parameter steps warnings (case r)
+                (values.ToArray() |> Array.map (fun (x, text, rank) -> let status, outputs = case rank in x, text, status, outputs))
+                (others.ToArray() |> Array.map (fun (f, approximate, rank) -> let status, outputs = case rank in f, approximate, status, outputs))
+
+    // ---- Results that are formulas: REF, RREF, solutions, inverse ----
+
+    /// What an operation reads from the (reduced) echelon form: its status and its outputs by name.
+    let private interpret operation (field: Field<'T>) (m: 'T[,]) (pivots: int[]) columns : string * (string * 'T[,]) list =
+        match operation with
+        | "ref" | "rref" -> "", [ operation, m ]
+        | "solve" ->
+            let inconsistent =
+                seq { for r in pivots.Length .. m.GetLength 0 - 1 do
+                          for c in columns .. m.GetLength 1 - 1 -> field.Score m[r,c] > 0.0 }
+                |> Seq.exists id
+            if inconsistent then "inconsistent", []
+            else
+                let particular, basis = Elimination.solutions field m pivots columns (m.GetLength 1 - columns)
+                if basis.GetLength 1 = 0 then "unique", [ "solution", particular ]
+                else "infinite", [ "solution", particular; "null-space", basis ]
+        | _ ->   // inverse, and power with a negative exponent
+            if pivots.Length < columns then "singular", []
+            else "invertible", [ operation, Array2D.init columns columns (fun r c -> m[r,columns + c]) ]
+
+    /// The list with f added, kept pairwise coprime by splitting.
+    let private addCoprime token (basis: BigInteger[] list) (f: BigInteger[]) =
+        let quotient p q = Parametric.dividePolynomials (ofIntegers p) (ofIntegers q) |> Parametric.primitivePart
+        let mutable f = f
+        let split =
+            [ for e in basis do
+                  let g = if f.Length = 1 then f else gcd token e f
+                  if g.Length = 1 then yield e
+                  else
+                      f <- quotient f g
+                      yield g
+                      if g.Length < e.Length then yield quotient e g ]
+        if f.Length = 1 then split else split @ [ f ]
+
+    /// ref, rref, solve, inverse and power (a negative one: finish makes the power of the inverse) by cases. right is
+    /// what stands beside A: B, or the identity; null for the echelon forms.
+    ///
+    /// The formulas in general are true at k₀ when A has the same rank there and they are defined there: every row of
+    /// the matrix is a combination of their rows at k₀ too (by continuity), and as many rows as the rank span no more.
+    /// A row echelon form also needs its pivots to stay different from 0. Where the minor of the pivot columns is not 0,
+    /// all that holds, so its roots are the only candidates (for a row echelon form also those of its pivots and
+    /// denominators; for a system without solutions also those of a minor of [A | B]). Each one is calculated anew.
+    let formulas (token: CancellationToken) showSteps digits parameter operation (finish: Trace<RationalFunction> -> RationalFunction[,] -> RationalFunction[,])
+                 (a: Rational[][,]) (right: Rational[][,]) =
+        let columns = a.GetLength 1
+        let input = if isNull right then a else Elimination.augment a right
+        let split = if isNull right then 0 else columns
+        let reduced = operation <> "ref"
+        let steps = Steps(showSteps, token)
+        let outputs reusable format (items: (string * 'T[,]) list) =
+            items |> List.map (fun (name, data) ->
+                let cells = Array.init (data.GetLength 0) (fun r -> Array.init (data.GetLength 1) (fun c -> format data[r,c]))
+                ResultMatrix(name, cells, cells, data |> Seq.cast<'T> |> Seq.forall reusable))
+            |> List.toArray
+        // In general.
+        let field = generalField token parameter
+        let trace = Trace(field, showSteps, token)
+        let m, pivots, _ = generalElimination trace field token parameter reduced columns input
+        let r = pivots.Length
+        let status, items = interpret operation field m pivots columns
+        if status = "singular" then Limits.fail "The matrix is singular."
+        let items = items |> List.map (fun (name, data) -> name, (if status = "invertible" then finish trace data else data) |> Array2D.map Parametric.checkedResult)
+        steps.Add trace
+        let general =
+            outputs (fun f -> Parametric.isPolynomial f && Parametric.degreeOf f <= Parametric.maxInputDegree) (Parametric.text token parameter) items
+        // Candidates: polynomials at whose roots something can change.
+        let minor (m: Rational[][,]) = (eliminate token (fun _ -> true) m).Minor
+        /// Where one of these is 0, the formulas are not defined, or the pivots of a row echelon form are lost.
+        let conditions =
+            if status = "inconsistent" then []
+            else
+                [ for f in Seq.cast<RationalFunction> m do yield f.Denominator
+                  if not reduced then yield! [ for i in 0 .. r - 1 -> m[i,pivots[i]].Numerator ] ]
+                |> List.filter (fun p -> p.Length > 1) |> List.map Parametric.primitivePart |> List.distinct
+        let candidates =
+            let minors =
+                [ if r > 0 then yield minor (Array2D.init (a.GetLength 0) r (fun i j -> a[i,pivots[j]]))
+                  if status = "inconsistent" then yield minor input ]
+                |> List.filter (fun p -> p.Length > 1) |> List.map Parametric.primitivePart
+            // The denominators of a reduced form divide the first minor.
+            minors @ (if reduced then [] else conditions)
+            |> List.collect (Parametric.factors token >> Array.map fst >> Array.toList)
+            |> List.fold (addCoprime token) []
+        /// The pieces of f at whose roots the ranks of A and of the whole matrix and the conditions are the same.
+        let refine f =
+            let bySide = [ for piece, rank in rankAtRoots token a f do
+                               if operation = "solve" then yield! [ for piece, whole in rankAtRoots token input piece -> piece, rank, whole ]
+                               else yield piece, rank, rank ]
+            let separate pieces (condition: BigInteger[]) =
+                pieces |> List.collect (fun (piece: BigInteger[], rank, whole, lost) ->
+                    let g = gcd token piece condition
+                    if g.Length = 1 then [ piece, rank, whole, lost ]
+                    elif g.Length = piece.Length then [ piece, rank, whole, true ]
+                    else
+                        let rest = Parametric.dividePolynomials (ofIntegers piece) (ofIntegers g) |> Parametric.primitivePart
+                        [ g, rank, whole, true; rest, rank, whole, lost ])
+            conditions |> List.fold separate (bySide |> List.map (fun (piece, rank, whole) -> piece, rank, whole, false))
+        if showSteps && not candidates.IsEmpty then
+            let product = candidates |> List.fold Poly.multiplyInteger [| BigInteger.One |]
+            let text = Parametric.factoredText token parameter (ofIntegers product)
+            steps.Note(parameter, "candidates", text, 0, 0, $"{text} = 0: the result is calculated anew for each of these values")
+        let statusAt rank whole =
+            match operation with
+            | "ref" | "rref" -> ""
+            | "solve" -> if whole > rank then "inconsistent" elif rank = columns then "unique" else "infinite"
+            | _ -> if rank < columns then "singular" else "invertible"
+        let warnings = ResizeArray<string>()
+        let values = ResizeArray<Radical.Real * string * string * ResultMatrix[]>()
+        let others = ResizeArray<BigInteger[] * string[] * string * ResultMatrix[]>()
+        /// The result with a value put in, by the same elimination as for numbers. A value that is not special must give
+        /// what the formulas give.
+        let calculate (field: Field<'T>) (ofRational: Rational -> 'T) reusable special (rank, whole) (x: 'T) =
+            let data = input |> Array2D.map (valueAt field ofRational x)
+            let trace = Trace(field, showSteps && special, token)
+            let text = field.Format x
+            trace.RecordDetail($"{parameter} = {text}", data, StepKind.ParameterCase, 0, 0, null, split,
+                               { StepDetail.Empty with Reading = "value"; Element = parameter; Value = text })
+            let found, pivots, _ = Elimination.reduce field trace reduced 0.0 columns data
+            assertion (pivots.Length = rank) "the rank at a special value"
+            let status, items = interpret operation field found pivots columns
+            assertion (status = statusAt rank whole) "the status at a special value"
+            if not special && reduced && status <> "inconsistent" then
+                let same (f: RationalFunction) (v: 'T) =
+                    let top, bottom = valueAt field ofRational x f.Numerator, valueAt field ofRational x f.Denominator
+                    field.Score (field.Subtract top (field.Multiply bottom v)) = 0.0
+                assertion (Seq.forall2 same (Seq.cast<RationalFunction> m) (Seq.cast<'T> found)) "the formulas at a value that is not special"
+            let own = trace.Steps |> Array.filter (fun s -> not (s.Kind = StepKind.Text && s.Description = "Start"))
+            if special then steps.Append(own, trace.Warnings.Length > 0)
+            text, status, outputs reusable field.Format items
+        /// A row echelon form is not unique: whether the one in general, with x put in, is one of A there although a pivot
+        /// is lost (k²−1 beside 0 at k = 1). It is when it has the shape, as many rows as the rank, and the same row space.
+        let stillEchelon (field: Field<'T>) (ofRational: Rational -> 'T) rank (x: 'T) =
+            let isZero v = field.Score v = 0.0
+            let value = valueAt field ofRational x
+            if reduced || Seq.cast<RationalFunction> m |> Seq.exists (fun f -> isZero (value f.Denominator)) then false
+            else
+                let g = m |> Array2D.map (fun f -> field.Divide (value f.Numerator) (value f.Denominator))
+                let leads = [ for i in 0 .. g.GetLength 0 - 1 -> g[i,*] |> Array.tryFindIndex (isZero >> not) |> Option.defaultValue Int32.MaxValue ]
+                let count = leads |> List.filter ((<>) Int32.MaxValue) |> List.length
+                let rows = g.GetLength 0
+                let both = Array2D.init (2 * rows) (g.GetLength 1) (fun i j -> if i < rows then g[i,j] else value input[i - rows,j])
+                let _, pivots, _ = Elimination.reduce field (Trace(field, false, token)) false 0.0 columns both
+                count = rank && pivots.Length = rank && leads |> List.pairwise |> List.forall (fun (i, j) -> i < j || j = Int32.MaxValue)
+        for f in candidates do
+            for piece, rank, whole, lost in refine f do
+                token.ThrowIfCancellationRequested()
+                let text = Parametric.integerText parameter piece
+                let roots = rootsOf token digits piece
+                let special =
+                    (if status = "inconsistent" then whole = rank else rank < r || lost)
+                    && (match roots with
+                        | RationalRoot x -> not (stillEchelon Elimination.rationalField id rank x)
+                        | RadicalRoots (x, _) -> not (stillEchelon (Radical.field x.D) (Radical.ofRational x.D) rank x)   // and so at its conjugate
+                        | _ -> true)
+                if not special then steps.Note(parameter, "same", text, 0, 0, $"{text} = 0: the general result holds")
+                match roots with
+                | RationalRoot x ->
+                    let text, status, found = calculate Elimination.rationalField id (fun _ -> true) special (rank, whole) x
+                    if special then values.Add({ R = x; S = Rational.Zero; Root = BigInteger.One }, text, status, found)
+                | RadicalRoots (first, second) ->
+                    for x in [ first; second ] do
+                        let text, status, found = calculate (Radical.field first.D) (Radical.ofRational first.D) (fun v -> v.B.IsZero) special (rank, whole) x
+                        if special then values.Add({ R = x.A; S = x.B; Root = x.D }, text, status, found)
+                | OtherRoots approximate when special ->
+                    let status = statusAt rank whole
+                    let shown = status <> "inconsistent" && status <> "singular"
+                    let what =
+                        match status with
+                        | "" -> $"the rank is {rank}"
+                        | _ when shown -> $"{status}, the rank of A is {rank}"
+                        | _ -> status
+                    let trace = Trace(Elimination.rationalField, showSteps, token)
+                    trace.RecordDetail($"{text} = 0: {what}", Array2D.zeroCreate 0 0, StepKind.ParameterCase, 0, 0, null, 0,
+                                       { StepDetail.Empty with Reading = "roots-status"; Element = parameter; Value = text; Space = status; Count = (if shown then rank else 0) })
+                    steps.Add trace
+                    let cells = [| [| string rank |] |]
+                    others.Add(piece, approximate, status, (if shown then [| ResultMatrix("rank", cells, cells, true) |] else [||]))
+                | NoRealRoot when special ->
+                    steps.Note(parameter, "no-real-root", text, 0, 0, $"{text} has no real root")
+                    warnings.Add(noRealRoot parameter piece)
+                | _ -> ()
+        let warnings = Array.append steps.Warnings (warnings.ToArray())
+        if values.Count = 0 && others.Count = 0 then
+            // As without a parameter: one output "result", and a status only for a system.
+            let general = if operation = "solve" then general else general |> Array.map (fun o -> ResultMatrix("result", o.Cells, o.Display, o.CanReuse))
+            CalculationResult(general, steps.Result, (if operation = "solve" then status else ""), Nullable(), warnings, [| parameter |])
+        else assemble parameter steps warnings (status, general) (values.ToArray()) (others.ToArray())

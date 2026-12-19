@@ -68,6 +68,11 @@ type CasesTests() =
         let a = array2D m
         Elimination.reduce Elimination.rationalField (Trace(Elimination.rationalField, false, token)) false 0.0 (a.GetLength 1) a |> fun (_, pivots, _) -> pivots.Length
 
+    let numericRankOf (field: Field<'T>) (m: 'T[][]) =
+        let a = array2D m
+        let _, pivots, _ = Elimination.reduce field (Trace(field, false, token)) false 0.0 (a.GetLength 1) a
+        pivots.Length
+
     // ---- Generators (as in the prototype) ----
 
     let textbook (rnd: Random) rows columns =
@@ -250,6 +255,248 @@ type CasesTests() =
                 Assert.Contains("\\end{document}", LatexFormat.Document(MatrixEngine.Calculate request, operation, ArithmeticMode.Exact, options))
         Assert.Contains("-\\frac{(k + 1)^{2}}{k + 2}", (let r = request "determinant" (parse "k+2 k+1;k+1 0") true in LatexFormat.Report(r, MatrixEngine.Calculate r, options, token)))
 
+    // ---- Stage 3: systems, echelon forms, inverses ----
+
+    /// Every linear and quadratic factor is split off, also where double approximations could not tell the roots apart.
+    [<TestMethod>]
+    member _.QuadraticFactorsAreComplete() =
+        let rnd = Random 31
+        let irreducibleQuadratic size =
+            let rec next () =
+                let a, b, c = BigInteger(rnd.Next(1, 4)), BigInteger(rnd.NextInt64(-size, size)), BigInteger(rnd.NextInt64(-size, size))
+                let d = b * b - 4I * a * c
+                let root = if d.Sign > 0 then Poly.isqrt d else 0I
+                if (d.Sign > 0 && root * root = d) || c.IsZero || d.IsZero then next ()
+                else Parametric.primitivePart ([| a; b; c |] |> Array.map (fun v -> Rational.Create(v, 1I)))
+            next ()
+        // x³ + 2 and x⁵ − 6x + 3 (Eisenstein) with the variable shifted have no factors of their own.
+        let irreducible (shift: int) (c: int list) =
+            (([| Rational.Zero |], c) ||> List.fold (fun acc v -> Poly.add (Parametric.multiplyPolynomials acc (polynomial [ 1; shift ])) (polynomial [ v ])))
+            |> Parametric.primitivePart
+        let mutable count = 0
+        for round in 1 .. 200 do
+            let size = [| 5L; 1000L; 1_000_000_000_000L |][round % 3]
+            let quadratics = [ for _ in 1 .. rnd.Next(1, 5) -> irreducibleQuadratic size ] |> List.distinct
+            // Two nearly equal pairs of roots.
+            let close = Parametric.primitivePart (polynomial [ 1_000_000; 0; -2_000_001 ]), Parametric.primitivePart (polynomial [ 1_000_000; 0; -2_000_003 ])
+            let quadratics = (if round % 5 = 0 then [ fst close; snd close ] else []) @ quadratics |> List.distinct
+            let others = [ irreducible (rnd.Next(-3, 4)) [ 1; 0; 0; 2 ]; irreducible (rnd.Next(-3, 4)) [ 1; 0; 0; 0; -6; 3 ] ] |> List.take (rnd.Next 3)
+            let powers = quadratics |> List.map (fun q -> q, 1 + rnd.Next 2)
+            let product =
+                (powers |> List.collect (fun (q, e) -> List.replicate e q)) @ others @ [ [| 1I; -3I |] ]
+                |> List.fold Poly.multiplyInteger [| 1I |]
+            let found = Parametric.factors token product
+            for q, e in powers do
+                Assert.IsTrue(found |> Array.exists (fun (f, m) -> m = e && f.AsSpan().SequenceEqual(ReadOnlySpan q)), Parametric.integerText "k" q)
+                count <- count + 1
+            let back = found |> Array.collect (fun (f, m) -> Array.replicate m f) |> Array.fold Poly.multiplyInteger [| 1I |]
+            Assert.AreSequenceEqual(product, back)
+        Console.WriteLine $"{count} quadratic factors"
+
+    /// rref, ref, solve and inverse against their definitions: at 125 rational values, and exactly in ℚ(√d) at the
+    /// irrational ones; the list of special values against the gcd of all minors.
+    [<TestMethod>]
+    member _.FormulasAgreeWithTheirDefinitions() =
+        let rnd = Random 20261220
+        let values = [| for d in 1 .. 5 do for n in -12 .. 12 -> Rational.Create(BigInteger n, BigInteger d) |] |> Array.distinct
+        let rational = Elimination.rationalField
+        let one, zero = Rational.One, Rational.Zero
+        let read (cell: string) =
+            match Expression.tryResult cell with
+            | Some (_, f) -> f
+            | None -> Parametric.constant (Rational.Parse cell)
+        /// "(1-3√5)/2" in ℚ(√d).
+        let radical (d: BigInteger) (cell: string) =
+            let m = Text.RegularExpressions.Regex.Match(cell, @"^\(?(-?\d+(?![\d√]))?(?:([+-]?)(\d*)√(\d+))?\)?(?:/(\d+))?$")
+            Assert.IsTrue(m.Success && (not m.Groups[4].Success || BigInteger.Parse m.Groups[4].Value = d), cell)
+            let number (g: Text.RegularExpressions.Group) missing = if g.Success && g.Value <> "" then BigInteger.Parse g.Value else missing
+            let q = number m.Groups[5] 1I
+            let b = if m.Groups[4].Success then number m.Groups[3] 1I * (if m.Groups[2].Value = "-" then -1I else 1I) else 0I
+            Radical.create d (Rational.Create(number m.Groups[1] 0I, q)) (Rational.Create(b, q))
+        /// p(x) and f(x) in any field.
+        let valueOf (field: Field<'T>) (lift: Rational -> 'T) x (p: Rational[]) = p |> Array.fold (fun acc c -> field.Add (field.Multiply acc x) (lift c)) field.Zero
+        let isNull' (field: Field<'T>) v = field.Score v = 0.0
+        let equal (field: Field<'T>) u v = isNull' field (field.Subtract u v)
+        let times (field: Field<'T>) (x: 'T[][]) (y: 'T[][]) =
+            x |> Array.map (fun row -> [| for c in 0 .. y[0].Length - 1 -> Seq.fold2 (fun sum u (v: 'T[]) -> field.Add sum (field.Multiply u v[c])) field.Zero row y |])
+        let same (field: Field<'T>) (x: 'T[][]) (y: 'T[][]) = x.Length = y.Length && Array.forall2 (Array.forall2 (equal field)) x y
+        /// m is the RREF of a (an echelon form when not reduced), by definition: its shape, as many rows as the rank, and every row of a a
+        /// combination of them with the coefficients its pivot columns give.
+        let isEchelon (field: Field<'T>) reduced (a: 'T[][]) (m: 'T[][]) rank =
+            let pivots = m |> Array.map (Array.tryFindIndex (isNull' field >> not)) |> Array.takeWhile Option.isSome |> Array.map Option.get
+            let shape =
+                pivots.Length = rank && m[rank..] |> Array.forall (Array.forall (isNull' field))
+                && pivots |> Seq.pairwise |> Seq.forall (fun (i, j) -> i < j)
+                && (not reduced || pivots |> Array.indexed |> Array.forall (fun (r, c) -> m |> Array.indexed |> Array.forall (fun (i, row) -> equal field row[c] (if i = r then field.One else field.Zero))))
+            let combination (row: 'T[]) =
+                let rest = Array.copy row
+                for r in 0 .. rank - 1 do
+                    let row, pivot = m[r], pivots[r]
+                    let multiple = field.Divide (rest[pivot]) (row[pivot])
+                    for c in 0 .. rest.Length - 1 do rest[c] <- field.Subtract (rest[c]) (field.Multiply multiple (row[c]))
+                rest |> Array.forall (isNull' field)
+            shape && Array.forall combination a
+        let mutable problems, special, irrational, points, rootCases, sameRank, silent, missed = 0, 0, 0, 0, 0, 0, 0, 0
+        for round in 1 .. 2400 do
+            let operation = [| "solve"; "rref"; "inverse"; "ref"; "solve"; "rref" |][round % 6]
+            let rows = rnd.Next(1, 4)
+            let columns = if operation = "inverse" then rows else rnd.Next(1, 5)
+            let a = if round % 3 = 0 then planted rnd rows columns else textbook rnd rows columns
+            let b =
+                match operation with
+                | "solve" ->
+                    // A third of them with a right side in the column space.
+                    if rnd.Next 3 = 0 then
+                        a |> Array.map (fun row -> [| Seq.fold Poly.add [| zero |] row |])
+                    else Array.init rows (fun _ -> [| polynomial [ (if rnd.Next 3 = 0 then rnd.Next(-2, 3) else 0); rnd.Next(-3, 4) ] |])
+                | "inverse" -> Array.init rows (fun i -> Array.init rows (fun j -> [| (if i = j then one else zero) |]))
+                | _ -> null
+            let whole = if isNull b then a else Array.map2 Array.append a b
+            let dA, dW = divisors a, divisors whole
+            let shown = operation + " " + (whole |> Array.map (Array.map (Parametric.polynomialText "k") >> String.concat " ") |> String.concat ";")
+            if operation = "inverse" && dA.Length < rows then
+                let error = Assert.ThrowsExactly<ArgumentException>(fun () ->
+                    CaseAnalysis.formulas token false 10 "k" operation (fun _ m -> m) (array2D a) (array2D b) |> ignore)
+                Assert.AreEqual("The matrix is singular.", error.Message)
+            else
+                problems <- problems + 1
+                let result = CaseAnalysis.formulas token (round % 2 = 0) 10 "k" operation (fun _ m -> m) (array2D a) (if isNull b then null else array2D b)
+                let cases = if isNull result.Cases then [||] else result.Cases
+                let outputs (item: ParameterCase option) = match item with Some item -> item.Outputs | None -> (if cases.Length = 0 then result.Outputs else cases[0].Outputs)
+                let statusOf (item: ParameterCase option) = match item with Some item -> item.Status | None -> (if cases.Length = 0 then result.Status else cases[0].Status)
+                let rankAt (d: Rational[][]) p = d |> Array.takeWhile (coprime p) |> Array.length
+                let expectedStatus rank rankWhole =
+                    match operation with
+                    | "solve" -> if rankWhole > rank then "inconsistent" elif rank = columns then "unique" else "infinite"
+                    | "inverse" -> if rank < columns then "singular" else (if cases.Length = 0 then "" else "invertible")
+                    | _ -> ""
+                Assert.AreEqual(expectedStatus dA.Length dW.Length, statusOf None, shown)
+                /// Whether the outputs are right for the matrices with a value put in.
+                let right (field: Field<'T>) rank rankWhole (a: 'T[][]) (b: 'T[][]) (found: (string * 'T[][]) list) =
+                    match operation, found with
+                    | ("rref" | "ref"), [ _, m ] -> isEchelon field (operation = "rref") a m rank
+                    | "inverse", [] -> rank < columns
+                    | "inverse", [ _, m ] -> same field (times field a m) b
+                    | "solve", [] -> rankWhole > rank
+                    | "solve", ((_, x) :: rest) ->
+                        rankWhole = rank && same field (times field a x) b
+                        && (match rest with
+                            | [] -> rank = columns
+                            | [ _, n ] ->
+                                n[0].Length = columns - rank && times field a n |> Array.forall (Array.forall (isNull' field))
+                                && numericRankOf field n = n[0].Length
+                            | _ -> false)
+                    | _ -> false
+                /// The outputs in general at x; None where a denominator is 0.
+                let general (field: Field<'T>) lift x =
+                    let value (f: RationalFunction) = valueOf field lift x f.Numerator, valueOf field lift x f.Denominator
+                    let all = outputs None |> Array.map (fun o -> o.Name, o.Cells |> Array.map (Array.map (read >> value))) |> List.ofArray
+                    if all |> List.exists (snd >> Array.exists (Array.exists (snd >> isNull' field))) then None
+                    else Some (all |> List.map (fun (name, m) -> name, m |> Array.map (Array.map (fun (n, d) -> field.Divide n d))))
+                // Rational values.
+                for x in values do
+                    points <- points + 1
+                    let av = a |> Array.map (Array.map (at x))
+                    let bv = if isNull b then null else b |> Array.map (Array.map (at x))
+                    let rank = numericRank av
+                    let rankWhole = if isNull b then rank else numericRank (Array.map2 Array.append av bv)
+                    let generally = general rational id x
+                    match cases |> Array.tryFind (fun item -> item.Value = string x) with
+                    | None ->
+                        Assert.IsTrue(generally.IsSome && right rational rank rankWhole av bv generally.Value, $"{shown} at {x}")
+                    | Some item ->
+                        special <- special + 1
+                        Assert.AreEqual(expectedStatus rank rankWhole, item.Status, shown)
+                        let found = item.Outputs |> Array.map (fun o -> o.Name, o.Cells |> Array.map (Array.map Rational.Parse)) |> List.ofArray
+                        Assert.IsTrue(right rational rank rankWhole av bv found, $"{shown} at {x}")
+                        // Listed only when the formulas in general do not hold there.
+                        Assert.IsFalse(generally.IsSome && right rational rank rankWhole av bv generally.Value, $"{shown} is not special at {x}")
+                        if rank = dA.Length then sameRank <- sameRank + 1
+                        if generally.IsSome then silent <- silent + 1
+                        if operation = "solve" && dA.Length > 0 && not (isZero dA[dA.Length - 1]) && not (at x dA[dA.Length - 1]).IsZero then missed <- missed + 1
+                // Irrational values, exactly: the special ones, and √2, (1+√5)/2, 1−√3 where they are not special.
+                let check (x: Quadratic) (item: ParameterCase option) =
+                    let field, lift = Radical.field x.D, Radical.ofRational x.D
+                    let put = Array.map (Array.map (valueOf field lift x))
+                    let av, bv = put a, (if isNull b then null else put b)
+                    // Its minimal polynomial: (k − a)² − b²d.
+                    let norm = Rational.Subtract(Rational.Multiply(x.A, x.A), Rational.Multiply(Rational.Multiply(x.B, x.B), Rational.Create(x.D, 1I)))
+                    let minimal = [| one; Rational.Multiply(number -2, x.A); norm |]
+                    let rank = rankAt dA minimal
+                    let rankWhole = if isNull b then rank else rankAt dW minimal
+                    let generally = general field lift x
+                    match item with
+                    | None -> Assert.IsTrue(generally.IsSome && right field rank rankWhole av bv generally.Value, $"{shown} at {Radical.format x}")
+                    | Some item ->
+                        irrational <- irrational + 1
+                        Assert.AreEqual(expectedStatus rank rankWhole, item.Status, shown)
+                        let found = item.Outputs |> Array.map (fun o -> o.Name, o.Cells |> Array.map (Array.map (radical x.D))) |> List.ofArray
+                        Assert.IsTrue(right field rank rankWhole av bv found, $"{shown} at {Radical.format x}")
+                        Assert.IsFalse(generally.IsSome && right field rank rankWhole av bv generally.Value, $"{shown} is not special at {Radical.format x}")
+                let fixedValues = [ Radical.create 2I zero one; Radical.create 5I (Rational.Create(1I, 2I)) (Rational.Create(1I, 2I)); Radical.create 3I one (number -1) ]
+                for x in fixedValues do
+                    if cases |> Array.exists (fun item -> item.Value = Radical.format x) |> not then check x None
+                for item in cases do
+                    if item.Kind = "value" && item.Value.Contains '√' then
+                        let d = BigInteger.Parse (Text.RegularExpressions.Regex.Match(item.Value, @"√(\d+)")).Groups[1].Value
+                        check (radical d item.Value) (Some item)
+                    elif item.Kind = "roots" then
+                        rootCases <- rootCases + 1
+                        let p = (read item.Polynomial).Numerator
+                        let rank = rankAt dA p
+                        let rankWhole = if isNull b then rank else rankAt dW p
+                        for s in rank + 1 .. dA.Length do Assert.IsTrue(divides p dA[s - 1], shown)
+                        for s in rankWhole + 1 .. dW.Length do Assert.IsTrue(divides p dW[s - 1], shown)
+                        Assert.AreEqual(expectedStatus rank rankWhole, item.Status, shown)
+                        if item.Outputs.Length > 0 then Assert.AreEqual(string rank, item.Outputs[0].Cells[0][0], shown)
+                        Assert.AreNotEqual(0, item.Approximate.Length)
+        Console.WriteLine $"{problems} problems, {points} rational values put in, {special} special rational values ({sameRank} with the same rank, {silent} where the formulas in general are defined but wrong, {missed} that A alone does not show), {irrational} special irrational values, {rootCases} polynomials of degree 3 or more"
+        for count in [ sameRank; silent; missed; irrational; rootCases ] do Assert.IsGreaterThan(20, count)
+
+    [<TestMethod>]
+    member _.FormulaCases() =
+        let solve a b = MatrixEngine.Calculate(CalculationRequest(Operation = "solve", Mode = ArithmeticMode.Exact, A = parse a, B = parse b, ShowSteps = true))
+        let text (result: CalculationResult) =
+            let outputs (items: ResultMatrix[]) = items |> Array.map (fun o -> $"""{o.Name}={o.Cells |> Array.map (String.concat " ") |> String.concat ";"}""") |> String.concat " "
+            if isNull result.Cases then $"{result.Status} {outputs result.Outputs}".Trim()
+            else result.Cases |> Array.map (fun item -> $"{ExactFormat.CaseCondition(result.Parameters[0], item)}: {item.Status} {outputs item.Outputs}".TrimEnd()) |> String.concat " | "
+        for expected, result in
+            [ "k ≠ 1, k ≠ -2: unique solution=-(k+1)/(k+2);1/(k+2);(k+1)^2/(k+2) | k = 1: infinite solution=1;0;0 null-space=-1 -1;1 0;0 1 | k = -2: inconsistent",
+              solve "k 1 1;1 k 1;1 1 k" "1;k;k^2"
+              // The value only [A | b] shows.
+              "k ≠ 1: inconsistent | k = 1: infinite solution=1;0 null-space=-1;1", solve "1 1;1 1" "1;k"
+              // The pivot k+2 is 0 at −2, but nothing changes there.
+              "result=1 0;0 1", run "rref" "k+2 k+1;k+1 k"
+              // The rank stays 1, the formula does not hold.
+              "k ≠ 0:  rref=1 1/k | k = 0:  rref=0 1", run "rref" "k 1"
+              // A row echelon form stays one at 0; the next one does not.
+              "result=k 1", run "gaussian" "k 1"
+              "k ≠ 0:  ref=k 1;0 1 | k = 0:  ref=0 1;0 0", run "ref" "k 1;k 2"
+              "k ≠ 0: invertible inverse=1/k 0;0 1 | k = 0: singular", run "inverse" "k 0;0 1"
+              "result=1 -k;0 1", run "inverse" "1 k;0 1"
+              "k ≠ √2, k ≠ -√2: unique solution=0;0 | k = √2: infinite solution=0;0 null-space=-√2/2;1 | k = -√2: infinite solution=0;0 null-space=√2/2;1",
+              solve "k 1;2 k" "0;0" ] do
+            Assert.AreEqual(expected, text result)
+        let cubic = run "inverse" "k 1 0;0 k 1;1 3 k"
+        Assert.AreEqual("k^3-3k+1 = 0 (k ≈ 1.532088886, 0.3472963553, -1.879385242)", ExactFormat.CaseCondition("k", cubic.Cases[1]))
+        Assert.AreEqual(("singular", 0), (cubic.Cases[1].Status, cubic.Cases[1].Outputs.Length))
+        // A⁻² · A² = I; a zero determinant is refused as for numbers.
+        let power exponent a = MatrixEngine.Calculate(CalculationRequest(Operation = "power", Mode = ArithmeticMode.Exact, A = parse a, Exponent = exponent, ShowSteps = true))
+        let inverse = power -2 "k 1;1 k"
+        Assert.AreEqual("k ≠ 1, k ≠ -1: invertible power=(k^2+1)/((k-1)^2(k+1)^2) -2k/((k-1)^2(k+1)^2);-2k/((k-1)^2(k+1)^2) (k^2+1)/((k-1)^2(k+1)^2) | k = 1: singular | k = -1: singular", text inverse)
+        Assert.AreEqual("result=1 -2k;0 1", text (power -2 "1 k;0 1"))
+        Assert.AreEqual("The matrix is singular.", Assert.ThrowsExactly<ArgumentException>(fun () -> run "inverse" "k k;k k" |> ignore).Message)
+        // Reports of all of them.
+        let options = LatexOptions()
+        for operation, a, b in [ "solve", "k 1 1;1 k 1;1 1 k", "1;k;k^2"; "solve", "k 1 0;0 k 1;1 3 k", "1;0;0"; "solve", "k 1 0;0 k 1;1 3 k", "0;0;0"; "rref", "k 1 0 1;0 k 1 0;1 3 k 2", "0"
+                                 "ref", "k 1;1 k", "0"; "inverse", "k 1;-1 k", "0"; "power", "k 1 0;0 k 1;1 3 k", "0"; "solve", "1 1;1 1", "1;k" ] do
+            let request = CalculationRequest(Operation = operation, Mode = ArithmeticMode.Exact, A = parse a, B = parse b, Exponent = -1, ShowSteps = true)
+            let result = MatrixEngine.Calculate request
+            for latex in [ LatexFormat.Report(request, result, options, token); LatexFormat.Document(result, operation, ArithmeticMode.Exact, options) ] do
+                Assert.Contains("\\end{document}", latex)
+                if not (isNull result.Cases) then Assert.Contains("\\paragraph{Case 1}", latex)
+            Assert.DoesNotContain("≠", LatexFormat.Result(result, operation, ArithmeticMode.Exact, options))
+
     /// The size limit, degree 4 everywhere: in time, or the clear refusal; and it can be cancelled.
     [<TestMethod>]
     member _.LimitsAndCancellation() =
@@ -262,5 +509,14 @@ type CasesTests() =
         let result = MatrixEngine.Calculate(request "rank" dense false)
         Console.WriteLine $"determinant {first.TotalSeconds:F1} s, both {clock.Elapsed.TotalSeconds:F1} s, {result.Warnings.Length} warnings"
         Assert.IsLessThan(60.0, clock.Elapsed.TotalSeconds)
+        for operation in [ "rref"; "solve"; "inverse" ] do
+            clock.Restart()
+            let request = CalculationRequest(Operation = operation, Mode = ArithmeticMode.Exact, A = dense, B = (dense |> Array.map Array.rev), ShowSteps = true)
+            let cases = (MatrixEngine.Calculate request).Cases
+            Console.WriteLine $"{operation} {clock.Elapsed.TotalSeconds:F1} s, {(if isNull cases then 0 else cases.Length)} cases"
+            Assert.IsLessThan(60.0, clock.Elapsed.TotalSeconds)
         use source = new CancellationTokenSource(1)
-        Assert.Throws<OperationCanceledException>(fun () -> MatrixEngine.Calculate(request "rank" dense true, source.Token) |> ignore) |> ignore
+        // Several seconds of work, so the timer comes first on a busy machine too; and the cancellation is prompt.
+        clock.Restart()
+        Assert.Throws<OperationCanceledException>(fun () -> MatrixEngine.Calculate(request "inverse" dense true, source.Token) |> ignore) |> ignore
+        Assert.IsLessThan(3.0, clock.Elapsed.TotalSeconds)

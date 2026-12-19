@@ -582,8 +582,6 @@ internal static partial class OperationText
                 ("含參數時，A 與 B 最多 8 列、8 行。", "パラメーターを含む場合、A と B は 8 行 8 列までです。"),
             "The result exceeds degree 64 in the parameter." =>
                 ("結果中參數的次數超過 64。", "結果に含まれるパラメーターの次数が 64 を超えています。"),
-            "With a parameter, the exponent of a matrix power cannot be negative." =>
-                ("含參數時，矩陣次方的指數不能是負數。", "パラメーターを含む場合、行列の累乗に負の指数は使えません。"),
             "A has no parameter, so there was nothing to substitute." =>
                 ("A 沒有參數，沒有代入任何值。", "A にパラメーターがないため、何も代入していません。"),
             "The parameter λ is the variable of the characteristic polynomial. Use another letter, e.g. k." =>

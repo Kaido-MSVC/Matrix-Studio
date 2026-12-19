@@ -24,6 +24,8 @@ module internal Parametric =
     let maxAxis = 8
 
     let private tooLarge () = Limits.fail "An intermediate fraction exceeds 16,384 bits."
+    /// For the remainders inside a GCD: 2·64·16,384 bits bounds them; with room for one step.
+    let private gcdLimit = 8_388_608L
 
     // ---- ℚ[k] ----
 
@@ -104,7 +106,7 @@ module internal Parametric =
         else
             let cn, pn = primitive n
             let cd, pd = primitive d
-            let g = try Poly.gcdInteger Poly.bitLimit CancellationToken.None pn pd with Poly.TooLarge -> tooLarge ()
+            let g = try Poly.gcdInteger gcdLimit CancellationToken.None pn pd with Poly.TooLarge -> tooLarge ()
             let pn, pd = divideExactly pn g, divideExactly pd g
             let lead = Rational.Create(pd[0], BigInteger.One)
             let factor = Rational.Divide(cn, Rational.Multiply(cd, lead))
@@ -148,34 +150,49 @@ module internal Parametric =
     /// The parameter itself, the only factor written without parentheses.
     let isVariable (p: BigInteger[]) = p.Length = 2 && p[0].IsOne && p[1].IsZero
 
+    /// The GCD of primitive integer polynomials, without the 16,384-bit limit of the results: intermediate remainders
+    /// of coefficients within it can be longer, but not past this limit for the degrees here.
+    let gcd token (p: BigInteger[]) (q: BigInteger[]) =
+        try Poly.gcdInteger gcdLimit token p q with Poly.TooLarge -> tooLarge ()
+
+    /// p = Π sᵢ^i for a primitive p, as (sᵢ, i) with sᵢ square-free of degree ≥ 1 (Musser's algorithm).
+    let private squareFreeParts token (p: BigInteger[]) =
+        if p.Length = 2 || Poly.squareFreeQuickly p then [ p, 1 ]
+        else
+            let repeated = gcd token p (Poly.derivativeInteger p)
+            let rec parts (w: BigInteger[]) (c: BigInteger[]) i =
+                if w.Length = 1 then []
+                else
+                    let y = gcd token w c
+                    let z = divideExactly w y
+                    let rest = parts y (divideExactly c y) (i + 1)
+                    if z.Length > 1 then (z, i) :: rest else rest
+            parts (divideExactly p repeated) repeated 1
+
     /// The factors of a primitive p (positive leading coefficient, degree ≥ 1) over ℤ with their multiplicities: every
-    /// linear factor, the quadratic ones Poly.quadraticFactors finds, and what is left of each multiplicity in one
-    /// piece. Their product is always p. By y = a·k with a the leading coefficient, where aⁿ⁻¹·p(y/a) is monic.
+    /// linear and every quadratic factor, without exception, and what is left of each multiplicity in one piece
+    /// (factors of degree 3 and more may stay together). Their product is p.
     /// Order: by degree, then linear factors by root from large to small (k, then k − 1, k + 2), others by coefficients.
     let factors (token: CancellationToken) (p: BigInteger[]) : (BigInteger[] * int)[] =
-        let a = p[0]
-        let monic = p |> Array.mapi (fun i c -> if i = 0 then BigInteger.One else c * BigInteger.Pow(a, i - 1))
-        /// The primitive factor of p that belongs to the factor f(y) of the monic polynomial.
-        let back (f: BigInteger[]) =
-            let d = f.Length - 1
-            let c = f |> Array.mapi (fun i v -> v * BigInteger.Pow(a, d - i))
-            let content = c |> Array.fold (fun g v -> BigInteger.GreatestCommonDivisor(g, v)) BigInteger.Zero
-            c |> Array.map (fun v -> v / content)
-        let separated, parts = try true, Poly.squareFreeParts Poly.bitLimit token monic with Poly.TooLarge -> false, [| monic, 1 |]
         let found =
-            [| for part, multiplicity in parts do
-                   // Past the bit limit p stays whole: it may have repeated roots, which the search below cannot take.
-                   if not separated then yield back part, multiplicity
-                   else
-                       let mutable rest = part
-                       for root in Poly.integerRoots token part (Poly.cauchyBound part) do
-                           yield back [| BigInteger.One; -root |], multiplicity
-                           rest <- fst (Poly.syntheticDivision rest root)
-                       if rest.Length > 1 then
-                           let approximate = rest |> Array.map (fun c -> Rational.Create(c, BigInteger.One)) |> Poly.approximateRoots
-                           let quadratics, rest = Poly.quadraticFactors token rest approximate
-                           for q in quadratics do yield back q, multiplicity
-                           if rest.Length > 1 then yield back rest, multiplicity |]
+            [| for part, multiplicity in squareFreeParts token p do
+                   // By y = a·k with a the leading coefficient: aⁿ⁻¹·part(y/a) is monic, its roots are a times those of part.
+                   let a = part[0]
+                   let monic = part |> Array.mapi (fun i c -> if i = 0 then BigInteger.One else c * BigInteger.Pow(a, i - 1))
+                   let bound = part |> Array.fold (fun m c -> BigInteger.Max(m, BigInteger.Abs c)) BigInteger.Zero |> (+) a
+                   /// The primitive factor of part that belongs to the factor f(y) of the monic polynomial.
+                   let back (f: BigInteger[]) =
+                       let d = f.Length - 1
+                       let c = f |> Array.mapi (fun i v -> v * BigInteger.Pow(a, d - i))
+                       let content = c |> Array.fold (fun g v -> BigInteger.GreatestCommonDivisor(g, v)) BigInteger.Zero
+                       c |> Array.map (fun v -> v / content)
+                   let mutable rest = monic
+                   for root in Poly.integerRoots token monic bound do
+                       yield back [| BigInteger.One; -root |], multiplicity
+                       rest <- fst (Poly.syntheticDivision rest root)
+                   let quadratics, rest = Poly.allQuadraticFactors token rest bound
+                   for q in quadratics do yield back q, multiplicity
+                   if rest.Length > 1 then yield back rest, multiplicity |]
         let compare (x: BigInteger[], _) (y: BigInteger[], _) =
             if x.Length <> y.Length then compare x.Length y.Length
             elif isVariable x || isVariable y then compare (isVariable y) (isVariable x)

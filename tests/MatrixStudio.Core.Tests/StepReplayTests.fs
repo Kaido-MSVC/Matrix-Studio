@@ -109,7 +109,8 @@ type StepReplayTests() =
 
     let run operation (a: string[][]) (b: string[][]) =
         let request = CalculationRequest(Operation = operation, Mode = ArithmeticMode.Exact, A = a, B = b, ShowSteps = true, Exponent = -1)
-        (MatrixEngine.Calculate request).Steps
+        // A random matrix can have determinant 0, which inverse refuses.
+        try (MatrixEngine.Calculate request).Steps with :? ArgumentException as e when e.Message = "The matrix is singular." -> [||]
 
     let randomCell (rnd: Random) =
         let degree = if rnd.Next 3 = 0 then 0 else rnd.Next(1, 3)
@@ -140,7 +141,9 @@ type StepReplayTests() =
             [| [| "k"; string u; n () |]; [| string v; $"k+{rnd.Next 3}"; n () |]; [| $"{u}k"; string (u * u); $"{n ()}+0k" |] |]
         for round in 1 .. 250 do
             let rows, columns = rnd.Next(2, 5), rnd.Next(2, 5)
-            for operation, a, b in [ "rank", matrix rows columns, null; "determinant", matrix rows rows, null; "rank", irrational (), null ] do
+            for operation, a, b in [ "rank", matrix rows columns, null; "determinant", matrix rows rows, null; "rank", irrational (), null
+                                     "rref", matrix rows columns, null; "ref", matrix rows columns, null; "solve", matrix rows columns, matrix rows 1
+                                     "solve", irrational (), matrix 3 1; "inverse", irrational (), null ] do
                 let steps = run operation a b
                 exact <- exact + replay exactField parseExact sameExact isRational steps
                 radical <- radical + replay floatField parseFloat sameFloat (fun text -> isReal text && not (text.Contains 'k')) steps

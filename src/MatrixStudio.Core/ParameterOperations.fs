@@ -7,7 +7,8 @@ open System.Threading
 /// listed here take numbers only, and refuse the parameter where they read it (ParameterUnsupported).
 module internal ParameterOperations =
     /// The operations that take a parameter. substitute gives it a value, and always runs here.
-    let operations = [| "add"; "subtract"; "multiply"; "scale"; "transpose"; "trace"; "power"; "substitute"; "determinant"; "rank" |]
+    let operations = [| "add"; "subtract"; "multiply"; "scale"; "transpose"; "trace"; "power"; "substitute"; "determinant"; "rank"
+                        "solve"; "ref"; "gaussian"; "rref"; "gauss-jordan"; "inverse" |]
     let private usesScalar operation =
         match operation with
         | "scale" | "divide" | "vector-scale" | "substitute" -> true
@@ -61,6 +62,11 @@ module internal ParameterOperations =
                               trace.Warnings, parameters)
         let multiply = Elimination.product field trace request.ShowSteps token
         let square () = Limits.square (a.GetLength 0) (a.GetLength 1)
+        let numerators = Array2D.map (fun (f: RationalFunction) -> f.Numerator)
+        let cases operation finish (right: RationalFunction[,]) =
+            CaseAnalysis.formulas token request.ShowSteps request.Precision parameter operation finish (numerators a)
+                (if isNull right then null else numerators right)
+        let unchanged _ data = data
         match request.Operation with
         | "add" -> Elimination.entrywise trace field.Add a b.Value |> result
         | "subtract" -> Elimination.entrywise trace field.Subtract a b.Value |> result
@@ -73,8 +79,13 @@ module internal ParameterOperations =
             result (array2D [ [ sum ] ])
         | "power" ->
             square ()
-            if request.Exponent < 0 then Limits.fail "With a parameter, the exponent of a matrix power cannot be negative."
-            Elimination.powerOf multiply token a (int64 request.Exponent) (Elimination.identity field (a.GetLength 0)) |> result
+            let identity = Elimination.identity field (a.GetLength 0)
+            if request.Exponent >= 0 then Elimination.powerOf multiply token a (int64 request.Exponent) identity |> result
+            else
+                let finish trace inverse =
+                    let multiply = Elimination.product field trace request.ShowSteps token
+                    Elimination.powerOf multiply token inverse (-(int64 request.Exponent)) identity
+                cases "power" finish identity
         | "substitute" ->
             let value =
                 match Parametric.tryConstant scalar.Value with
@@ -92,4 +103,10 @@ module internal ParameterOperations =
             result data
         | "determinant" -> CaseAnalysis.determinant token request.ShowSteps parameter (a |> Array2D.map _.Numerator)
         | "rank" -> CaseAnalysis.rank token request.ShowSteps request.Precision parameter (a |> Array2D.map _.Numerator)
+        | "ref" | "gaussian" -> cases "ref" unchanged null
+        | "rref" | "gauss-jordan" -> cases "rref" unchanged null
+        | "solve" -> cases "solve" unchanged b.Value
+        | "inverse" ->
+            square ()
+            cases "inverse" unchanged (Elimination.identity field (a.GetLength 0))
         | _ -> Limits.fail "Unknown operation."

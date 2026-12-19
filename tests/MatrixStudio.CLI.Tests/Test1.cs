@@ -222,6 +222,13 @@ public sealed class CliTests
             var csv = await Run("rank", "--input", a, "--mode", "exact", "--format", "csv");
             Assert.AreEqual(4, csv.Code);
             StringAssert.Contains(csv.Error, "This result has 3 cases");
+            var b = Path.Combine(folder.FullName, "b.csv");
+            File.WriteAllText(b, "1\n1");
+            var solve = await Run("solve", "--a", a, "--b", b, "--mode", "exact");
+            Assert.AreEqual("depends-on-parameter\nparameter k\n\nk ≠ 1, k ≠ -1: unique\nsolution\n1/(k+1)\n1/(k+1)\n\nk = 1: infinite\nsolution\n1\n0\nnull-space\n-1\n1\n\nk = -1: inconsistent",
+                solve.Output.Trim().ReplaceLineEndings("\n"), solve.Error);
+            var power = await Run("power", "--input", a, "--mode", "exact", "--exponent", "-1", "--format", "latex");
+            StringAssert.Contains(power.Output, "\\frac{k}{(k - 1)(k + 1)}");
             var determinant = await Run("determinant", "--input", a, "--mode", "exact");
             Assert.AreEqual("k^2-1\ndet(A) = (k-1)(k+1)", determinant.Output.Trim().ReplaceLineEndings("\n"));
             // CSV: the polynomial only, with the apostrophe that keeps spreadsheets from reading it as something else.

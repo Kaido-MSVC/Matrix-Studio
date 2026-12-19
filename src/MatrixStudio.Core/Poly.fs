@@ -489,6 +489,88 @@ module internal Poly =
             rest <- [| BigInteger.One |]
         found.ToArray(), rest
 
+    /// Whether one of the first 30 primes shows that f is square-free; false means undecided.
+    let squareFreeQuickly (f: BigInteger[]) = primes.Value |> Array.take quickPrimes |> Array.exists (squareFreeModulo f)
+
+    /// Every monic integer quadratic λ² + aλ + b dividing g, complete (v0.9.0: a parameter's special values a ± b√d must
+    /// not be missed), and what is left of g. g is monic and square-free without integer roots, so each of them is
+    /// irreducible; bound is at least the absolute value of every root. Modulo a prime p with g mod p square-free, a
+    /// quadratic factor is one of the p² monic quadratics that divide g there; each of those lifts to exactly one
+    /// factor modulo p^(2^k) (Newton's iteration on the remainder: Bairstow's method over the p-adic integers). Past
+    /// twice the largest possible coefficient, the symmetric residues are the only candidate, kept when it divides g
+    /// exactly.
+    let allQuadraticFactors (token: CancellationToken) (g: BigInteger[]) (bound: BigInteger) =
+        if g.Length < 3 || g.Length = 4 then [||], g   // a cubic with a quadratic factor would have an integer root
+        elif g.Length = 3 then [| g |], [| BigInteger.One |]
+        else
+            match primes.Value |> Array.tryFind (fun p -> p < 65536 && (token.ThrowIfCancellationRequested(); squareFreeModulo g p)) with
+            | None -> Limits.fail "No prime suitable for the exact factor search was found."
+            | Some p ->
+                let prime = int64 p
+                let gp = reduceModulo g prime
+                /// The remainder r₁λ + r₀ of g by λ² + aλ + b modulo p is 0.
+                let dividesModulo (a: int64) (b: int64) =
+                    let mutable u, v = 0L, 0L   // the last two coefficients of the quotient
+                    for i in 0 .. gp.Length - 2 do
+                        let next = ((gp[i] - a * u - b * v) % prime + prime) % prime
+                        v <- u
+                        u <- next
+                    u = 0L && (gp[gp.Length - 1] - b * v) % prime = 0L
+                /// x⁻¹ mod m (x and m coprime) by the extended Euclidean algorithm.
+                let inverse (x: BigInteger) (m: BigInteger) =
+                    let mutable r0, r1 = m, modulo x m
+                    let mutable t0, t1 = BigInteger.Zero, BigInteger.One
+                    while not r1.IsZero do
+                        let q = r0 / r1
+                        let r2 = r0 - q * r1
+                        let t2 = t0 - q * t1
+                        r0 <- r1
+                        r1 <- r2
+                        t0 <- t1
+                        t1 <- t2
+                    modulo t0 m
+                /// Quotient and remainder (r₁, r₀) of f by λ² + aλ + b modulo m.
+                let divide (f: BigInteger[]) a b m =
+                    let r = Array.copy f
+                    for i in 0 .. f.Length - 3 do
+                        r[i] <- modulo r[i] m
+                        r[i + 1] <- r[i + 1] - r[i] * a
+                        r[i + 2] <- r[i + 2] - r[i] * b
+                    r[.. f.Length - 3], modulo r[f.Length - 2] m, modulo r[f.Length - 1] m
+                let largest = BigInteger.Max(2I * bound, bound * bound)
+                let target = 2I * largest + BigInteger.One
+                let found = ResizeArray<BigInteger[]>()
+                let mutable rest = g
+                for a0 in 0 .. p - 1 do
+                    token.ThrowIfCancellationRequested()
+                    for b0 in 0 .. p - 1 do
+                        if rest.Length > 3 && dividesModulo (int64 a0) (int64 b0) then
+                            let mutable a, b, m = BigInteger a0, BigInteger b0, BigInteger p
+                            while m <= target do
+                                token.ThrowIfCancellationRequested()
+                                m <- m * m
+                                let quotient, r1, r0 = divide g a b m
+                                // (Δa·λ + Δb)·(s₁λ + s₀) = r₁λ + r₀ modulo λ² + aλ + b, with s the quotient's remainder.
+                                let s1, s0 =
+                                    let _, s1, s0 = divide (Array.append [| BigInteger.Zero; BigInteger.Zero |] quotient) a b m
+                                    s1, s0
+                                let t = s0 - a * s1
+                                let d = inverse (t * s0 + b * s1 * s1) m
+                                a <- modulo (a + (r1 * s0 - r0 * s1) * d) m
+                                b <- modulo (b + (t * r0 + b * s1 * r1) * d) m
+                            let symmetric (x: BigInteger) = if x > m / 2I then x - m else x
+                            let a, b = symmetric a, symmetric b
+                            if BigInteger.Abs a <= largest && BigInteger.Abs b <= largest then
+                                match tryDivideMonic rest [| BigInteger.One; a; b |] with
+                                | Some quotient ->
+                                    found.Add [| BigInteger.One; a; b |]
+                                    rest <- quotient
+                                | None -> ()
+                if rest.Length = 3 then
+                    found.Add rest
+                    rest <- [| BigInteger.One |]
+                found.ToArray(), rest
+
     /// Approximate roots of a monic polynomial with rational coefficients: the eigenvalues of its companion matrix
     /// (Math.NET Evd), after the substitution λ = 2^e·t that brings the coefficients near 1, so that neither tiny
     /// nor huge coefficients leave the range of a double. For display (λ≈) and the quadratic search only.

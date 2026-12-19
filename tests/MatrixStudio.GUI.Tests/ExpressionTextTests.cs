@@ -31,7 +31,7 @@ public sealed class ExpressionTextTests
     public void ParameterMessages()
     {
         // The two codes only a calculation gives.
-        foreach (var (error, code) in new[] { (Failure("rref", "k 1"), ExpressionErrorCode.ParameterUnsupported), (Failure("substitute", "k", "t"), ExpressionErrorCode.ParameterInValue) })
+        foreach (var (error, code) in new[] { (Failure("lu", "k 1"), ExpressionErrorCode.ParameterUnsupported), (Failure("substitute", "k", "t"), ExpressionErrorCode.ParameterInValue) })
         {
             var detail = ExpressionText.Find(error)!;
             Assert.AreEqual(code, detail.Error.Code);
@@ -44,7 +44,6 @@ public sealed class ExpressionTextTests
         {
             Failure("char-poly", "λ").Message, Failure("transpose", "k 1 1 1 1 1 1 1 1").Message,
             Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "power", Mode = ArithmeticMode.Exact, A = [["k"]], Exponent = 65 })).Message,
-            Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "power", Mode = ArithmeticMode.Exact, A = [["k"]], Exponent = -1 })).Message,
             MatrixEngine.Calculate(new CalculationRequest { Operation = "substitute", Mode = ArithmeticMode.Exact, A = [["1"]], Scalar = "2" }).Warnings[0]
         })
         {

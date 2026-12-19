@@ -189,7 +189,9 @@ type StepKind =
     /// "minor" (no snapshot: Value a minor of order Count, the rank in general, that is not 0; Depth 1 when it is
     /// ±det(A)), "value" (Value a special value; the snapshot A with it put in; its elimination follows), "unchanged" (no
     /// snapshot: Value a polynomial at whose roots the rank is Count as in general), "roots" (no snapshot: Value a
-    /// polynomial at whose roots the rank is Count) or "no-real-root" (no snapshot: Value the polynomial).
+    /// polynomial at whose roots the rank is Count) or "no-real-root" (no snapshot: Value the polynomial). Systems, echelon
+    /// forms and inverses: "candidates" (no snapshot: Value the product whose roots are calculated anew), "same" (no
+    /// snapshot: the general result holds at the roots of Value) and "roots-status" (as "roots", Space the status).
     | ParameterCase = 25
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the

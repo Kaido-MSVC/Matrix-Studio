@@ -78,8 +78,8 @@ type ParametricTests() =
         Assert.AreEqual("2k", cells (exact "add" "k" "K" "1"))
         // B is not read by transpose; also operations that take numbers only report a second name first.
         Assert.AreEqual("k", cells (exact "transpose" "k" "t" "t"))
-        Assert.AreEqual("A[1,2]: Only one parameter is allowed: found 'k' and 't'.", refusal "rref" "k t" null "1")
-        Assert.AreEqual("A[1,2]: This operation does not take the parameter 'k'; use substitute to give it a value first.", refusal "rref" "1 k" null "1")
+        Assert.AreEqual("A[1,2]: Only one parameter is allowed: found 'k' and 't'.", refusal "lu" "k t" null "1")
+        Assert.AreEqual("A[1,2]: This operation does not take the parameter 'k'; use substitute to give it a value first.", refusal "lu" "1 k" null "1")
         Assert.AreEqual("The parameter λ is the variable of the characteristic polynomial. Use another letter, e.g. k.", refusal "char-poly" "λ" null "1")
         let floating = refused (fun () -> MatrixEngine.Calculate(request "add" ArithmeticMode.Float "1 k" "1 1" "1" 1) |> ignore)
         Assert.AreEqual("A[1,2]: The parameter 'k' needs exact mode.", floating.Message)
@@ -141,7 +141,8 @@ type ParametricTests() =
         let power exponent = cells (MatrixEngine.Calculate(request "power" ArithmeticMode.Exact "k^4" null "1" exponent))
         Assert.AreEqual("k^64", power 16)
         Assert.AreEqual("The result exceeds degree 64 in the parameter.", (refused (fun () -> power 17 |> ignore)).Message)
-        Assert.AreEqual("With a parameter, the exponent of a matrix power cannot be negative.", (refused (fun () -> power -1 |> ignore)).Message)
+        for exponent in [ -17; -999999999; Int32.MinValue ] do
+            Assert.AreEqual("The result exceeds degree 64 in the parameter.", (refused (fun () -> power exponent |> ignore)).Message)
         // Refused before anything is expanded.
         let watch = Stopwatch.StartNew()
         for text in [ "2^999999999"; "(k+1)^999999999"; "9^9^9"; "(k+1)^-999999999"; "k^9^9^9"; String.replicate 70 "(" + "k"; String.replicate 600 "k+" + "k" ] do
