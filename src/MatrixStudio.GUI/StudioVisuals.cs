@@ -43,6 +43,26 @@ internal static class StudioVisuals
         return button;
     }
 
+    /// <summary>
+    /// Takes over what is typed in a NumberBox. The control does so itself only after Enter or the loss of focus, which can
+    /// come after the Click of the button pressed next; until then both Value and Text are the old ones. Call this
+    /// before reading Value in a button. Setting Text validates it and raises ValueChanged.
+    /// </summary>
+    public static void Commit(NumberBox box)
+    {
+        if (Input(box) is { } input && input.Text != box.Text) box.Text = input.Text;
+
+        static TextBox? Input(DependencyObject parent)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if ((child as TextBox ?? Input(child)) is { } found) return found;
+            }
+            return null;
+        }
+    }
+
     public static KeyboardAccelerator Shortcut(VirtualKey key, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None) =>
         new() { Key = key, Modifiers = modifiers };
 

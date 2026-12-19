@@ -263,7 +263,11 @@ internal sealed class Transform3DPage : UserControl
         foreach (var field in fields) row.Children.Add(field);
         var button = new Button { Content = label, VerticalAlignment = VerticalAlignment.Bottom, MinWidth = 72 };
         AutomationProperties.SetAutomationId(button, id);
-        button.Click += (_, _) => ApplyPreset(build);
+        button.Click += (_, _) =>
+        {
+            foreach (var box in fields.OfType<NumberBox>()) StudioVisuals.Commit(box);
+            ApplyPreset(build);
+        };
         row.Children.Add(button);
         return row;
     }

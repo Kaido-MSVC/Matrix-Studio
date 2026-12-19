@@ -2,8 +2,8 @@
 param(
     [Parameter(Mandatory)][long]$Hwnd,
     [Parameter(Mandatory)][string]$EvidenceDirectory,
-    # Only these parts: fill, operations, notices, export, slow, workspace, languages, theme.
-    [string[]]$Parts = @('fill', 'operations','notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
+    # Only these parts: fill, numbers, operations, notices, export, slow, workspace, languages, theme.
+    [string[]]$Parts = @('fill', 'numbers','operations','notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
     # Workspaces saved by released versions, named "v0.8.0-….matrixstudio": opened, calculated, and their bytes compared.
     [string]$ReleasedWorkspaces
 )
@@ -99,6 +99,41 @@ if ('fill' -in $Parts) {
     Step 'fill, matrix B'
     Resize-Matrix B 2 2
     Fill-Matrix 'k+1' $true B
+}
+
+# Typing in a NumberBox and pressing the button next to it with the mouse at once, without Tab or Enter. The click is as
+# short as it can be: the control takes the number over only some time after it loses the focus (the fault up to v0.8.0).
+if ('numbers' -in $Parts) {
+    function Type-Number([string]$Selector, [string]$Value) {
+        Click-Element $Selector
+        Send ctrl+a
+        Invoke-Ui @('send-keys', $Value, '--verbatim', '--via', 'send-input') | Out-Null
+        Start-Sleep -Milliseconds 400
+    }
+    Step 'resize with the mouse'
+    Send ctrl+1
+    foreach ($mark in 'A', 'B') {
+        Resize-Matrix $mark 2 2
+        Click-Element "$mark-dimensions"
+        Type-Number "$mark-rows" '3'
+        Click-Element "$mark-resize"
+        Expect-Exact "$mark-3-2" '0'
+        Click-Element "$mark-dimensions"
+        Type-Number "$mark-columns" '4'
+        Click-Element "$mark-resize"
+        Expect-Exact "$mark-3-4" '0'
+    }
+    Step '2D transform preset'
+    Send ctrl+5
+    Type-Number preset-sx '7'
+    Click-Element preset-scale
+    Expect-Exact transform-cell-1-1 '7'
+    Step '3D transform preset'
+    Send ctrl+6
+    Type-Number preset3d-sx '7'
+    Click-Element preset3d-scale
+    Expect-Exact transform3d-cell-1-1 '7'
+    Send ctrl+1
 }
 
 if ('operations' -in $Parts) {

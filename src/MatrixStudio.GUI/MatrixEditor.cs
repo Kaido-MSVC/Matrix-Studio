@@ -105,6 +105,8 @@ internal sealed class MatrixEditor : StackPanel
         var sizeFlyout = new Flyout { Content = sizing };
         var resize = Button(T("Resize", "調整大小", "サイズ変更"), () =>
         {
+            StudioVisuals.Commit(rows);
+            StudioVisuals.Commit(columns);
             if (!double.IsFinite(rows.Value) || !double.IsFinite(columns.Value) ||
                 rows.Value % 1 != 0 || columns.Value % 1 != 0)
                 throw new ArgumentException("Expected whole number dimensions.");

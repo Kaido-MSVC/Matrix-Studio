@@ -1583,6 +1583,7 @@ public sealed partial class MainWindow : Window
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
         };
         precision.ValueChanged += (_, args) => { if (args.NewValue is >= 1 and <= 17 && args.NewValue % 1 == 0) preferences = preferences with { Precision = (int)args.NewValue }; };
+        AutomationProperties.SetAutomationId(precision, "precision");
         numbers.Children.Add(precision);
         numbers.Children.Add(Choice(T("Exact results", "精確結果顯示", "厳密な結果の表示"),
             [T("Fractions", "分數", "分数"), T("Repeating decimals", "循環小數", "循環小数")], preferences.ExactDisplay,
