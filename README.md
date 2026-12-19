@@ -234,7 +234,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 .\matrixstudio-cli.exe inverse --input large.csv --max-dim 4000 --yes --output inverse.csv --format csv
 ```
 
-`--scalar` 接受運算式，請加上引號，例如 `--scalar "2pi"`、`--scalar "-1/3"`。運算式有誤時，錯誤訊息下方以 `^` 標出出錯的字元。`--exact-format fraction|repeating`（預設 `fraction`）只影響精確模式的 TXT、LaTeX 輸出與 TXT 報告，CSV、TSV、JSON 一律使用分數。矩陣輸入檔與 v0.2.0 相同，只接受數值，不接受運算式。
+`--scalar` 接受運算式，請加上引號，例如 `--scalar "2pi"`、`--scalar "-1/3"`。運算式有誤時，錯誤訊息下方以 `^` 標出出錯的字元。`--exact-format fraction|repeating`（預設 `fraction`）只影響精確模式的 TXT、LaTeX 輸出與 TXT 報告，CSV、TSV、JSON 一律使用分數。矩陣輸入檔也接受運算式與一個參數（見[與 v0.2.0 不同的行為](#與-v020-不同的行為)）。
 
 `--format latex` 輸出 LaTeX 片段，多輸出運算依序輸出全部並加上名稱。`--latex-env bmatrix|pmatrix`（預設 `bmatrix`）選擇矩陣環境，`--latex-document` 改輸出完整文件；兩者依旗標而不是副檔名決定，搭配其他格式時不起作用。`--report` 或 `--steps` 搭配 `--format latex` 輸出完整的報告文件（內容同 GUI 的 TEX 報告），`--steps` 加上運算步驟，行為與 TXT 報告相同；`--latex-env` 與 `--exact-format repeating` 同樣適用。報告不支援 CSV、TSV。
 
@@ -281,7 +281,8 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 
 - 浮點數模式也接受分數，例如 `1/3`。精確模式另接受科學記號，`1/2/3` 由錯誤改為 1/6。v0.2.0 能讀的純數值，值都不變。
 - 填滿只接受單一值，例如 `1,5` 會被拒絕。貼上與填滿接受運算式，以空白分隔的文字會把 `2 pi` 拆成兩格，從 Excel 或本程式複製（定位字元分隔）不受影響。
-- 從 CSV、TSV、JSON 或純文字檔匯入矩陣時，仍只接受數值，不接受運算式。
+- 從 CSV、TSV、JSON 或純文字檔匯入矩陣時也接受運算式，精確模式另接受一個參數（例如 `k+1`，v0.9.0 起）。以空白分隔的純文字檔裡，運算式不能有空格：`k + 1` 會被拆成三格，請寫成 `k+1`，或改用 CSV、TSV、JSON。
+- 輸入的多項式最高 4 次。含參數的結果可以更高次，但次數超過 4 的結果不能送回 A 或 B，可以複製或匯出。
 - 匯出輸入矩陣時，運算式依目前模式換算成數值，純數值保留原文。任何一格無法求值就整批不匯出，並跳到出錯的儲存格。
 - 含運算式的工作區存為第 2 版，v0.2.0 無法開啟。只含 v0.2.0 在當時模式下能計算之內容的工作區仍存為第 1 版，兩版都能開啟。
 

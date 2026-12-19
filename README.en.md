@@ -234,7 +234,7 @@ Ctrl+0 on a plot opens About & licenses and leaves the view as it is. The 3D pag
 .\matrixstudio-cli.exe inverse --input large.csv --max-dim 4000 --yes --output inverse.csv --format csv
 ```
 
-`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files take plain numbers only, as in v0.2.0.
+`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files also take expressions and one parameter (see [Changes from v0.2.0](#changes-from-v020)).
 
 `--format latex` writes a LaTeX snippet; for several outputs it writes them all in order, each named. `--latex-env bmatrix|pmatrix` (default `bmatrix`) chooses the matrix environment and `--latex-document` writes a complete document instead. Both are flags, not inferred from the file extension, and have no effect with other formats. `--report` or `--steps` with `--format latex` writes a complete report document (the same as the GUI's TEX report); `--steps` adds the calculation steps, as for TXT reports. `--latex-env` and `--exact-format repeating` apply. Reports cannot be CSV or TSV.
 
@@ -281,7 +281,8 @@ Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4
 
 - Floating-point mode accepts fractions such as `1/3`. Exact mode also accepts scientific notation, and `1/2/3` is now 1/6 instead of an error. Every plain number v0.2.0 read keeps its value.
 - Fill takes a single value only; `1,5` is rejected. Paste and fill accept expressions. Space-separated text splits `2 pi` into two cells; copies from Excel or from this app (tab-separated) are not affected.
-- Importing a matrix from a CSV, TSV, JSON, or plain-text file still takes plain numbers only, not expressions.
+- Importing a matrix from a CSV, TSV, JSON, or plain-text file also takes expressions, and in exact mode one parameter (such as `k+1`; since v0.9.0). In a text file separated by white space, an expression cannot contain spaces: `k + 1` would be three cells. Write `k+1`, or use CSV, TSV, or JSON.
+- An input polynomial has degree 4 at most. Results with a parameter can have a higher degree, but a result of degree above 4 cannot be sent back to A or B; it can be copied or exported.
 - Exporting an input matrix converts expressions to numbers in the current mode; plain numbers keep their text. If any cell cannot be evaluated, nothing is exported and the app moves to that cell.
 - A workspace that contains expressions is saved as version 2, which v0.2.0 cannot open. A workspace whose content v0.2.0 could calculate in its saved mode is still saved as version 1 and opens in both versions.
 
