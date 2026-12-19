@@ -582,6 +582,9 @@ internal static partial class OperationText
                 ("含參數時，A 與 B 最多 8 列、8 行。", "パラメーターを含む場合、A と B は 8 行 8 列までです。"),
             "The result exceeds degree 64 in the parameter." =>
                 ("結果中參數的次數超過 64。", "結果に含まれるパラメーターの次数が 64 を超えています。"),
+            "Where the vectors have more than one independent relation, the coefficients show only one of them; null-space gives a basis of all." =>
+                ("向量之間有不只一組獨立的相依關係時，係數只列出其中一組；全部關係的基底請用「零空間」。",
+                 "ベクトルの間に独立な関係が複数ある場合、係数はそのうちの 1 つだけです。すべての関係の基底は「零空間」で求められます。"),
             "With a parameter, vectors are not scaled to integers." =>
                 ("含參數時，向量不會化為整數。", "パラメーターを含む場合、ベクトルは整数にしません。"),
             "A has no parameter, so there was nothing to substitute." =>

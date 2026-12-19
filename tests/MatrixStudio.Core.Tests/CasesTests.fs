@@ -552,6 +552,33 @@ type CasesTests() =
             let output = (run "char-poly" a).Outputs[0]
             let shown = ExactFormat.Polynomial(output.Cells[0], false) + (if isNull output.Factors then "" else " = " + ExactFormat.Factored(output.Factors, false, false))
             Assert.AreEqual(expected, shown)
+        let mutable written = 0
+        // The coefficients are told apart by spaces in text: none holds one, and each reads back to itself.
+        for round in 1 .. 300 do
+            let n = rnd.Next(1, 5)
+            let a = if round % 2 = 0 then planted rnd n n else textbook rnd n n
+            let cells = a |> Array.map (Array.map (Parametric.polynomialText "k"))
+            let readable = a |> Array.forall (Array.forall (fun p -> Parametric.degree p <= Parametric.maxInputDegree))
+            if readable && cells |> Array.exists (Array.exists _.Contains('k')) then
+                written <- written + 1
+                let request = CalculationRequest(Operation = "char-poly", Mode = ArithmeticMode.Exact, A = cells, ShowSteps = true)
+                let result = MatrixEngine.Calculate request
+                let output = result.Outputs[0]
+                let row = output.Cells[0]
+                let factors = if isNull output.Factors then [||] else output.Factors |> Array.chunkBySize 2 |> Array.collect (fun pair -> pair[0].Split ' ')
+                for cell in Array.append row factors do
+                    Assert.IsFalse(cell = "" || cell |> Seq.exists Char.IsWhiteSpace, cell)
+                    Assert.AreEqual(cell, (match Expression.tryResult cell with Some (_, f) -> Parametric.polynomialText "k" f.Numerator | None -> string (Rational.Parse cell)))
+                let line = MatrixFiles.Format([| row |], "txt").Trim()
+                Assert.AreSequenceEqual(row, line.Split ' ')
+                // The steps have every term of the expansion (checked while they are written) and a LaTeX heading each.
+                Assert.AreEqual((if n = 1 then 0 else n), result.Steps |> Array.filter (fun s -> s.Reading = "term") |> Array.length)
+                Assert.Contains("\\end{document}", LatexFormat.Report(request, result, LatexOptions(), token))
+        Console.WriteLine $"{written} coefficient lines read back, with steps"
+        Assert.IsGreaterThan(150, written)
+        Assert.AreEqual("\\lambda - k - 1", LatexFormat.Cell("λ-k-1", false))
+        Assert.AreEqual("\\lambda + \\frac{1}{2}k - 1", LatexFormat.Cell("λ+(1/2)k-1", false))
+        Assert.AreEqual("\\lambda - 2", LatexFormat.Cell("λ-2", false))
         Assert.AreEqual("λ² − (k+1)λ + k² − 1", ExactFormat.Polynomial([| "1"; "-k-1"; "k^2-1" |], true))
         Assert.AreEqual("-(1/2)kλ^2 + ((1/2)k-1)λ - (1/3)k^2 + 1/2", ExactFormat.Polynomial([| "-(1/2)k"; "(1/2)k-1"; "-(1/3)k^2+1/2" |], false))
 
@@ -623,6 +650,28 @@ type CasesTests() =
                         | "value" -> "= " + LatexFormat.Cell(item.Value, false)
                         | _ -> LatexFormat.Cell(item.Polynomial, false) + " = 0"
                     Assert.Contains(expected, condition)
+        // Only a denominator is 0 at −1 (and at 0 for the row echelon form): the rank is 2 there as in general, and the
+        // value is listed all the same.
+        let wide = "1 k 1;k 1 1"
+        Assert.AreEqual("k ≠ 1:  rank=2 | k = 1:  rank=1", text (run "rank" wide))
+        for operation in [ "null-space"; "independence"; "rref"; "solve" ] do
+            let result = if operation = "solve" then solve wide "1;0" else run operation wide
+            Assert.IsTrue(result.Cases |> Array.exists (fun item -> item.Value = "-1"), operation)
+        Assert.IsTrue((run "ref" "k 1;k 2").Cases |> Array.exists (fun item -> item.Value = "0"))
+        // Fractions with the parameter in display size in results, unless the matrix must shrink.
+        let nullSpace = run "null-space" wide
+        let latex = LatexFormat.Document(nullSpace, "null-space", ArithmeticMode.Exact, options)
+        Assert.Contains("-\\dfrac{1}{k + 1} \\\\[8pt]\n", latex)
+        Assert.Contains("\\arraystretch", latex)
+        // One relation of several is said to be one.
+        let dependent = CalculationRequest(Operation = "independence", Mode = ArithmeticMode.Exact, A = parse "k 1 1;1 k 1;1 1 k", ShowSteps = true)
+        let result = MatrixEngine.Calculate dependent
+        Assert.AreEqual(1, result.Warnings.Length)
+        let report = LatexFormat.Report(dependent, result, options, token)
+        Assert.Contains("\\(k = 1\\): dependent, one of 2 independent relations\\par", report)
+        Assert.Contains("\\(k = -2\\): dependent\\par", report)
+        Assert.Contains("The result depends on the parameter $k$.", report)
+        Assert.DoesNotContain("Status: ", report)
         let scaled = MatrixEngine.Calculate(CalculationRequest(Operation = "null-space", Mode = ArithmeticMode.Exact, A = parse "2 k", IntegerBasis = true))
         Assert.AreEqual("With a parameter, vectors are not scaled to integers.", scaled.Warnings[0])
         Assert.AreEqual("-(1/2)k", scaled.Outputs[0].Cells[0][0])

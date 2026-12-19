@@ -491,7 +491,12 @@ type LatexFormat private () =
     /// The statuses of a case, as they are written in running text.
     static let caseStatuses = set [ "invertible"; "singular"; "unique"; "infinite"; "inconsistent"; "independent"; "dependent" ]
     static let caseStatus (item: ParameterCase) =
-        if item.Status = "" || caseStatuses.Contains item.Status then item.Status else raise (ArgumentException("Unknown status."))
+        if item.Status = "dependent" && item.Outputs.Length = 2 && item.Outputs[1].Name = "coefficients" then
+            // One relation is shown; with a nullity above 1 there are others.
+            let nullity = item.Outputs[1].Cells.Length - int (item.Outputs[0].Cells[0].[0])
+            if nullity > 1 then $"dependent, one of {nullity} independent relations" else item.Status
+        elif item.Status = "" || caseStatuses.Contains item.Status then item.Status
+        else raise (ArgumentException("Unknown status."))
 
     /// Whether every case is one number (the rank), so that they fit one formula (casesLatex).
     static let isRankByCases operation = operation = "rank"
@@ -648,6 +653,14 @@ type LatexFormat private () =
             let shape = if full then (let r, c = size output.Display in $"{r} x {c}") else dimensions output.Display o
             let comment = "% " + commentLabel + shape
             let body = if output.Name = "J" then jordanLatex output.Display o full else matrixLatex output.Display o full 0
+            // v0.9.0: fractions with the parameter in display size, unless the matrix must shrink then. They are about 24 pt
+            // high, so their rows need more room.
+            let isFunction cell = match Expression.tryResult cell with Some (_, f) -> not (Parametric.isPolynomial f) | None -> false
+            let body =
+                if not (output.Display |> Array.exists (Array.exists isFunction)) then body
+                else
+                    let larger = body.Replace("\\frac", "\\dfrac").Replace(" \\\\\n", " \\\\[8pt]\n")
+                    if LatexFit.fits ((match label with Some l -> l + " = " | None -> "") + larger) then larger else body
             [ comment; (match label with Some l -> $"{l} = {body}" | None -> body) ]
 
     static let outputLines operation output o = outputLinesWith false operation output o
@@ -833,7 +846,7 @@ type LatexFormat private () =
     static let stretches (operation: string) mode parameter (parts: (string * string) list) =
         (parameter || operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan"
          || operation = "power-formula" || operation = "matrix-exp" || (mode = ArithmeticMode.Exact && fittedExact.Contains operation))
-        && parts |> List.exists (fun (_, body) -> not (isNull body) && (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\sqrt")))
+        && parts |> List.exists (fun (_, body) -> not (isNull body) && (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\dfrac") || body.Contains("\\sqrt")))
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
     /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
@@ -887,7 +900,16 @@ type LatexFormat private () =
                                 "\\approx " + LatexFormat.Cell(shown.Substring 1, false)
                             else
                                 let m = linear.Match shown
-                                if not m.Success then
+                                // v0.9.0: λ − aᵢᵢ with the parameter, "λ-k-1": every term keeps its own sign.
+                                let rest =
+                                    if shown.Length > 2 && shown[0] = 'λ' && (shown[1] = '-' || shown[1] = '+') then Expression.tryResult (shown.Substring(1).TrimStart '+')
+                                    else None
+                                if rest.IsSome then
+                                    let name, value = rest.Value
+                                    let text = parametricLatex name value
+                                    if name = "λ" || not (Parametric.isPolynomial value) then raise (notANumber ())
+                                    if text.StartsWith '-' then "\\lambda - " + text.Substring 1 else "\\lambda + " + text
+                                elif not m.Success then
                                     match Expression.tryResult shown with
                                     | Some (name, value) -> parametricLatex name value
                                     | None -> raise (notANumber ())
@@ -1506,7 +1528,7 @@ type LatexFormat private () =
             | "unchanged" -> [ Formula (productLatex step.Value + " = 0"); Words $": the rank is still {step.Count}" ]
             | "roots" -> [ Formula (productLatex step.Value + " = 0"); Words $": the rank is {step.Count}" ]
             | "no-real-root" -> [ Formula (productLatex step.Value); Words "has no real root" ]
-            | "candidates" -> [ Formula (productLatex step.Value + " = 0"); Words ": the result is calculated anew for each of these values" ]
+            | "candidates" -> [ Formula (productLatex step.Value + " = 0"); Words ": the result is recomputed separately for each of these values" ]
             | "same" -> [ Formula (productLatex step.Value + " = 0"); Words ": the general result holds" ]
             | "roots-status" ->
                 let what =
@@ -1678,7 +1700,8 @@ type LatexFormat private () =
         line ""
         line "\\subsection*{Result}"
         let status = statusText result
-        if status <> "" then line ("Status: " + status.Trim().Trim('(', ')') + ".")
+        if not (isNull result.Cases) then line $"The result depends on the parameter ${parameters[0]}$."
+        elif status <> "" then line ("Status: " + status.Trim().Trim('(', ')') + ".")
         if result.RelativeResidual.HasValue then
             line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")
         if not (isNull result.Cases) then

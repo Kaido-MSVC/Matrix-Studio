@@ -233,7 +233,7 @@ public sealed class CliTests
             var characteristic = await Run("char-poly", "--input", a, "--mode", "exact");
             Assert.AreEqual("1 -2k k^2-1\np(λ) = λ^2 - 2kλ + k^2 - 1 = (λ - k - 1)(λ - k + 1)", characteristic.Output.Trim().ReplaceLineEndings("\n"), characteristic.Error);
             var power = await Run("power", "--input", a, "--mode", "exact", "--exponent", "-1", "--format", "latex");
-            StringAssert.Contains(power.Output, "\\frac{k}{(k - 1)(k + 1)}");
+            StringAssert.Contains(power.Output, "\\dfrac{k}{(k - 1)(k + 1)}");
             var determinant = await Run("determinant", "--input", a, "--mode", "exact");
             Assert.AreEqual("k^2-1\ndet(A) = (k-1)(k+1)", determinant.Output.Trim().ReplaceLineEndings("\n"));
             // CSV: the polynomial only, with the apostrophe that keeps spreadsheets from reading it as something else.

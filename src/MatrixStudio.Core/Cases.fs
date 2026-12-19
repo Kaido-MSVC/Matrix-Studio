@@ -498,7 +498,7 @@ module internal CaseAnalysis =
         if showSteps && not candidates.IsEmpty then
             let product = candidates |> List.fold Poly.multiplyInteger [| BigInteger.One |]
             let text = Parametric.factoredText token parameter (ofIntegers product)
-            steps.Note(parameter, "candidates", text, 0, 0, $"{text} = 0: the result is calculated anew for each of these values")
+            steps.Note(parameter, "candidates", text, 0, 0, $"{text} = 0: the result is recomputed separately for each of these values")
         let statusAt rank whole =
             match operation with
             | "ref" | "rref" | "null-space" -> ""

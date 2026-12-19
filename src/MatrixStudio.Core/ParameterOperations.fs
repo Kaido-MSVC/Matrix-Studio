@@ -125,14 +125,23 @@ module internal ParameterOperations =
         | "solve" -> cases "solve" unchanged b.Value
         | "null-space" | "independence" ->
             let found = cases request.Operation unchanged null
-            if not request.IntegerBasis then found
+            /// Dependent vectors with more relations than the one shown: the nullity is 2 or more.
+            let oneOfMany (outputs: ResultMatrix[]) =
+                match outputs with
+                | [| rank; coefficients |] when coefficients.Name = "coefficients" -> coefficients.Cells.Length - int (rank.Cells[0].[0]) > 1
+                | _ -> false
+            let warnings =
+                [| yield! found.Warnings
+                   if oneOfMany found.Outputs || (not (isNull found.Cases) && found.Cases |> Array.exists (fun item -> oneOfMany item.Outputs)) then
+                       yield "Where the vectors have more than one independent relation, the coefficients show only one of them; null-space gives a basis of all."
+                   // Clearing denominators would multiply by a polynomial that can be 0.
+                   if request.IntegerBasis then yield "With a parameter, vectors are not scaled to integers." |]
+            if warnings.Length = found.Warnings.Length then found
             else
-                // Clearing denominators would multiply by a polynomial that can be 0.
-                let warnings = Array.append found.Warnings [| "With a parameter, vectors are not scaled to integers." |]
                 CalculationResult(found.Outputs, found.Steps, found.Status, Nullable(), warnings, found.Parameters, found.Cases)
         | "char-poly" ->
             square ()
-            ParametricCharacteristic.run token parameter (numerators a)
+            ParametricCharacteristic.run token request.ShowSteps parameter (numerators a)
         | "inverse" ->
             square ()
             cases "inverse" unchanged (Elimination.identity field (a.GetLength 0))

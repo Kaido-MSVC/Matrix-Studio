@@ -39,6 +39,11 @@ module internal LatexFit =
                         let d, e, after = argument next
                         total <- total + 2.4 + script * max (measure a b) (measure d e)
                         i <- after
+                    | "dfrac" ->
+                        let a, b, next = argument k
+                        let d, e, after = argument next
+                        total <- total + 2.4 + max (measure a b) (measure d e)
+                        i <- after
                     | "sqrt" ->
                         let a, b, next = argument k
                         total <- total + 8.4 + measure a b
@@ -104,3 +109,6 @@ module internal LatexFit =
                 match [ "small", 0.93, 4; "footnotesize", 0.85, 3; "scriptsize", 0.8, 2 ] |> List.tryFind (fun (_, scale, separation) -> fits (scale, float separation)) with
                 | Some (command, _, separation) -> sized command separation plain, false
                 | None -> sized "scriptsize" 2 ("\\[\n\\resizebox{\\linewidth}{!}{$\\displaystyle\n" + body + "\n$}\n\\]"), true
+
+    /// Whether display leaves the body at its size.
+    let fits (body: string) = (fst (display body)).StartsWith "\\["
