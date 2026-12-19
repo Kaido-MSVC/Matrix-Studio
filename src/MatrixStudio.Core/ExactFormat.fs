@@ -44,6 +44,22 @@ type ExactFormat private () =
         let negative, positive = coefficients |> Array.filter (fun c -> c <> "0") |> Array.partition (fun c -> c.StartsWith '-')
         Array.append (Array.create positive.Length "1") (Array.create negative.Length "-1")
 
+    /// When a case applies (v0.9.0): "k ≠ 1, k ≠ -2, k^3-k-1 ≠ 0", "k = 1", "k^3-k-1 = 0 (k ≈ 1.324717957)".
+    static member CaseCondition(parameter: string, item: ParameterCase) : string =
+        ArgumentNullException.ThrowIfNull(parameter)
+        if obj.ReferenceEquals(item, null) then nullArg (nameof item)
+        match item.Kind with
+        | "value" -> $"{parameter} = {item.Value}"
+        | "roots" -> $"""{item.Polynomial} = 0 ({parameter} ≈ {String.Join(", ", item.Approximate)})"""
+        // An excluded polynomial has the parameter in it, an excluded value never does.
+        | _ -> item.Excluded |> Array.map (fun x -> if x.Contains parameter then $"{x} ≠ 0" else $"{parameter} ≠ {x}") |> String.concat ", "
+
+    /// "det(A) = (k-1)^2(k+2)" for a determinant with a parameter whose product says more than its cell, else null
+    /// (v0.9.0).
+    static member FactoredDeterminant(output: ResultMatrix) : string =
+        if obj.ReferenceEquals(output, null) || output.Name <> "result" || isNull output.Factors then null
+        else "det(A) = " + output.Factors[0]
+
     /// Digits after the point (non-repeating part plus period) beyond which a fraction keeps its fraction form.
     static member DefaultMaxDigits = 100
 

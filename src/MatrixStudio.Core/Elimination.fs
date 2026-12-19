@@ -31,7 +31,8 @@ module internal Elimination =
         record.Rows[j] <- held
 
     /// Textbook elimination; with lu (forward elimination only) it also records the multiples and row swaps.
-    let private reduceRecording (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (lu: LuRecord<'T> option) (input: 'T[,]) =
+    /// onPivot (v0.9.0) is told each pivot before the first division by it.
+    let private reduceNoting (onPivot: 'T -> unit) (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (lu: LuRecord<'T> option) (input: 'T[,]) =
         let a = Array2D.copy input
         let rows, columns = a.GetLength 0, a.GetLength 1
         let pivots = ResizeArray<int>()
@@ -56,6 +57,7 @@ module internal Elimination =
                         lu |> Option.iter (fun record -> swapRecord record pivotRow candidate pivotRow)
                         trace.Record($"R{pivotRow+1} ↔ R{candidate+1}", a, StepKind.SwapRows, pivotRow + 1, candidate + 1, 0, null, split)
                     let pivot = a[pivotRow,c]
+                    if reduced || seq { pivotRow + 1 .. rows - 1 } |> Seq.exists (fun r -> field.Score a[r,c] > 0.0) then onPivot pivot
                     if reduced then
                         for j in 0 .. columns - 1 do
                             a[pivotRow,j] <- field.Divide a[pivotRow,j] pivot
@@ -77,6 +79,13 @@ module internal Elimination =
                     pivots.Add(c)
                     pivotRow <- pivotRow + 1
         a, pivots.ToArray(), swaps
+
+    let private reduceRecording field trace reduced cutoff coefficientColumns lu input =
+        reduceNoting ignore field trace reduced cutoff coefficientColumns lu input
+
+    /// reduce with onPivot (see reduceNoting).
+    let reduceWith onPivot (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (input: 'T[,]) =
+        reduceNoting onPivot field trace reduced cutoff coefficientColumns None input
 
     let reduce (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (input: 'T[,]) =
         reduceRecording field trace reduced cutoff coefficientColumns None input

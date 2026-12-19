@@ -184,6 +184,13 @@ type StepKind =
     /// v0.9.0 substitute: Reading "value", Element the parameter, Value the number put in its place; the snapshot is the
     /// result.
     | Substitution = 24
+    /// v0.9.0: a matrix with a parameter (Element its name) by cases. Reading "assume" (no snapshot: the pivot used next
+    /// is not 0; Value the polynomial that must not be 0), "determinant" (no snapshot; Value det(A) as a product),
+    /// "minor" (no snapshot: Value a minor of order Count, the rank in general, that is not 0; Depth 1 when it is
+    /// ±det(A)), "value" (Value a special value; the snapshot A with it put in; its elimination follows), "unchanged" (no
+    /// snapshot: Value a polynomial at whose roots the rank is Count as in general), "roots" (no snapshot: Value a
+    /// polynomial at whose roots the rank is Count) or "no-real-root" (no snapshot: Value the polynomial).
+    | ParameterCase = 25
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.
@@ -260,9 +267,32 @@ type CalculationStep internal (description: string, snapshot: ResultMatrix, kind
     [<JsonIgnore>]
     member _.Depth = detail.Depth
 
+/// One case of a result that depends on the value of the parameter (v0.9.0). The members a Kind does not use are null
+/// and left out of JSON.
+type ParameterCase internal (kind: string, value: string, polynomial: string, approximate: string array, excluded: string array,
+                             status: string, outputs: ResultMatrix array) =
+    /// "general" (every real value but those of the other cases), "value" (one special value) or "roots" (the real roots
+    /// of a polynomial that have no exact form).
+    member _.Kind = kind
+    /// "value": the special value, "1", "-2/3", "(1+√5)/2".
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Value = value
+    /// "roots": the polynomial, "k^3-k-1".
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Polynomial = polynomial
+    /// "roots": all its real roots, from large to small, rounded to the display precision.
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Approximate = approximate
+    /// "general": what the other cases take out, in their order: a Value, or a Polynomial that must not be 0.
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Excluded = excluded
+    member _.Status = status
+    member _.Outputs = outputs
+
 type CalculationResult internal (outputs: ResultMatrix array, steps: CalculationStep array, status: string, residual: Nullable<double>, warnings: string array,
-                                 parameters: string array) =
-    internal new(outputs, steps, status, residual, warnings) = CalculationResult(outputs, steps, status, residual, warnings, null)
+                                 parameters: string array, cases: ParameterCase array) =
+    internal new(outputs, steps, status, residual, warnings) = CalculationResult(outputs, steps, status, residual, warnings, null, null)
+    internal new(outputs, steps, status, residual, warnings, parameters) = CalculationResult(outputs, steps, status, residual, warnings, parameters, null)
     member _.Outputs = outputs
     member _.Steps = steps
     member _.Status = status
@@ -272,6 +302,11 @@ type CalculationResult internal (outputs: ResultMatrix array, steps: Calculation
     /// that more could follow. substitute names the one it replaced.
     [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
     member _.Parameters = parameters
+    /// The cases when the result depends on the value of the parameter (Status "depends-on-parameter"): "general" first,
+    /// then the special values from large to small, then the roots of polynomials. Outputs then holds only what is true
+    /// for every value. Null otherwise, and then left out of JSON (v0.9.0).
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Cases = cases
 
 module internal Limits =
     let fail message = raise (ArgumentException(message))

@@ -711,17 +711,23 @@ module internal Expression =
             let name = parameterOf tree
             evaluateParametric name Parametric.maxInputDegree false tree |> Parametric.text CancellationToken.None name
 
-    /// A cell Matrix Studio wrote, read back: its parameter and value. None for anything else.
-    let tryResult (text: string) =
+    let private tryValue (text: string) =
         try
             let tree = parseWithin 20_000 text
             match parameterOf tree with
             | null -> None
-            | name ->
-                let value = evaluateParametric name Parametric.maxResultDegree true tree
-                // Only the standard text: "λλ" reads as λ^2, but Matrix Studio never writes it.
-                if Parametric.text CancellationToken.None name value = text then Some (name, value) else None
+            | name -> Some (name, evaluateParametric name Parametric.maxResultDegree true tree)
         with ExpressionFailure _ -> None
+
+    /// A cell Matrix Studio wrote, read back: its parameter and value. None for anything else.
+    let tryResult (text: string) =
+        // Only the standard text: "λλ" reads as λ^2, but Matrix Studio never writes it.
+        tryValue text |> Option.filter (fun (name, value) -> Parametric.text CancellationToken.None name value = text)
+
+    /// As tryResult for a polynomial written as a product (Parametric.factoredText).
+    let tryProduct (text: string) =
+        tryValue text |> Option.filter (fun (name, value) ->
+            Parametric.isPolynomial value && Parametric.factoredText CancellationToken.None name value.Numerator = text)
 
     /// Raises an error found at a cell (or the scalar) as the engine does.
     let raiseAt (operand: string) row column (text: string) (error: ExpressionError) =

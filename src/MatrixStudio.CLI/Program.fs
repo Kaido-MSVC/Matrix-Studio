@@ -405,6 +405,9 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                 elif report || result.Outputs.Length <> 1 then
                     // Without --report a result that is not one matrix is still written as a report (TXT or JSON).
                     if format = "csv" || format = "tsv" then
+                        if not (isNull result.Cases) then
+                            raise (InvalidOperationException(
+                                $"This result has {result.Cases.Length} cases, one for each kind of parameter value; CSV and TSV hold one matrix. Use --format txt, json or latex."))
                         raise (InvalidOperationException(
                             $"This result has {result.Outputs.Length} output matrices; CSV and TSV hold one. Use --format txt, json or latex."))
                     fun writer -> MatrixFiles.FormatReportTo(writer, result, format, repeating)
@@ -419,6 +422,10 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                         if format = "txt" && MatrixFiles.IsPolynomialOutput item then
                             writer.Write Environment.NewLine
                             writer.Write $"{item.Name} = {ExactFormat.Polynomial(display[0], false)}"
+                        // A determinant with a parameter: the expanded polynomial, then the product (TXT only; v0.9.0).
+                        if format = "txt" && not (isNull (ExactFormat.FactoredDeterminant item)) then
+                            writer.Write Environment.NewLine
+                            writer.Write(ExactFormat.FactoredDeterminant item)
             if not report then
                 if result.Status <> "" then eprintfn "%s" result.Status
                 if not (isNull result.Parameters) then eprintfn "parameter %s" result.Parameters[0]

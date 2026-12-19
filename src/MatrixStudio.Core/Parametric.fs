@@ -66,6 +66,20 @@ module internal Parametric =
         if r |> Array.exists (fun v -> not v.IsZero) then invalidOp "Internal check failed: exact polynomial division."
         quotient
 
+    /// The primitive integer polynomial of p (not zero): the same roots.
+    let primitivePart p = snd (primitive p)
+
+    /// p ÷ q in ℚ[k] when q divides p; a remainder would be a bug.
+    let dividePolynomials (p: Rational[]) (q: Rational[]) =
+        if isZeroPolynomial p then p
+        elif q.Length = 1 then Poly.scale (Rational.Divide(Rational.One, q[0])) p
+        else
+            // By Gauss' lemma the quotient of the primitive parts has integer coefficients.
+            let cp, p = primitive p
+            let cq, q = primitive q
+            let c = Rational.Divide(cp, cq)
+            divideExactly p q |> Array.map (fun v -> Rational.Multiply(c, Rational.Create(v, BigInteger.One)))
+
     // ---- ℚ(k) ----
 
     let private one = [| Rational.One |]
@@ -203,7 +217,31 @@ module internal Parametric =
                     if power > 1 then text.Append('^').Append(power) |> ignore)
         if text.Length = 0 then "0" else text.ToString()
 
-    let private integerText name (p: BigInteger[]) = p |> Array.map (fun c -> Rational.Create(c, BigInteger.One)) |> polynomialText name
+    let integerText name (p: BigInteger[]) = p |> Array.map (fun c -> Rational.Create(c, BigInteger.One)) |> polynomialText name
+
+    /// "k(k-1)^2": the factors one after the other, "" for none.
+    let private factorsText name (items: (BigInteger[] * int)[]) =
+        items |> Array.map (fun (p, e) ->
+            (if isVariable p then name else "(" + integerText name p + ")") + (if e = 1 then "" else $"^{e}"))
+        |> String.concat ""
+
+    /// Whether the factored form of a polynomial says more than the expanded one: more than one factor, a power, or a
+    /// constant taken out ("2(k+1)"). Not for a constant, c·k and an unsplit polynomial up to its sign.
+    let isFactorable (parts: FactoredFunction) =
+        match parts.TopFactors with
+        | [||] -> false
+        | [| p, 1 |] -> not (isVariable p) && not (parts.TopConstant.IsOne && parts.BottomConstant.IsOne)
+        | _ -> true
+
+    /// A polynomial (not zero) as a product, "-2k(k-1)^2", "(1/2)(k+1)(k-3)"; its expanded text when that says as much.
+    let factoredText (token: CancellationToken) (name: string) (p: Rational[]) =
+        let parts = factored token (polynomial p)
+        if not (isFactorable parts) then polynomialText name p
+        else
+            let constant =
+                if parts.BottomConstant.IsOne then (if parts.TopConstant.IsOne then "" else string parts.TopConstant)
+                else $"({parts.TopConstant}/{parts.BottomConstant})"
+            (if parts.Negative then "-" else "") + constant + factorsText name parts.TopFactors
 
     /// A polynomial as its standard text; another function with factored numerator and denominator, the minus in front:
     /// "-(k+1)/(k+2)", "2k(k-1)^2/(3(k+2))", "1/k^2".
@@ -212,10 +250,7 @@ module internal Parametric =
         else
             let parts = factored token f
             let product (c: BigInteger) (items: (BigInteger[] * int)[]) =
-                let body =
-                    items |> Array.map (fun (p, e) ->
-                        (if isVariable p then name else "(" + integerText name p + ")") + (if e = 1 then "" else $"^{e}"))
-                    |> String.concat ""
+                let body = factorsText name items
                 if body = "" then string c elif c.IsOne then body else string c + body
             let bottom = product parts.BottomConstant parts.BottomFactors
             let single = parts.BottomConstant.IsOne && parts.BottomFactors.Length = 1

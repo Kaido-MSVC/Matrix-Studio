@@ -322,7 +322,7 @@ type MatrixFiles private () =
              && (step.Kind = StepKind.CharPolyTerm || step.Kind = StepKind.QuadraticRoots || step.Kind = StepKind.Diagonalize
                  || step.Kind = StepKind.MinimalExponent || step.Kind = StepKind.JordanRanks || step.Kind = StepKind.JordanChain
                  || step.Kind = StepKind.SpectralTerm || step.Kind = StepKind.Congruence || step.Kind = StepKind.GramSchmidt || step.Kind = StepKind.LeastSquares
-                 || step.Kind = StepKind.OrthogonalDiagonal || step.Kind = StepKind.SingularValue))
+                 || step.Kind = StepKind.OrthogonalDiagonal || step.Kind = StepKind.SingularValue || step.Kind = StepKind.ParameterCase))
 
     /// As ShowsSnapshot, for TXT and LaTeX reports: they leave out the matrices of a complex conjugate (v0.7.0).
     static member internal ReportsSnapshot(step: CalculationStep) =
@@ -415,6 +415,19 @@ type MatrixFiles private () =
                 // v0.7.0: the standard form after D of quadratic-form, the only result with an inertia.
                 if output.Name = "D" && result.Outputs |> Array.exists (fun other -> other.Name = "inertia") then
                     line $"q = {ExactFormat.StandardForm(shown output.Display |> Array.map Array.head, false)}, x = Py"
+                // v0.9.0: a determinant with a parameter also as a product.
+                match ExactFormat.FactoredDeterminant output with
+                | null -> ()
+                | product -> line product
+            // v0.9.0: each case after a blank line, "k = 1: singular", then its outputs.
+            if not (isNull result.Cases) then
+                for item in result.Cases do
+                    line ""
+                    let condition = ExactFormat.CaseCondition(result.Parameters[0], item)
+                    line (if item.Status = "" then condition else $"{condition}: {item.Status}")
+                    for output in item.Outputs do
+                        line output.Name
+                        matrix (shown output.Display)
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
                 line $"{idx+1}. {step.Description}"

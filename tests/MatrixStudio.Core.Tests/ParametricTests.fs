@@ -245,5 +245,6 @@ type ParametricTests() =
             let product = CalculationRequest(Operation = "multiply", Mode = ArithmeticMode.Exact, A = [| [| name |] |], B = [| [| "2" |] |], ShowSteps = true)
             LatexFormat.Report(product, MatrixEngine.Calculate product, options, CancellationToken.None)
         Assert.Contains("\\sum_{m} a_{1,m} b_{m,1}", heading "k")
-        for other in [ "t"; "3" ] do Assert.Contains("\\sum_{k} a_{1,k} b_{k,1}", heading other)
+        // Also when the parameter is the letter that replaces k.
+        for other in [ "m"; "n"; "t"; "3" ] do Assert.Contains("\\sum_{k} a_{1,k} b_{k,1}", heading other)
         Assert.DoesNotContain("parameter", LatexFormat.Result(exact "add" "1" "1" "1", "add", ArithmeticMode.Exact, options).ToLowerInvariant())

@@ -418,26 +418,79 @@ type LatexFormat private () =
         if not (Expression.isParameterName name) then raise (ArgumentException("Unknown parameter."))
         if name = "λ" then "\\lambda" else name
 
+    static let noRealRootPattern = Regex(@"^([0-9a-zλ^+-]+) has no real root, so it is never 0 for real ([a-zλ])\.$", RegexOptions.CultureInvariant ||| RegexOptions.NonBacktracking)
+
+    /// Polynomials in the parameter, expanded, and factors one after the other.
+    static let expandedLatex (name: string) (p: Rational[]) = polynomialIn (parameterName name) (p |> Array.map string) false
+    static let integerLatex (name: string) (p: Numerics.BigInteger[]) = polynomialIn (parameterName name) (p |> Array.map string) false
+    static let factorsLatex (name: string) (items: (Numerics.BigInteger[] * int)[]) =
+        items |> Array.map (fun (p, e) ->
+            (if Parametric.isVariable p then parameterName name else "(" + integerLatex name p + ")") + (if e = 1 then "" else $"^{{{e}}}"))
+        |> String.concat ""
+
     /// A value with a parameter (v0.9.0): a polynomial, or \frac with factored numerator and denominator. Its
     /// coefficients stay fractions, as in text output.
     static let parametricLatex (name: string) (f: RationalFunction) =
-        let letter = parameterName name
-        let sum (p: string array) = polynomialIn letter p false
-        if Parametric.isPolynomial f then f.Numerator |> Array.map string |> sum
+        if Parametric.isPolynomial f then expandedLatex name f.Numerator
         else
             let parts = Parametric.factored Threading.CancellationToken.None f
             let product (c: Numerics.BigInteger) (items: (Numerics.BigInteger[] * int)[]) =
-                let text (p: Numerics.BigInteger[]) = p |> Array.map string |> sum
                 match items with
-                | [| p, 1 |] when c.IsOne -> text p
+                | [| p, 1 |] when c.IsOne -> integerLatex name p
                 | _ ->
-                    let body =
-                        items |> Array.map (fun (p, e) ->
-                            (if Parametric.isVariable p then letter else "(" + text p + ")") + (if e = 1 then "" else $"^{{{e}}}"))
-                        |> String.concat ""
+                    let body = factorsLatex name items
                     if body = "" then string c elif c.IsOne then body else string c + body
             let top, bottom = product parts.TopConstant parts.TopFactors, product parts.BottomConstant parts.BottomFactors
             (if parts.Negative then "-" else "") + $"\\frac{{{top}}}{{{bottom}}}"
+
+    /// A polynomial written as a product (Parametric.factoredText): "-\frac{1}{2}k(k - 1)^{2}". Text that is neither that
+    /// nor a cell raises ArgumentException.
+    static let productLatex (text: string) =
+        match Expression.tryProduct text with
+        | None -> LatexFormat.Cell(text, false)
+        | Some (name, value) ->
+            let parts = Parametric.factored Threading.CancellationToken.None value
+            if not (Parametric.isFactorable parts) then expandedLatex name value.Numerator
+            else
+                let constant =
+                    if not parts.BottomConstant.IsOne then $"\\frac{{{parts.TopConstant}}}{{{parts.BottomConstant}}}"
+                    elif parts.TopConstant.IsOne then ""
+                    else string parts.TopConstant
+                (if parts.Negative then "-" else "") + constant + factorsLatex name parts.TopFactors
+
+    /// "\operatorname{rank}(A) = \begin{cases} 3, & k \neq 1,\ k \neq -2 \quad \text{(invertible)} \\ … \end{cases}": the
+    /// cases of a result that is one number in each (v0.9.0).
+    static let casesLatex (parameter: string) (cases: ParameterCase array) repeating =
+        let letter = parameterName parameter
+        let cell text = LatexFormat.Cell(text, repeating)
+        let condition (item: ParameterCase) =
+            match item.Kind with
+            | "value" -> $"{letter} = {cell item.Value}"
+            | "roots" ->
+                let roots = item.Approximate |> Array.map cell |> String.concat ",\\ "
+                $"{cell item.Polynomial} = 0 \\ ({letter} \\approx {roots})"
+            | "general" ->
+                item.Excluded |> Array.map (fun x -> if x.Contains parameter then $"{cell x} \\neq 0" else $"{letter} \\neq {cell x}") |> String.concat ",\\ "
+            | _ -> raise (ArgumentException("Unknown kind of case."))
+        let lines =
+            cases |> Array.map (fun item ->
+                match item.Outputs with
+                | [| output |] when output.Name = "rank" ->
+                    let status =
+                        match item.Status with
+                        | "" -> ""
+                        | "invertible" | "singular" -> $" \\quad \\text{{({item.Status})}}"
+                        | _ -> raise (ArgumentException("Unknown status."))
+                    let rank = output.Display[0][0]
+                    $"{cell rank}, & {condition item}{status}"
+                | _ -> raise (ArgumentException("Unknown outputs of a case.")))
+        "\\operatorname{rank}(A) = \\begin{cases}\n" + String.Join(" \\\\\n", lines) + "\n\\end{cases}"
+
+    /// "$k^{2} + 1$ has no real root, so it is never 0 for real $k$." from Core's warning of v0.9.0; None for others.
+    static let noRealRoot (warning: string) =
+        let m = noRealRootPattern.Match(if isNull warning then "" else warning)
+        if not m.Success then None
+        else Some $"${LatexFormat.Cell(m.Groups[1].Value, false)}$ has no real root, so it is never 0 for real ${parameterName m.Groups[2].Value}$."
 
     /// A sum of cells times terms (1-based), in pieces a line can break between: "2y_1^{2}", "{} - \frac{3}{2}y_2^{2}".
     /// Zero cells are left out, as are coefficients 1 and -1; no term at all is "0".
@@ -544,6 +597,9 @@ type LatexFormat private () =
                 | [ line ] -> $"{label.Value} = {line}"
                 | _ -> $"\\begin{{aligned}}\n{label.Value} = {{}} & " + String.Join(" \\\\\n & ", lines) + "\n\\end{aligned}"
             [ "% " + label.Value + ": formula"; body ]
+        // v0.9.0: a determinant with a parameter, expanded and as a product.
+        elif operation = "determinant" && not (isNull (ExactFormat.FactoredDeterminant output)) then
+            [ "% scalar"; $"{LatexFormat.Cell(output.Display[0][0], false)} = {productLatex output.Factors[0]}" ]
         elif isScalar operation output then
             let value = LatexFormat.Cell(output.Display[0][0], o.RepeatingDecimals)
             // A named scalar (rank, nullity) among other outputs: "\operatorname{rank}(A) = 2". A scalar result alone
@@ -661,15 +717,18 @@ type LatexFormat private () =
 
     /// A warning from Core in text mode, with its formulas in $ $; anything else must be plain text.
     static let warningLatex (warning: string) =
-        if isNull warning || warning.Length = 0 || warning.Length > 200 then
-            raise (ArgumentException("The text has characters LaTeX output does not allow."))
-        // Split keeps the captured formulas, at the odd places.
-        warningFormula.Split warning
-        |> Array.mapi (fun i part ->
-            if i % 2 = 1 then "$" + warningFormulas[part] + "$"
-            elif part = "" then part
-            else checkedText part 200)
-        |> String.concat ""
+        match noRealRoot warning with
+        | Some text -> text
+        | None ->
+            if isNull warning || warning.Length = 0 || warning.Length > 200 then
+                raise (ArgumentException("The text has characters LaTeX output does not allow."))
+            // Split keeps the captured formulas, at the odd places.
+            warningFormula.Split warning
+            |> Array.mapi (fun i part ->
+                if i % 2 = 1 then "$" + warningFormulas[part] + "$"
+                elif part = "" then part
+                else checkedText part 200)
+            |> String.concat ""
 
     static let header operation (mode: ArithmeticMode) (detail: string) =
         "% Matrix Studio " + version + ": " + operation + detail + ", " + modeText mode
@@ -819,6 +878,7 @@ type LatexFormat private () =
         | StepKind.SymmetricFactor
         | StepKind.OrthogonalDiagonal
         | StepKind.SingularValue
+        | StepKind.ParameterCase
         | StepKind.Substitution -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
@@ -846,6 +906,7 @@ type LatexFormat private () =
         | StepKind.SymmetricFactor
         | StepKind.OrthogonalDiagonal
         | StepKind.SingularValue
+        | StepKind.ParameterCase
         | StepKind.Substitution -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
@@ -1367,6 +1428,20 @@ type LatexFormat private () =
                 [ Words "With"; Formula "x = Qy"; Words ":"; Formula ("q = x^{\\mathsf{T}} A x = " + sum) ]
             | _ -> unknown ()
         | StepKind.Substitution when step.Reading = "value" -> [ Formula $"{parameterName step.Element} = {cell step.Value}" ]
+        | StepKind.ParameterCase ->
+            match step.Reading with
+            | "value" -> [ Formula $"{parameterName step.Element} = {cell step.Value}" ]
+            | "assume" -> [ Words "Assume"; Formula (productLatex step.Value + " \\neq 0") ]
+            | "determinant" -> [ Formula ("\\det(A) = " + productLatex step.Value); Words ": a polynomial, so this also holds where a pivot is 0" ]
+            | "minor" ->
+                (if step.Depth = 1 then [ Formula ("\\det(A) = " + productLatex step.Value) ]
+                 else [ Words $"A minor of order {step.Count} is"; Formula (productLatex step.Value) ])
+                @ [ Words (if step.Value.Contains step.Element then $": where it is not 0, the rank is {step.Count}"
+                           else $": never 0, so the rank is always {step.Count}") ]
+            | "unchanged" -> [ Formula (productLatex step.Value + " = 0"); Words $": the rank is still {step.Count}" ]
+            | "roots" -> [ Formula (productLatex step.Value + " = 0"); Words $": the rank is {step.Count}" ]
+            | "no-real-root" -> [ Formula (productLatex step.Value); Words "has no real root" ]
+            | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -1460,9 +1535,10 @@ type LatexFormat private () =
                 line ""
                 let heading =
                     let text = LatexFormat.StepHeading(step, repeating)
-                    // The sum of a product runs over k; over m when k is the parameter (v0.9.0).
+                    // The sum of a product runs over k, or over the first of m, n, p, q that is not a parameter (v0.9.0).
                     if step.Kind = StepKind.ProductCell && Array.contains "k" parameters then
-                        text.Replace("{k}", "{m}").Replace(",k}", ",m}").Replace("{k,", "{m,")
+                        let index = [ "m"; "n"; "p"; "q" ] |> List.find (fun letter -> not (Array.contains letter parameters))
+                        text.Replace("{k}", $"{{{index}}}").Replace(",k}", $",{index}}}").Replace("{k,", $"{{{index},")
                     else text
                 // The v0.5.0 titles are running text with few break points: ragged right, so a long one breaks
                 // instead of running into the margin. The v0.4.0 titles stay exactly as they were.
@@ -1470,7 +1546,8 @@ type LatexFormat private () =
                 | StepKind.ReadBasis | StepKind.CofactorCell | StepKind.CofactorTerm | StepKind.ReplaceColumn
                 | StepKind.CharPolyTerm | StepKind.SyntheticDivision | StepKind.QuadraticRoots | StepKind.Diagonalize
                 | StepKind.Congruence | StepKind.MinimalExponent | StepKind.JordanRanks | StepKind.JordanChain
-                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor | StepKind.OrthogonalDiagonal | StepKind.SingularValue ->
+                | StepKind.SpectralTerm | StepKind.GramSchmidt | StepKind.LeastSquares | StepKind.FullRank | StepKind.SymmetricFactor | StepKind.OrthogonalDiagonal | StepKind.SingularValue
+                | StepKind.ParameterCase ->
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if not (isNull kinds) then display (rankTable step kinds)
@@ -1529,7 +1606,10 @@ type LatexFormat private () =
         if status <> "" then line ("Status: " + status.Trim().Trim('(', ')') + ".")
         if result.RelativeResidual.HasValue then
             line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")
-        if result.Outputs.Length = 0 then line "No outputs."
+        if not (isNull result.Cases) then
+            line "% by cases"
+            display (casesLatex result.Parameters[0] result.Cases repeating)
+        elif result.Outputs.Length = 0 then line "No outputs."
         for group in MatrixFiles.ReportedOutputs result.Outputs do
             let output = group[0]
             if isNull output.ConjugateOf && not (isScalar operation output) then wide output.Display (fits output.Display)
@@ -1569,10 +1649,14 @@ type LatexFormat private () =
         ArgumentNullException.ThrowIfNull options
         checkOperation operation
         let status = headText result
-        if result.Outputs.Length = 1 then
+        // A snippet is only mathematics: what is never 0 for real values is a comment.
+        let notes = result.Warnings |> Array.choose noRealRoot |> Array.map (fun text -> "% " + text.Replace("$", "")) |> List.ofArray
+        if not (isNull result.Cases) then
+            snippet (header operation mode status :: notes @ [ casesLatex result.Parameters[0] result.Cases options.RepeatingDecimals ])
+        elif result.Outputs.Length = 1 then
             let output = result.Outputs[0]
             let detail = status + (if isScalar operation output then "" else ", " + dimensions output.Display options)
-            snippet (header operation mode detail :: List.tail (outputLines operation output options))
+            snippet (header operation mode detail :: notes @ List.tail (outputLines operation output options))
         else
             let parts = MatrixFiles.ReportedOutputs result.Outputs |> List.map (fun group -> snippet (groupLines (fun _ -> false) operation group options))
             let empty = if parts.IsEmpty then "% no outputs\n" else ""
@@ -1592,15 +1676,19 @@ type LatexFormat private () =
         ArgumentNullException.ThrowIfNull options
         checkOperation operation
         let parts =
-            [ for group in MatrixFiles.ReportedOutputs result.Outputs ->
+            [ for group in MatrixFiles.ReportedOutputs result.Outputs do
                   match groupLines (fun _ -> false) operation group options with
-                  | [ comment; body ] -> comment, body
-                  | _ -> failwith "unreachable" ]
+                  | [ comment; body ] -> yield comment, body
+                  | _ -> failwith "unreachable"
+              if not (isNull result.Cases) then yield "% by cases", casesLatex result.Parameters[0] result.Cases options.RepeatingDecimals ]
         let named =
             result.Outputs |> Array.tryFind (fun output -> output.Name = "J")
             |> Option.bind (fun output -> namedOutput output (multiplicities result) options false "above")
         let parameter = result.Parameters |> isNull |> not
-        document (isFitted operation mode || parameter) (header operation mode (headText result)) (stretches operation mode parameter parts) parts named
+        let text = document (isFitted operation mode || parameter) (header operation mode (headText result)) (stretches operation mode parameter parts) parts named
+        let notes = result.Warnings |> Array.choose noRealRoot |> Array.map (fun note -> note + "\n")
+        if notes.Length = 0 then text
+        else text.Insert(text.LastIndexOf("\\end{document}", StringComparison.Ordinal), "\n\\noindent " + String.Join("\n", notes))
 
     /// A complete document with one result output.
     static member Document(output: ResultMatrix, operation: string, mode: ArithmeticMode, options: LatexOptions) : string =

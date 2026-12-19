@@ -7,7 +7,7 @@ open System.Threading
 /// listed here take numbers only, and refuse the parameter where they read it (ParameterUnsupported).
 module internal ParameterOperations =
     /// The operations that take a parameter. substitute gives it a value, and always runs here.
-    let operations = [| "add"; "subtract"; "multiply"; "scale"; "transpose"; "trace"; "power"; "substitute" |]
+    let operations = [| "add"; "subtract"; "multiply"; "scale"; "transpose"; "trace"; "power"; "substitute"; "determinant"; "rank" |]
     let private usesScalar operation =
         match operation with
         | "scale" | "divide" | "vector-scale" | "substitute" -> true
@@ -90,4 +90,6 @@ module internal ParameterOperations =
                 trace.RecordDetail($"{parameter} = {value}", data, StepKind.Substitution, 0, 0, null, 0,
                                    { StepDetail.Empty with Reading = "value"; Element = parameter; Value = string value })
             result data
+        | "determinant" -> CaseAnalysis.determinant token request.ShowSteps parameter (a |> Array2D.map _.Numerator)
+        | "rank" -> CaseAnalysis.rank token request.ShowSteps request.Precision parameter (a |> Array2D.map _.Numerator)
         | _ -> Limits.fail "Unknown operation."

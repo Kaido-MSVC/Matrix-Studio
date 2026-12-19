@@ -204,6 +204,32 @@ public sealed class CliTests
         finally { folder.Delete(true); }
     }
 
+    /// <summary>v0.9.0: a rank by cases is text, JSON or LaTeX; CSV holds one matrix. A determinant also as a product.</summary>
+    [TestMethod]
+    public async Task RankByCasesAndDeterminant()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            File.WriteAllText(a, "k,1\n1,k");
+            var rank = await Run("rank", "--input", a, "--mode", "exact");
+            Assert.AreEqual(0, rank.Code, rank.Error);
+            StringAssert.Contains(rank.Output.ReplaceLineEndings("\n"), "k ≠ 1, k ≠ -1: invertible\nrank\n2\n\nk = 1: singular\nrank\n1\n");
+            var json = await Run("rank", "--input", a, "--mode", "exact", "--format", "json");
+            using (var document = System.Text.Json.JsonDocument.Parse(json.Output))
+                Assert.AreEqual(3, document.RootElement.GetProperty("Cases").GetArrayLength());
+            var csv = await Run("rank", "--input", a, "--mode", "exact", "--format", "csv");
+            Assert.AreEqual(4, csv.Code);
+            StringAssert.Contains(csv.Error, "This result has 3 cases");
+            var determinant = await Run("determinant", "--input", a, "--mode", "exact");
+            Assert.AreEqual("k^2-1\ndet(A) = (k-1)(k+1)", determinant.Output.Trim().ReplaceLineEndings("\n"));
+            // CSV: the polynomial only, with the apostrophe that keeps spreadsheets from reading it as something else.
+            Assert.AreEqual("\"'k^2-1\"", (await Run("determinant", "--input", a, "--mode", "exact", "--format", "csv")).Output.Trim());
+        }
+        finally { folder.Delete(true); }
+    }
+
     [TestMethod]
     public async Task ExactRrefBatchAndNoOverwrite()
     {
