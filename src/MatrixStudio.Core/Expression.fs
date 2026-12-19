@@ -31,12 +31,33 @@ type ExpressionErrorCode =
     | NotFinite = 20
     /// A plain number (no operators) outside the v0.2.0 limits; Message keeps the v0.2.0 wording.
     | NumberOutOfRange = 21
+    // v0.9.0: one parameter in exact mode. The messages of these name the cell and the parameter, not the character;
+    // Position still points at it.
+    /// i, l and o, which read as the imaginary unit, 1 and 0.
+    | ParameterName = 22
+    | ParameterNeedsExact = 23
+    /// Name is the second parameter, Other the first.
+    | SecondParameter = 24
+    /// Other is the limit.
+    | DegreeTooHigh = 25
+    | ParameterInDenominator = 26
+    | ParameterInExponent = 27
+    /// Name is the function.
+    | ParameterInFunction = 28
+    /// The operation takes numbers only.
+    | ParameterUnsupported = 29
+    /// The value for substitute holds a parameter itself.
+    | ParameterInValue = 30
 
 /// One error in an expression. Position and Length are UTF-16 offsets into the original, untrimmed text,
 /// so a text box can select the span directly.
 [<AllowNullLiteral>]
-type ExpressionError internal (code: ExpressionErrorCode, position: int, length: int, name: string, suggestion: string, message: string, plainNumber: bool) =
+type ExpressionError internal (code: ExpressionErrorCode, position: int, length: int, name: string, suggestion: string, message: string, plainNumber: bool, other: string) =
+    internal new(code, position, length, name, suggestion, message, plainNumber) =
+        ExpressionError(code, position, length, name, suggestion, message, plainNumber, null)
     member _.Code = code
+    /// SecondParameter: the parameter found first; DegreeTooHigh: the limit. Null otherwise (v0.9.0).
+    member _.Other = other
     /// True when a plain number (v0.2.0 format) was rejected by the v0.2.0 parser; Message is then that parser's
     /// wording and carries no character position.
     member _.IsPlainNumberError = plainNumber
@@ -66,7 +87,10 @@ type ExpressionException internal (error: ExpressionError, text: string, operand
     member _.Column = column
 
 /// The interpretation of one input: normalized form (e.g. "(1/2)·π"), value, or the error.
-type ExpressionInfo internal (isPlainNumber: bool, normalized: string, value: string, error: ExpressionError) =
+type ExpressionInfo internal (isPlainNumber: bool, normalized: string, value: string, error: ExpressionError, parameter: string) =
+    internal new(isPlainNumber, normalized, value, error) = ExpressionInfo(isPlainNumber, normalized, value, error, null)
+    /// The parameter of a valid exact expression ("k" or "λ"), else null (v0.9.0). Value is then a polynomial: "k^2-1".
+    member _.Parameter = parameter
     /// True for a plain number in the v0.2.0 format, which needs no interpretation.
     member _.IsPlainNumber = isPlainNumber
     /// The expression rewritten with explicit · and parentheses; null on error.
@@ -131,8 +155,23 @@ module internal Expression =
                "sqrt", Math.Sqrt; "cbrt", Math.Cbrt; "exp", Math.Exp
                "ln", Math.Log; "log", Math.Log10; "abs", Math.Abs ]
 
-    let private describe code (name: string) =
+    /// Whether a name (lower case) can be the parameter: one Latin letter, but not e (the constant), i, l or o; or λ.
+    let isParameterName (name: string) =
+        name = "λ" || (name.Length = 1 && name[0] >= 'a' && name[0] <= 'z' && not ("eilo".Contains(name[0])))
+
+    let private describe code (name: string) (other: string) =
         match code with
+        | ExpressionErrorCode.ParameterName ->
+            let reads = match name.ToLowerInvariant() with "i" -> "the imaginary unit" | "l" -> "the digit 1" | _ -> "the digit 0"
+            $"'{name}' cannot be a parameter because it is easily read as {reads}"
+        | ExpressionErrorCode.ParameterNeedsExact -> $"The parameter '{name}' needs exact mode"
+        | ExpressionErrorCode.SecondParameter -> $"Only one parameter is allowed: found '{other}' and '{name}'"
+        | ExpressionErrorCode.DegreeTooHigh -> $"The degree in the parameter '{name}' exceeds {other}"
+        | ExpressionErrorCode.ParameterInDenominator -> $"The parameter '{name}' cannot be in a denominator"
+        | ExpressionErrorCode.ParameterInExponent -> $"The parameter '{name}' cannot be in an exponent"
+        | ExpressionErrorCode.ParameterInFunction -> $"'{name}' cannot be used on the parameter"
+        | ExpressionErrorCode.ParameterUnsupported -> $"This operation does not take the parameter '{name}'; use substitute to give it a value first"
+        | ExpressionErrorCode.ParameterInValue -> $"The value to substitute must be a number, not the parameter '{name}'"
         | ExpressionErrorCode.Empty -> "The expression is empty"
         | ExpressionErrorCode.TooLong -> "The expression exceeds 1,000 characters"
         | ExpressionErrorCode.TooDeep -> "The expression is nested more than 64 levels deep"
@@ -157,13 +196,20 @@ module internal Expression =
         | _ -> "Invalid number"
 
     let error code position length (name: string) (suggestion: string) =
-        let text = describe code name
+        let text = describe code name null
         let hint = if isNull suggestion then "" else $"; did you mean {suggestion}?"
         let message = if hint = "" then $"{text} at character {position + 1}." else $"{text} at character {position + 1}{hint}"
         ExpressionError(code, position, length, name, suggestion, message, false)
 
     let fail code position length name =
         raise (ExpressionFailure(error code position length name null))
+
+    /// The v0.9.0 errors about the parameter: the message has no character position (see ExpressionErrorCode).
+    let parameterError code position length (name: string) (other: string) =
+        ExpressionError(code, position, length, name, null, describe code name other + ".", false, other)
+
+    let private failParameter code position length name other =
+        raise (ExpressionFailure(parameterError code position length name other))
 
     /// Error for a plain number rejected by the v0.2.0 parsers: their message is kept verbatim.
     let plainError (text: string) (message: string) =
@@ -180,6 +226,8 @@ module internal Expression =
     type Node =
         | Number of position: int * length: int * literal: Literal
         | Constant of position: int * length: int * name: string
+        /// The parameter, its name in lower case (v0.9.0).
+        | Parameter of position: int * length: int * name: string
         | Call of position: int * length: int * name: string * argument: Node
         | Negate of position: int * operand: Node
         | Plus of position: int * operand: Node
@@ -195,13 +243,18 @@ module internal Expression =
     let private isDigit c = c >= '0' && c <= '9'
     let private isLetter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 
-    /// Splits an unknown name into function + name when that reads as a call, e.g. "sinpi" → "sin(pi)".
+    /// Splits an unknown name into function + name when that reads as a call, e.g. "sinpi" → "sin(pi)", else into a
+    /// product with a parameter, e.g. "kp" → "k*p", "kpi" → "k*pi" (v0.9.0).
     let private suggest (name: string) =
-        seq { 1 .. name.Length - 1 }
-        |> Seq.tryPick (fun i ->
-            let head, tail = name.Substring(0, i), name.Substring(i)
-            if functions.ContainsKey head && (constants.ContainsKey tail || functions.ContainsKey tail) then Some $"{head}({tail})" else None)
-        |> Option.toObj
+        let splits = seq { for i in 1 .. name.Length - 1 -> name.Substring(0, i), name.Substring i }
+        let call =
+            splits |> Seq.tryPick (fun (head, tail) ->
+                if functions.ContainsKey head && (constants.ContainsKey tail || functions.ContainsKey tail) then Some $"{head}({tail})" else None)
+        let product () =
+            let factor part = isParameterName part || constants.ContainsKey part
+            splits |> Seq.tryPick (fun (head, tail) ->
+                if factor head && factor tail && (isParameterName head || isParameterName tail) then Some $"{head}*{tail}" else None)
+        call |> Option.orElseWith product |> Option.toObj
 
     /// Bounds of the text without surrounding white space: (start, stop).
     let bounds (text: string) =
@@ -212,10 +265,13 @@ module internal Expression =
         start, stop
 
     /// Recursive-descent parser over an on-demand lexer, so the leftmost error is reported first.
-    let parse (text: string) : Node =
+    let rec parse (text: string) : Node = parseWithin maxLength text
+
+    /// As parse with another length limit: the cells of a result may be longer than an input.
+    and parseWithin limit (text: string) : Node =
         let start, stop = bounds text
         if start = stop then fail ExpressionErrorCode.Empty start 0 null
-        if stop - start > maxLength then fail ExpressionErrorCode.TooLong start (stop - start) null
+        if stop - start > limit then fail ExpressionErrorCode.TooLong start (stop - start) null
         let mutable index = start
         let mutable peeked: Token option = None
         let mutable afterRepeating = false
@@ -265,7 +321,8 @@ module internal Expression =
                     while index < stop && isLetter text[index] do index <- index + 1
                     let written = text.Substring(first, index - first)
                     let name = written.ToLowerInvariant()
-                    if not (constants.ContainsKey name || functions.ContainsKey name) then
+                    if name = "i" || name = "l" || name = "o" then failParameter ExpressionErrorCode.ParameterName first 1 written null
+                    if not (constants.ContainsKey name || functions.ContainsKey name || isParameterName name) then
                         raise (ExpressionFailure(error ExpressionErrorCode.UnknownName first written.Length written (suggest name)))
                     TName(first, written.Length, name)
                 else
@@ -273,6 +330,7 @@ module internal Expression =
                     index <- index + 1
                     match c with
                     | 'π' -> TName(position, 1, "pi")
+                    | 'λ' -> TName(position, 1, "λ")
                     | '+' | '-' | '*' | '/' | '^' | '(' | ')' -> TOperator(position, c)
                     | '×' | '·' -> TOperator(position, '*')
                     | '÷' -> TOperator(position, '/')
@@ -344,6 +402,7 @@ module internal Expression =
             match advance () with
             | TNumber(p, length, literal) -> Number(p, length, literal)
             | TName(p, length, name) when constants.ContainsKey name -> Constant(p, length, name)
+            | TName(p, length, name) when isParameterName name -> Parameter(p, length, name)
             | TName(p, length, name) ->
                 (match peek () with
                  | TOperator(opening, '(') ->
@@ -427,6 +486,7 @@ module internal Expression =
         match node with
         | Number(p, length, literal) -> literalFloat p length literal
         | Constant(_, _, name) -> constants[name]
+        | Parameter(p, length, name) -> failParameter ExpressionErrorCode.ParameterNeedsExact p length name null
         | Call(p, length, name, argument) ->
             let result = functions[name] (evaluateFloat argument)
             if Double.IsNaN result || (Double.IsInfinity result && (name = "ln" || name = "log")) then
@@ -473,12 +533,23 @@ module internal Expression =
             let n, d = BigInteger.Pow(x.Numerator, e), BigInteger.Pow(x.Denominator, e)
             bounded position 1 (fun () -> if k.Sign >= 0 then Rational.Create(n, d) else Rational.Create(d, n))
 
+    let private exactOperation p op (x: Rational) (y: Rational) =
+        match op with
+        | '+' -> bounded p 1 (fun () -> Rational.Add(x, y))
+        | '-' -> bounded p 1 (fun () -> Rational.Subtract(x, y))
+        | '*' -> bounded p 1 (fun () -> Rational.Multiply(x, y))
+        | '/' ->
+            if y.IsZero then fail ExpressionErrorCode.DivisionByZero p 1 null
+            bounded p 1 (fun () -> Rational.Divide(x, y))
+        | _ -> power p x y
+
     let rec evaluateExact node =
         match node with
         | Number(p, length, literal) ->
             let n, d = fraction p length literal
             bounded p length (fun () -> Rational.Create(n, d))
         | Constant(p, length, name) -> fail ExpressionErrorCode.NotExact p length name
+        | Parameter(p, length, name) -> failParameter ExpressionErrorCode.ParameterUnsupported p length name null
         | Call(p, length, name, argument) ->
             if name <> "abs" then fail ExpressionErrorCode.NotExact p length name
             let value = evaluateExact argument
@@ -490,14 +561,78 @@ module internal Expression =
         | Binary(p, op, _, left, right) ->
             let x = evaluateExact left
             let y = evaluateExact right
-            match op with
-            | '+' -> bounded p 1 (fun () -> Rational.Add(x, y))
-            | '-' -> bounded p 1 (fun () -> Rational.Subtract(x, y))
-            | '*' -> bounded p 1 (fun () -> Rational.Multiply(x, y))
-            | '/' ->
-                if y.IsZero then fail ExpressionErrorCode.DivisionByZero p 1 null
-                bounded p 1 (fun () -> Rational.Divide(x, y))
-            | _ -> power p x y
+            exactOperation p op x y
+
+    // ---- with a parameter (v0.9.0) -------------------------------------------------------------------
+
+    /// The parameters of a tree as (position, length, name), from left to right.
+    let rec parametersOf node =
+        match node with
+        | Number _ | Constant _ -> Seq.empty
+        | Parameter(p, length, name) -> Seq.singleton (p, length, name)
+        | Call(_, _, _, operand) | Negate(_, operand) | Plus(_, operand) -> parametersOf operand
+        | Binary(_, _, _, left, right) -> seq { yield! parametersOf left; yield! parametersOf right }
+
+    /// The name of the tree's parameter, or null; a second name is an error.
+    let parameterOf node =
+        let mutable found = null
+        for p, length, name in parametersOf node do
+            if isNull found then found <- name
+            elif name <> found then failParameter ExpressionErrorCode.SecondParameter p length name found
+        found
+
+    /// The value in ℚ(k) of a tree whose parameter is name. A power or product past the degree limit is refused before
+    /// it is expanded. Inputs are polynomials (D2): only with fractions (reading a result back) may the parameter be
+    /// in a denominator.
+    let evaluateParametric (name: string) maxDegree fractions node =
+        let checkDegree p (d: BigInteger) =
+            if d > BigInteger(maxDegree: int) then failParameter ExpressionErrorCode.DegreeTooHigh p 1 name (string maxDegree)
+        let checkDenominator p = if not fractions then failParameter ExpressionErrorCode.ParameterInDenominator p 1 name null
+        let within p (f: RationalFunction) =
+            checkDegree p (BigInteger(Parametric.degreeOf f))
+            f
+        let limited p (operation: unit -> RationalFunction) =
+            within p (try operation () with :? ArgumentException -> fail ExpressionErrorCode.ResultTooLarge p 1 null)
+        let rec evaluate node =
+            match node with
+            | Number _ | Constant _ -> Parametric.constant (evaluateExact node)
+            | Parameter _ -> Parametric.variable
+            | Call(p, length, called, argument) ->
+                if called <> "abs" then fail ExpressionErrorCode.NotExact p length called
+                match Parametric.tryConstant (evaluate argument) with
+                | Some value -> Parametric.constant (Rational.Create(BigInteger.Abs value.Numerator, value.Denominator))
+                | None -> failParameter ExpressionErrorCode.ParameterInFunction p length called null
+            | Negate(_, operand) -> Parametric.negate (evaluate operand)
+            | Plus(_, operand) -> evaluate operand
+            | Binary(p, op, _, left, right) ->
+                let x = evaluate left
+                let y = evaluate right
+                match Parametric.tryConstant x, Parametric.tryConstant y with
+                | Some a, Some b -> Parametric.constant (exactOperation p op a b)
+                | _, constant ->
+                    match op with
+                    | '+' -> limited p (fun () -> Parametric.add x y)
+                    | '-' -> limited p (fun () -> Parametric.subtract x y)
+                    | '*' ->
+                        if not (Parametric.isZero x || Parametric.isZero y) && Parametric.isPolynomial x && Parametric.isPolynomial y then
+                            checkDegree p (BigInteger(Parametric.degreeOf x + Parametric.degreeOf y))
+                        limited p (fun () -> Parametric.multiply x y)
+                    | '/' ->
+                        match constant with
+                        | Some b when b.IsZero -> fail ExpressionErrorCode.DivisionByZero p 1 null
+                        | Some _ -> ()
+                        | None -> checkDenominator p
+                        limited p (fun () -> Parametric.divide x y)
+                    | _ ->
+                        match constant with
+                        | None -> failParameter ExpressionErrorCode.ParameterInExponent p 1 name null
+                        | Some n ->
+                            if not n.Denominator.IsOne then fail ExpressionErrorCode.ExponentNotInteger p 1 null
+                            if n.Numerator.Sign < 0 then checkDenominator p
+                            checkDegree p (BigInteger.Abs n.Numerator * BigInteger(Parametric.degreeOf x))
+                            let basis = if n.Numerator.Sign < 0 then Parametric.divide Parametric.unit x else x
+                            limited p (fun () -> Parametric.power basis (int (BigInteger.Abs n.Numerator)))
+        evaluate node
 
     // ---- normalized form ---------------------------------------------------------------------------
 
@@ -517,6 +652,7 @@ module internal Expression =
         match node with
         | Number(_, _, literal) -> literal.Text
         | Constant(_, _, name) -> if name = "pi" then "π" else name
+        | Parameter(_, _, name) -> name
         | Call(_, _, name, argument) -> name + "(" + normalize argument + ")"
         | Negate(_, operand) -> "-" + wrap (level operand < 5) operand
         | Plus(_, operand) -> "+" + wrap (level operand < 5) operand
@@ -542,17 +678,64 @@ module internal Expression =
         if isPlain true trimmed then Rational.Parse text
         else evaluateExact (parse text)
 
+    /// Whether the text can hold a parameter: a cheap test before parsing.
+    let private hasLetter (text: string) = not (isNull text) && text |> Seq.exists (fun c -> isLetter c || c = 'λ')
+
+    /// The tree of a text that holds a parameter, or None: for numbers and for text that does not parse.
+    let tryParametric (text: string) =
+        if not (hasLetter text) || text.Length > 10_000 then None
+        else
+            let trimmed = text.Trim()
+            if isPlain false trimmed then None
+            else
+                try
+                    let tree = parse text
+                    if Seq.isEmpty (parametersOf tree) then None else Some tree
+                with ExpressionFailure _ -> None
+
+    /// The value in ℚ[k] of one input, a number or a polynomial in the parameter.
+    let parseParametric (text: string) =
+        let trimmed = Limits.token text
+        if isPlain true trimmed then Parametric.constant (Rational.Parse text)
+        else
+            let tree = parse text
+            match parameterOf tree with
+            | null -> Parametric.constant (evaluateExact tree)
+            | name -> evaluateParametric name Parametric.maxInputDegree false tree
+
+    /// The standard text of one exact input: a fraction, or a polynomial in the parameter.
+    let exactText (text: string) =
+        match tryParametric text with
+        | None -> string (parseExact text)
+        | Some tree ->
+            let name = parameterOf tree
+            evaluateParametric name Parametric.maxInputDegree false tree |> Parametric.text CancellationToken.None name
+
+    /// A cell Matrix Studio wrote, read back: its parameter and value. None for anything else.
+    let tryResult (text: string) =
+        try
+            let tree = parseWithin 20_000 text
+            match parameterOf tree with
+            | null -> None
+            | name ->
+                let value = evaluateParametric name Parametric.maxResultDegree true tree
+                // Only the standard text: "λλ" reads as λ^2, but Matrix Studio never writes it.
+                if Parametric.text CancellationToken.None name value = text then Some (name, value) else None
+        with ExpressionFailure _ -> None
+
+    /// Raises an error found at a cell (or the scalar) as the engine does.
+    let raiseAt (operand: string) row column (text: string) (error: ExpressionError) =
+        let detail = ExpressionException(error, text, operand, row, column)
+        raise (ArgumentException((if isNull operand then error.Message else detail.Message), detail))
+
     /// Evaluates one input; any failure becomes an ArgumentException whose InnerException is an
     /// ExpressionException naming the operand and cell. With a null operand (the transform page, which marks
     /// the bad cell itself) the outer message has no location prefix, so v0.2.0 messages stay localizable.
     let locate (operand: string) row column (parse: string -> 'T) (text: string) =
-        let raiseAt (error: ExpressionError) =
-            let detail = ExpressionException(error, text, operand, row, column)
-            raise (ArgumentException((if isNull operand then error.Message else detail.Message), detail))
         try parse text
         with
-        | ExpressionFailure error -> raiseAt error
-        | :? ArgumentException as plain -> raiseAt (plainError text plain.Message)
+        | ExpressionFailure error -> raiseAt operand row column text error
+        | :? ArgumentException as plain -> raiseAt operand row column text (plainError text plain.Message)
 
     /// Reads a rectangular matrix of inputs, checking for cancellation once per row.
     let read limits exact (operand: string) (parse: string -> 'T) (token: CancellationToken) (data: string array array) =
@@ -578,6 +761,14 @@ module internal Expression =
             if not (isPlain false trimmed || isPlain true trimmed) then parse value |> ignore
         locate null row column check text
 
+    /// The error of a text for a place that takes numbers only (floating point): its first parameter, or null.
+    let needsExact (text: string) =
+        match tryParametric text with
+        | None -> null
+        | Some tree ->
+            let p, length, name = Seq.head (parametersOf tree)
+            parameterError ExpressionErrorCode.ParameterNeedsExact p length name null
+
 /// Reads arithmetic expressions such as "1/2pi", "sqrt(2)/2" or "0.(3)" the way the engine does.
 [<AbstractClass; Sealed>]
 type MatrixExpression private () =
@@ -595,8 +786,14 @@ type MatrixExpression private () =
                 ExpressionInfo(true, trimmed, value, null)
             else
                 let tree = Expression.parse text
-                let value = if exact then string (Expression.evaluateExact tree) else Limits.roundTrip (Expression.evaluateFloat tree)
-                ExpressionInfo(false, Expression.normalize tree, value, null)
+                if not exact then
+                    ExpressionInfo(false, Expression.normalize tree, Limits.roundTrip (Expression.evaluateFloat tree), null)
+                else
+                    match Expression.parameterOf tree with
+                    | null -> ExpressionInfo(false, Expression.normalize tree, string (Expression.evaluateExact tree), null)
+                    | name ->
+                        let value = Expression.evaluateParametric name Parametric.maxInputDegree false tree
+                        ExpressionInfo(false, Expression.normalize tree, Parametric.text CancellationToken.None name value, null, name)
         with
         | Expression.ExpressionFailure error -> ExpressionInfo(false, null, null, error)
         | :? ArgumentException as plain -> ExpressionInfo(false, null, null, Expression.plainError text plain.Message)
@@ -640,3 +837,9 @@ type MatrixExpression private () =
         with
         | Expression.ExpressionFailure error -> error
         | :? ArgumentException as plain -> Expression.plainError text plain.Message
+
+    /// As CheckSyntax(text), and in floating point also that there is no parameter, which needs exact mode (v0.9.0).
+    static member CheckSyntax(text: string, mode: ArithmeticMode) : ExpressionError =
+        match MatrixExpression.CheckSyntax text with
+        | null when mode = ArithmeticMode.Float -> Expression.needsExact text
+        | error -> error

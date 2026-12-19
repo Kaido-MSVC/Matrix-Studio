@@ -65,6 +65,9 @@ internal static partial class OperationText
         operation is "solve" or "least-squares" or "rank" or "ref" or "rref" or "inverse" or "pinv" or "gaussian" or "gauss-jordan"
             or "condition" or "quadratic-form" or "projection-matrix" or "orth-diag" || IsNew(operation);
 
+    /// <summary>Operations that read the scalar field: a factor, a divisor or the value substitute puts in.</summary>
+    public static bool UsesScalar(string operation) => operation is "scale" or "divide" or "vector-scale" or "substitute";
+
     /// <summary>minor: the row i and the column j.</summary>
     public static bool UsesEntry(string operation) => operation == "minor";
 
@@ -575,6 +578,16 @@ internal static partial class OperationText
                 ("部分因式 q(λ) 的根無法求得近似值，λ≈ 未列出這些根。", "一部の因数 q(λ) の根は近似値を求められなかったため、λ≈ に含めていません。"),
             "Whether every eigenvalue is real was decided from approximations." =>
                 ("特徵值是否全為實數，是由近似值判定的。", "固有値がすべて実数かどうかは、近似値から判定しました。"),
+            "With a parameter, A and B can have at most 8 rows and 8 columns." =>
+                ("含參數時，A 與 B 最多 8 列、8 行。", "パラメーターを含む場合、A と B は 8 行 8 列までです。"),
+            "The result exceeds degree 64 in the parameter." =>
+                ("結果中參數的次數超過 64。", "結果に含まれるパラメーターの次数が 64 を超えています。"),
+            "With a parameter, the exponent of a matrix power cannot be negative." =>
+                ("含參數時，矩陣次方的指數不能是負數。", "パラメーターを含む場合、行列の累乗に負の指数は使えません。"),
+            "A has no parameter, so there was nothing to substitute." =>
+                ("A 沒有參數，沒有代入任何值。", "A にパラメーターがないため、何も代入していません。"),
+            "The parameter λ is the variable of the characteristic polynomial. Use another letter, e.g. k." =>
+                ("參數 λ 是特徵多項式的變數，請改用其他字母，例如 k。", "パラメーター λ は固有多項式の変数です。k など別の文字を使ってください。"),
             "No prime suitable for the exact root search was found." =>
                 ("找不到適合精確求根的質數。", "厳密な根の探索に使える素数が見つかりませんでした。"),
             _ => ((string?)null, (string?)null)

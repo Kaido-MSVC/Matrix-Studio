@@ -57,6 +57,13 @@ let private help () =
     printfn "  of jordan names its eigenvalues by their row of λ instead."
     printfn "  --batch takes up to 100 JSON objects with optional a, b and output paths."
     printfn "  Batch-relative paths resolve from the batch file. Paths without output write to stdout."
+    printfn "Expressions in files and one parameter"
+    printfn "  A cell of a matrix file may be a number or an expression; in text files separated by spaces"
+    printfn "  it cannot contain spaces."
+    printfn "  Exact mode: cells may contain one parameter, a letter (not e, i, l or o; case is ignored) or λ,"
+    printfn "  as a polynomial of degree up to 4: k^2-1, (k+1)/2, 2k(k-3). A and B up to 8 x 8. pi is always π;"
+    printfn "  write p*q between two letters. Supported by %s." (MatrixEngine.Operations |> Array.filter MatrixEngine.SupportsParameter |> String.concat ", ")
+    printfn "  substitute --scalar N|EXPR puts a number in place of the parameter of A."
     printfn "Subspaces"
     printfn "  subspaces, null-space, independence, span, basis, extend-basis, coordinates and"
     printfn "  change-of-basis take vectors as the columns of A (one vector per column)."
@@ -304,6 +311,8 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
             | [| "row"; i |] -> false, positive "--expand" i
             | [| "column"; j |] -> true, positive "--expand" j
             | _ -> invalidArg "--expand" "Expected row:I or column:J (from 1)."
+    // Without a value 1 would be put in silently (the default of --scalar).
+    if operation = "substitute" && not (has "--scalar") then invalidArg "--scalar" "substitute needs the value of the parameter, e.g. --scalar 2."
     let requiresA, requiresB = MatrixEngine.RequiresA(operation), MatrixEngine.RequiresB(operation)
     let comparePath path1 path2 =
         String.Equals(Path.GetFullPath(path1), Path.GetFullPath(path2), StringComparison.OrdinalIgnoreCase)
@@ -412,6 +421,7 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                             writer.Write $"{item.Name} = {ExactFormat.Polynomial(display[0], false)}"
             if not report then
                 if result.Status <> "" then eprintfn "%s" result.Status
+                if not (isNull result.Parameters) then eprintfn "parameter %s" result.Parameters[0]
                 for warning in result.Warnings do eprintfn "Warning: %s" warning
                 if result.RelativeResidual.HasValue then eprintfn "Relative residual = %.4g" result.RelativeResidual.Value
             if op = "" then

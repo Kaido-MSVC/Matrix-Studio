@@ -468,7 +468,7 @@ internal sealed class MatrixEditor : StackPanel
         if (value.Trim().Length != 0)
         {
             string[][] cells;
-            try { cells = MatrixFiles.ParseCells(value); }
+            try { cells = MatrixFiles.ParseCells(value, mode()); }
             catch (ArgumentException error) when (error.InnerException is ExpressionException detail)
             {
                 throw new SourcedExpressionException(T("Fill value", "填滿值", "入力値"), false, detail);
@@ -500,7 +500,7 @@ internal sealed class MatrixEditor : StackPanel
             var (row, column, _, _) = Selection();
             string pasted = await data.GetTextAsync();
             string[][] incoming;
-            try { incoming = MatrixFiles.ParseCells(pasted); }
+            try { incoming = MatrixFiles.ParseCells(pasted, mode()); }
             catch (ArgumentException error) when (error.InnerException is ExpressionException detail)
             {
                 throw new SourcedExpressionException(T("Clipboard", "剪貼簿", "クリップボード"), true, detail);

@@ -6,11 +6,13 @@
   <ItemGroup>
     <Compile Include="Types.fs" />
     <Compile Include="ExactFormat.fs" />
-    <Compile Include="Expression.fs" />
     <Compile Include="Poly.fs" />
+    <Compile Include="Parametric.fs" />
+    <Compile Include="Expression.fs" />
     <Compile Include="Radical.fs" />
     <Compile Include="EigenSteps.fs" />
     <Compile Include="Elimination.fs" />
+    <Compile Include="ParameterOperations.fs" />
     <Compile Include="Numeric.fs" />
     <Compile Include="Spaces.fs" />
     <Compile Include="Cofactors.fs" />

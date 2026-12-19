@@ -35,7 +35,8 @@ type ExpressionFuzzTests() =
            "0.()"; "1.(2"; "0.(3)e2"; "1.2.3"; "1/2"; "-3/4"; "007"; "1e99999" |]
     static let names =
         [| "pi"; "PI"; "Pi"; "e"; "E"; "deg"; "sin"; "cos"; "tan"; "asin"; "acos"; "atan"; "sinh"; "cosh"; "tanh"
-           "sqrt"; "cbrt"; "exp"; "ln"; "log"; "abs"; "ABS"; "pie"; "sinpi"; "log10"; "x" |]
+           "sqrt"; "cbrt"; "exp"; "ln"; "log"; "abs"; "ABS"; "pie"; "sinpi"; "log10"; "x"
+           "k"; "k"; "K"; "λ"; "kp"; "l" |]   // v0.9.0: parameters and names close to them
     static let functions = [| "sin"; "cos"; "tan"; "asin"; "acos"; "atan"; "sinh"; "cosh"; "tanh"; "sqrt"; "cbrt"; "exp"; "ln"; "log"; "abs" |]
     static let operators = [| "+"; "-"; "*"; "/"; "^"; "("; ")"; "×"; "·"; "÷"; "−"; "π" |]
     static let binary = [| "+"; "-"; "*"; "/"; "^"; "×"; "·"; "÷"; "−" |]
@@ -67,7 +68,7 @@ type ExpressionFuzzTests() =
         let limit = 1 + rnd.Next 80
         let rec expression depth =
             match (if depth >= limit then 0 else rnd.Next 9) with
-            | 0 -> if rnd.Next 3 = 0 then pick rnd [| "pi"; "e"; "deg"; "π" |] else pick rnd numbers
+            | 0 -> if rnd.Next 3 = 0 then pick rnd [| "pi"; "e"; "deg"; "π"; "k"; "k"; "λ" |] else pick rnd numbers
             | 1 | 2 -> expression (depth + 1) + pick rnd binary + expression (depth + 1)
             | 3 -> "(" + expression (depth + 1) + ")"
             | 4 -> pick rnd functions + "(" + expression (depth + 1) + ")"
@@ -94,7 +95,15 @@ type ExpressionFuzzTests() =
 
     /// Inputs aimed at the limits: length, nesting, exponent estimate, literal size, number size, plain numbers.
     static let adversarial (rnd: Random) =
-        match rnd.Next 14 with
+        match rnd.Next 16 with
+        // v0.9.0: polynomials in k near the degree limit, with large coefficients; nested powers.
+        | 14 ->
+            let builder = StringBuilder(pick rnd [| "k"; "(k+1)"; "(1/3)k" |])
+            while builder.Length < 900 do
+                builder.Append(pick rnd [| "+"; "-" |]).Append(pick rnd [| "(k+7^900)^4"; "(1/7)k^3"; "(k-1)^2(k+1)^2"; "k^4/3^900"; "2k"; "5" |]) |> ignore
+            builder.ToString()
+        | 15 ->
+            "(" + pick rnd [| "k"; "k+1"; "k^2-1/3"; "0k"; "k-k" |] + ")^" + pick rnd [| ""; "-" |] + pick rnd [| "0"; "1"; "2"; "4"; "5"; "999999999"; "9^9^9"; "k" |]
         | 0 ->
             // A flat chain up to the 1,000-character limit: the deepest tree (about 500 nodes) for evaluation.
             let builder = StringBuilder(pick rnd [| "1"; "2"; "0.5"; "pi" |])
@@ -195,7 +204,13 @@ type ExpressionFuzzTests() =
                                     fail text mode $"normalized form {show info.Normalized} reads as {again.Value}, not {info.Value}"
                             elif again.Error.Code <> ExpressionErrorCode.TooLong && again.Error.Code <> ExpressionErrorCode.TooDeep then
                                 fail text mode $"normalized form {show info.Normalized} is rejected: {again.Error.Message}"
-                        if mode = ArithmeticMode.Exact then
+                        if not (isNull info.Parameter) then
+                            // The standard text is an input again, unless it is longer than one may be.
+                            let back = MatrixExpression.Interpret(info.Value, mode)
+                            if back.IsValid then
+                                if back.Value <> info.Value then fail text mode $"standard text {show info.Value} reads as {show back.Value}"
+                            elif info.Value.Length <= 1000 then fail text mode $"standard text {show info.Value} is rejected: {back.Error.Message}"
+                        elif mode = ArithmeticMode.Exact then
                             let decimal = ExactFormat.ToRepeating(info.Value, ExactFormat.DefaultMaxDigits)
                             if decimal <> info.Value && decimal.Length <= 1000 then
                                 let back = MatrixExpression.Interpret(decimal, mode)
@@ -213,6 +228,33 @@ type ExpressionFuzzTests() =
               $"slowest {slowest.TotalMilliseconds:F2} ms: {slowestInput}"
               "errors: " + String.Join(", ", codes |> Seq.map (fun pair -> $"{pair.Key} {pair.Value}")) ]
         failures, summary
+
+    /// v0.9.0: any text as a matrix file is read as cells or refused with an ArgumentException, quickly, and so
+    /// is a calculation with what was read.
+    [<TestMethod>]
+    member _.FixedSeedFuzzFiles() =
+        let rnd = Random(Seed)
+        let failures = ResizeArray<string>()
+        let mutable read = 0
+        MatrixFiles.Parse("k,1", "csv") |> ignore
+        for i in 0 .. 5_999 do
+            let cell () = if rnd.Next 3 = 0 then generate rnd (rnd.Next 4) else pick rnd (Array.append numbers [| "k"; "k^2-1"; "-k"; "(1/2)k"; "2pi" |])
+            let separator = pick rnd [| ","; "\t"; " " |]
+            let text =
+                Array.init (1 + rnd.Next 3) (fun _ -> Array.init (1 + rnd.Next 3) (fun _ -> cell ()) |> String.concat separator) |> String.concat "\n"
+            let format = pick rnd [| "csv"; "tsv"; "auto" |]
+            let watch = Stopwatch.StartNew()
+            try
+                let cells = MatrixFiles.Parse(text, format)
+                read <- read + 1
+                let request = CalculationRequest(Operation = "transpose", Mode = ArithmeticMode.Exact, A = cells)
+                try MatrixEngine.Calculate request |> ignore with :? ArgumentException -> ()
+            with
+            | :? ArgumentException -> ()
+            | ex -> failures.Add $"{format} {show text}: {ex.GetType().Name}: {ex.Message}"
+            if watch.Elapsed > TimeLimit * 4.0 then failures.Add $"{format} {show text}: {watch.Elapsed.TotalMilliseconds:F0} ms"
+        Assert.IsGreaterThan(500, read)
+        Assert.AreEqual(0, failures.Count, String.Join(Environment.NewLine, failures))
 
     [<TestMethod>]
     member _.FixedSeedFuzzBothModes() =

@@ -378,6 +378,41 @@ module internal Elimination =
             trace.Record("P", permutation)
         permutation, lower, upper
 
+    // Sums, products and powers with their steps, over any exact field: ℚ, and ℚ(k) with a parameter (v0.9.0).
+
+    let entrywise (trace: Trace<'T>) operation (x: 'T[,]) (y: 'T[,]) =
+        if x.GetLength 0 <> y.GetLength 0 || x.GetLength 1 <> y.GetLength 1 then Limits.fail "Matrix dimensions must match."
+        trace.Record("A", x)
+        trace.Record("B", y)
+        let data = Array2D.mapi (fun r c v -> operation v y[r,c]) x
+        trace.Record("Result", data)
+        data
+
+    let product (field: Field<'T>) (trace: Trace<'T>) showSteps (token: CancellationToken) (x: 'T[,]) (y: 'T[,]) =
+        if x.GetLength 1 <> y.GetLength 0 then Limits.fail "A columns must equal B rows."
+        let data = Array2D.create (x.GetLength 0) (y.GetLength 1) field.Zero
+        for r in 0 .. x.GetLength 0 - 1 do
+            for c in 0 .. y.GetLength 1 - 1 do
+                token.ThrowIfCancellationRequested()
+                let mutable sum = field.Zero
+                for k in 0 .. x.GetLength 1 - 1 do
+                    sum <- field.Add sum (field.Multiply x[r,k] y[k,c])
+                data[r,c] <- sum
+                if trace.CanRecord && data.Length <= 256 then
+                    trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data, StepKind.ProductCell, r + 1, 0, c + 1, null, 0)
+        if showSteps && data.Length > 256 then trace.Record("Result", data)
+        data
+
+    /// start · x^exponent (exponent ≥ 0) by squaring.
+    let powerOf multiply (token: CancellationToken) (x: 'T[,]) (exponent: int64) (start: 'T[,]) =
+        let rec power (factor: 'T[,]) exp (acc: 'T[,]) =
+            token.ThrowIfCancellationRequested()
+            if exp = 0L then acc
+            else
+                let next = if exp % 2L = 1L then multiply acc factor else acc
+                if exp = 1L then next else power (multiply factor factor) (exp / 2L) next
+        power x exponent start
+
     let exact (request: CalculationRequest) (token: CancellationToken) =
         let field = rationalField
         let trace = Trace(field, request.ShowSteps, token)
@@ -385,28 +420,8 @@ module internal Elimination =
         let result status outputs = CalculationResult(outputs, trace.Steps, status, Nullable(), trace.Warnings)
         let a = lazy (Expression.readExact "A" token request.A)
         let b = lazy (Expression.readExact "B" token request.B)
-        let binary operation =
-            let x, y = a.Value, b.Value
-            if x.GetLength 0 <> y.GetLength 0 || x.GetLength 1 <> y.GetLength 1 then Limits.fail "Matrix dimensions must match."
-            trace.Record("A", x)
-            trace.Record("B", y)
-            let data = Array2D.mapi (fun r c v -> operation v y[r,c]) x
-            trace.Record("Result", data)
-            data
-        let multiply (x: Rational[,]) (y: Rational[,]) =
-            if x.GetLength 1 <> y.GetLength 0 then Limits.fail "A columns must equal B rows."
-            let data = Array2D.create (x.GetLength 0) (y.GetLength 1) Rational.Zero
-            for r in 0 .. x.GetLength 0 - 1 do
-                token.ThrowIfCancellationRequested()
-                for c in 0 .. y.GetLength 1 - 1 do
-                    let mutable sum = Rational.Zero
-                    for k in 0 .. x.GetLength 1 - 1 do
-                        sum <- field.Add sum (field.Multiply x[r,k] y[k,c])
-                    data[r,c] <- sum
-                    if trace.CanRecord && data.Length <= 256 then
-                        trace.Record($"C[{r+1},{c+1}] ← A row {r+1} · B column {c+1}", data, StepKind.ProductCell, r + 1, 0, c + 1, null, 0)
-            if request.ShowSteps && data.Length > 256 then trace.Record("Result", data)
-            data
+        let binary operation = entrywise trace operation a.Value b.Value
+        let multiply = product field trace request.ShowSteps token
         let fast = fast trace request.ShowSteps token
         let eliminate = eliminate field trace request.ShowSteps token
         let invert = invert field trace request.ShowSteps token
@@ -427,14 +442,8 @@ module internal Elimination =
         | "power" ->
             let n = a.Value.GetLength 0
             Limits.square n (a.Value.GetLength 1)
-            let rec power (factor: Rational[,]) exp (acc: Rational[,]) =
-                token.ThrowIfCancellationRequested()
-                if exp = 0L then acc
-                else
-                    let next = if exp % 2L = 1L then multiply acc factor else acc
-                    if exp = 1L then next else power (multiply factor factor) (exp / 2L) next
             let factor = if request.Exponent < 0 then invert a.Value else a.Value
-            power factor (abs (int64 request.Exponent)) (identity field n) |> matrix
+            powerOf multiply token factor (abs (int64 request.Exponent)) (identity field n) |> matrix
         | "trace" ->
             let n = a.Value.GetLength 0
             Limits.square n (a.Value.GetLength 1)

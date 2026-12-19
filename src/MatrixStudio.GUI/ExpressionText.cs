@@ -70,6 +70,20 @@ internal static class ExpressionText
             ExpressionErrorCode.NotExact => text.Get($"'{name}' is unavailable in exact mode because its result may be irrational; use floating-point mode", $"精確分數模式不支援「{name}」（結果可能是無理數），請改用浮點數模式", $"「{name}」は結果が無理数になり得るため、厳密な分数モードでは使えません。浮動小数点モードを使用してください"),
             ExpressionErrorCode.DomainError => text.Get($"'{name}' is undefined for this argument", $"「{name}」在這個引數沒有定義", $"この引数では「{name}」は定義されていません"),
             ExpressionErrorCode.NotFinite => text.Get("The result is not a finite number", "結果不是有限數值", "結果が有限の数値ではありません"),
+            ExpressionErrorCode.ParameterName => name.ToLowerInvariant() switch
+            {
+                "i" => text.Get("'i' cannot be a parameter because it is easily read as the imaginary unit", "「i」容易與虛數單位混淆，不能當作參數", "「i」は虚数単位と紛らわしいため、パラメーターに使えません"),
+                "l" => text.Get("'l' cannot be a parameter because it is easily read as the digit 1", "「l」容易與數字 1 混淆，不能當作參數", "「l」は数字の 1 と紛らわしいため、パラメーターに使えません"),
+                _ => text.Get("'o' cannot be a parameter because it is easily read as the digit 0", "「o」容易與數字 0 混淆，不能當作參數", "「o」は数字の 0 と紛らわしいため、パラメーターに使えません")
+            },
+            ExpressionErrorCode.ParameterNeedsExact => text.Get($"The parameter '{name}' needs exact mode", $"參數「{name}」須使用精確分數模式", $"パラメーター「{name}」には厳密な分数モードが必要です"),
+            ExpressionErrorCode.SecondParameter => text.Get($"Only one parameter is allowed: found '{error.Other}' and '{name}'", $"只能使用一個參數，但同時出現「{error.Other}」與「{name}」", $"使えるパラメーターは 1 つだけですが、「{error.Other}」と「{name}」があります"),
+            ExpressionErrorCode.DegreeTooHigh => text.Get($"The degree in the parameter '{name}' exceeds {error.Other}", $"參數「{name}」的次數超過 {error.Other}", $"パラメーター「{name}」の次数が {error.Other} を超えています"),
+            ExpressionErrorCode.ParameterInDenominator => text.Get($"The parameter '{name}' cannot be in a denominator", $"參數「{name}」不能出現在分母", $"パラメーター「{name}」は分母に使えません"),
+            ExpressionErrorCode.ParameterInExponent => text.Get($"The parameter '{name}' cannot be in an exponent", $"參數「{name}」不能出現在指數", $"パラメーター「{name}」は指数に使えません"),
+            ExpressionErrorCode.ParameterInFunction => text.Get($"'{name}' cannot be used on the parameter", $"「{name}」不能用在參數上", $"「{name}」はパラメーターには使えません"),
+            ExpressionErrorCode.ParameterUnsupported => text.Get($"This operation does not take the parameter '{name}'; use Substitute a value first", $"這個運算不支援參數「{name}」，請先用「代入參數值」", $"この演算はパラメーター「{name}」に対応していません。先に「パラメーターへの代入」を使ってください"),
+            ExpressionErrorCode.ParameterInValue => text.Get($"The value to substitute must be a number, not the parameter '{name}'", $"代入的值必須是數值，不能是參數「{name}」", $"代入する値は数値にしてください。パラメーター「{name}」は使えません"),
             _ => text.Get("Invalid number", "數值無效", "無効な数値です")
         };
         string position = error.Code == ExpressionErrorCode.Empty ? ""
@@ -79,6 +93,22 @@ internal static class ExpressionText
         string end = suggestion.Length > 0 ? "" : text.Get(".", "。", "。");
         return body + position + suggestion + end;
     }
+
+    /// <summary>
+    /// Why the scalar field cannot be used in floating point: it holds a parameter. Null otherwise. Shown while typing;
+    /// other errors are reported by the calculation, as before.
+    /// </summary>
+    public static string? ScalarProblem(string scalar, ArithmeticMode mode, LocalText text, Func<string, string> localize) =>
+        MatrixExpression.CheckSyntax(scalar, mode) is { Code: ExpressionErrorCode.ParameterNeedsExact } error
+            ? text.Get("Scalar: ", "純量：", "スカラー：") + Describe(error, text, localize) : null;
+
+    /// <summary>The error of a transform page: it has no exact mode, so a parameter is refused without naming one.</summary>
+    public static string? PlotParameter(Exception error, LocalText text) =>
+        Find(error) is { Error: { Code: ExpressionErrorCode.ParameterNeedsExact } cause } detail
+            ? text.Get($"{Location(detail, text)}: this page takes numbers only, not the parameter '{cause.Name}'.",
+                $"{Location(detail, text)}：這一頁只接受數值，不能使用參數「{cause.Name}」。",
+                $"{Location(detail, text)}：このページで使えるのは数値だけです。パラメーター「{cause.Name}」は使えません。")
+            : null;
 
     /// <summary>
     /// The interpretation line for one input: "A[1,2]  1/2pi → read as (1/2)·π ≈ 0.1591549431", or the error.

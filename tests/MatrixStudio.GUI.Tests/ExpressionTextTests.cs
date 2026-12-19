@@ -17,8 +17,63 @@ public sealed class ExpressionTextTests
         ("sin2", ArithmeticMode.Float), ("2+", ArithmeticMode.Float), ("(1+2", ArithmeticMode.Float), ("1)", ArithmeticMode.Float),
         ("2 3", ArithmeticMode.Float), ("0.()", ArithmeticMode.Float), ("0.(3)e2", ArithmeticMode.Float), ("0.(3)(4)", ArithmeticMode.Float),
         ("1/0", ArithmeticMode.Float), ("2^(1/2)", ArithmeticMode.Exact), ("pi", ArithmeticMode.Exact), ("sqrt(-1)", ArithmeticMode.Float),
-        ("exp(1000)", ArithmeticMode.Float), (string.Concat(Enumerable.Repeat("1+", 500)) + "1", ArithmeticMode.Float)
+        ("exp(1000)", ArithmeticMode.Float), (string.Concat(Enumerable.Repeat("1+", 500)) + "1", ArithmeticMode.Float),
+        // v0.9.0
+        ("i", ArithmeticMode.Exact), ("l", ArithmeticMode.Exact), ("o", ArithmeticMode.Exact), ("k", ArithmeticMode.Float),
+        ("k+t", ArithmeticMode.Exact), ("k^5", ArithmeticMode.Exact), ("1/k", ArithmeticMode.Exact), ("2^k", ArithmeticMode.Exact), ("abs(k)", ArithmeticMode.Exact)
     ];
+
+    private static Exception Failure(string operation, string a, string scalar = "1", ArithmeticMode mode = ArithmeticMode.Exact) =>
+        Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest
+        { Operation = operation, Mode = mode, A = [.. a.Split(';').Select(row => row.Split(' '))], Scalar = scalar }));
+
+    [TestMethod]
+    public void ParameterMessages()
+    {
+        // The two codes only a calculation gives.
+        foreach (var (error, code) in new[] { (Failure("rref", "k 1"), ExpressionErrorCode.ParameterUnsupported), (Failure("substitute", "k", "t"), ExpressionErrorCode.ParameterInValue) })
+        {
+            var detail = ExpressionText.Find(error)!;
+            Assert.AreEqual(code, detail.Error.Code);
+            var texts = new[] { English, Chinese, Japanese }.Select(text => ExpressionText.Describe(detail.Error, text, Same)).ToArray();
+            Assert.HasCount(3, texts.Distinct());
+            Assert.DoesNotContain("Invalid number", texts[0]);
+        }
+        // Other messages of v0.9.0 in Chinese and Japanese.
+        foreach (string message in new[]
+        {
+            Failure("char-poly", "λ").Message, Failure("transpose", "k 1 1 1 1 1 1 1 1").Message,
+            Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "power", Mode = ArithmeticMode.Exact, A = [["k"]], Exponent = 65 })).Message,
+            Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "power", Mode = ArithmeticMode.Exact, A = [["k"]], Exponent = -1 })).Message,
+            MatrixEngine.Calculate(new CalculationRequest { Operation = "substitute", Mode = ArithmeticMode.Exact, A = [["1"]], Scalar = "2" }).Warnings[0]
+        })
+        {
+            Assert.IsNotNull(OperationText.Message(message, Chinese), message);
+            Assert.AreNotEqual(OperationText.Message(message, Chinese), OperationText.Message(message, Japanese), message);
+        }
+        // The interpretation line: the polynomial once, never a repeating decimal.
+        Assert.AreEqual("k/3 → read as k/3 = (1/3)k", ExpressionText.Interpretation("", "k/3", ArithmeticMode.Exact, 10, English, Same)!.Value.Text);
+    }
+
+    [TestMethod]
+    public void FloatingPointRefusesAParameter()
+    {
+        // The scalar field, while typing; other mistakes there are left to the calculation.
+        Assert.AreEqual("純量：參數「k」須使用精確分數模式（第 2 個字元）。", ExpressionText.ScalarProblem("2k", ArithmeticMode.Float, Chinese, Same));
+        foreach (string fine in new[] { "2pi", "", "1/", "3" }) Assert.IsNull(ExpressionText.ScalarProblem(fine, ArithmeticMode.Float, Chinese, Same), fine);
+        Assert.IsNull(ExpressionText.ScalarProblem("2k", ArithmeticMode.Exact, Chinese, Same));
+        // The transform pages have no exact mode to point to.
+        var plot = Assert.ThrowsExactly<ArgumentException>(() => MatrixTransform.Parse2D([["1", "0"], ["k", "1"]]));
+        foreach (var text in new[] { English, Chinese, Japanese }) StringAssert.Contains(ExpressionText.PlotParameter(plot, text), "k");
+        Assert.DoesNotContain("exact", ExpressionText.PlotParameter(plot, English)!);
+        Assert.IsNull(ExpressionText.PlotParameter(Assert.ThrowsExactly<ArgumentException>(() => MatrixTransform.Parse2D([["1", "0"], ["2+", "1"]])), English));
+        // Files: the check the import makes in floating point.
+        var import = Assert.ThrowsExactly<ArgumentException>(() => MatrixFiles.CheckParameters([["1", "k"]], ArithmeticMode.Float));
+        Assert.AreEqual((1, 2), (ExpressionText.Find(import)!.Row, ExpressionText.Find(import)!.Column));
+        MatrixFiles.CheckParameters([["1", "k"]], ArithmeticMode.Exact);
+        Assert.AreEqual("代入參數值", Chinese.Operation("substitute"));
+        Assert.IsTrue(OperationText.UsesScalar("substitute"));
+    }
 
     [TestMethod]
     public void EveryErrorCodeHasThreeLanguages()
@@ -39,8 +94,9 @@ public sealed class ExpressionTextTests
             Assert.EndsWith("。", zh, input);
             Assert.EndsWith(en.Contains('?') ? "?" : ".", en, input);
         }
-        // Empty and NumberOutOfRange come from elsewhere (blank cells, v0.2.0 plain-number limits).
-        Assert.HasCount(Enum.GetValues<ExpressionErrorCode>().Length - 2, codes);
+        // Empty and NumberOutOfRange come from elsewhere (blank cells, v0.2.0 plain-number limits), ParameterUnsupported
+        // and ParameterInValue from a calculation (ParameterMessages).
+        Assert.HasCount(Enum.GetValues<ExpressionErrorCode>().Length - 4, codes);
 
         var unknown = MatrixExpression.Interpret("2pie", ArithmeticMode.Float).Error;
         Assert.AreEqual("Unknown name 'pie' at character 2.", ExpressionText.Describe(unknown, English, Same));

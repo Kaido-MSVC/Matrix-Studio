@@ -243,14 +243,14 @@ internal sealed class TransformPage : UserControl
         {
             // Parse2D stops at the first cell it cannot evaluate (for example sqrt(-1)); mark that one as well.
             if (ExpressionText.Find(error) is { Row: > 0 } detail) failed = (detail.Row - 1, detail.Column - 1);
-            message = describe(error);
+            message = ExpressionText.PlotParameter(error, text) ?? describe(error);
             matrix = null!;
         }
         // Mark the cells with a syntax error, and the cell that failed to evaluate.
         for (int r = 0; r < 3; r++)
             for (int c = 0; c < 3; c++)
             {
-                bool bad = r < n && c < n && (MatrixExpression.CheckSyntax(input[r][c]) is not null || failed == (r, c));
+                bool bad = r < n && c < n && (MatrixExpression.CheckSyntax(input[r][c], ArithmeticMode.Float) is not null || failed == (r, c));
                 // A style with {ThemeResource} colors, so the frame follows the page's theme (see App.xaml).
                 var style = StudioVisuals.Style(bad ? "StudioInvalidCellStyle" : "StudioCellStyle");
                 if (!ReferenceEquals(cells[r, c].Style, style)) cells[r, c].Style = style;

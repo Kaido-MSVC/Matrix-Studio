@@ -14,11 +14,19 @@ type MatrixFiles private () =
     static let jsonOptions = JsonSerializerOptions(WriteIndented = true)
     static let numeric = Regex(@"^[+-]?(?:[0-9]+/[+-]?[0-9]+|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)$", RegexOptions.NonBacktracking ||| RegexOptions.CultureInvariant)
 
-    static let validate limits cells =
+    /// Numbers as v0.8.0 read them, else expressions as in the editor, checked for syntax only (v0.9.0, decision D4): they
+    /// are evaluated by the calculation. The message names the row and column.
+    static let validate limits (token: Threading.CancellationToken) (cells: string array array) =
         Limits.rectangular limits false cells |> ignore
-        for row in cells do
-            for value in row do
-                if not (numeric.IsMatch(Limits.token value)) then Limits.fail "A matrix cell is not valid numeric data."
+        cells |> Array.iteri (fun r row ->
+            token.ThrowIfCancellationRequested()
+            row |> Array.iteri (fun c value ->
+                let text = Limits.token value
+                if not (numeric.IsMatch text) then
+                    if text = "" then Limits.fail "A matrix cell is not valid numeric data."
+                    try Expression.checkCell (r + 1) (c + 1) value
+                    with :? ArgumentException as error when (error.InnerException :? ExpressionException) ->
+                        raise (ArgumentException(error.InnerException.Message, error.InnerException))))
         cells
 
     static let splitCells (limits: SizeLimits) separator (line: string) =
@@ -118,9 +126,10 @@ type MatrixFiles private () =
         match format.ToLowerInvariant() with
         | "json" ->
             use doc = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 4))
-            readJson standard doc.RootElement |> validate standard
+            readJson standard doc.RootElement |> validate standard Threading.CancellationToken.None
         | "csv" | "tsv" | "txt" | "auto" as kind ->
-            readRows standard (new StringReader(text)) kind Threading.CancellationToken.None (splitCells standard) |> validate standard
+            readRows standard (new StringReader(text)) kind Threading.CancellationToken.None (splitCells standard)
+            |> validate standard Threading.CancellationToken.None
         | _ -> Limits.fail "Expected CSV, TSV, JSON or plain text."
 
     /// Clipboard text or a fill value for the GUI editor. Same layout rules as Parse(text, "auto"), but each cell
@@ -149,9 +158,26 @@ type MatrixFiles private () =
             row |> Array.iteri (fun c cell -> if cell.Trim() <> "" then Expression.checkCell (r + 1) (c + 1) cell))
         rows
 
+    /// As ParseCells(text) for an editor in the given mode: in floating point a parameter is refused too, as any other bad
+    /// cell (v0.9.0).
+    static member ParseCells(text: string, mode: ArithmeticMode) =
+        let rows = MatrixFiles.ParseCells text
+        MatrixFiles.CheckParameters(rows, mode)
+        rows
+
+    /// In floating point, raises an ArgumentException (InnerException: ExpressionException with row and column) for the
+    /// first cell with a parameter, which needs exact mode (v0.9.0).
+    static member CheckParameters(cells: string array array, mode: ArithmeticMode) =
+        if mode = ArithmeticMode.Float then
+            cells |> Array.iteri (fun r row ->
+                row |> Array.iteri (fun c cell ->
+                    match Expression.needsExact cell with
+                    | null -> ()
+                    | error -> Expression.raiseAt null (r + 1) (c + 1) cell error))
+
     /// The cells as numbers for export in the given mode, so the file can be imported again. A cell that is
     /// already importable numeric data keeps its (trimmed) text; an expression is replaced by its value: the
-    /// round-trip double or the exact fraction. All cells are evaluated first: if any fails, nothing is returned
+    /// round-trip double or the exact fraction (with a parameter, its polynomial: "k^2-1"). All cells are evaluated first: if any fails, nothing is returned
     /// and the ArgumentException (InnerException: ExpressionException with operand, row and column) describes it.
     static member ToNumericCells(cells: string array array, mode: ArithmeticMode, operand: string, token: Threading.CancellationToken) =
         Limits.rectangular standard false cells |> ignore
@@ -160,7 +186,7 @@ type MatrixFiles private () =
             token.ThrowIfCancellationRequested()
             row |> Array.mapi (fun c cell ->
                 let value =
-                    if exact then string (Expression.locate operand (r + 1) (c + 1) Expression.parseExact cell)
+                    if exact then Expression.locate operand (r + 1) (c + 1) Expression.exactText cell
                     else Limits.roundTrip (Expression.locate operand (r + 1) (c + 1) Expression.parseFloat cell)
                 let trimmed = cell.Trim()
                 if numeric.IsMatch(trimmed) then trimmed else value))
@@ -202,13 +228,18 @@ type MatrixFiles private () =
             let bytes = if format = "json" then min limits.FileBytes (int64 Array.MaxLength) else limits.FileBytes
             if stream.Length > bytes then Limits.fail $"{name}: the file exceeds {bytes / 1048576L} MiB."
             let parse (token: Threading.CancellationToken) =
-                if format = "json" then
-                    stream.Position <- start
-                    use doc = JsonDocument.Parse(stream, JsonDocumentOptions(MaxDepth = 4))
-                    readJson limits doc.RootElement |> validate limits
-                else
-                    use text = reader ()
-                    readRows limits text format token (splitCells limits) |> validate limits
+                let rows =
+                    if format = "json" then
+                        stream.Position <- start
+                        use doc = JsonDocument.Parse(stream, JsonDocumentOptions(MaxDepth = 4))
+                        readJson limits doc.RootElement
+                    else
+                        use text = reader ()
+                        readRows limits text format token (splitCells limits)
+                // A cell that does not read is named with the file: a calculation can have two.
+                try validate limits token rows
+                with :? ArgumentException as error when (error.InnerException :? ExpressionException) ->
+                    raise (ArgumentException($"{name}: {error.Message}", error.InnerException))
             new MatrixSource(stream, int size.Rows, int size.Columns, parse)
         with _ ->
             stream.Dispose()
@@ -361,6 +392,7 @@ type MatrixFiles private () =
             JsonSerializer.Serialize(stream, result, jsonOptions)
         elif format.Equals("txt", StringComparison.OrdinalIgnoreCase) then
             if result.Status <> "" then line result.Status
+            if not (isNull result.Parameters) then line $"parameter {result.Parameters[0]}"
             if result.RelativeResidual.HasValue then line $"Relative residual = {Limits.roundTrip result.RelativeResidual.Value}"
             for warning in result.Warnings do line warning
             for group in MatrixFiles.ReportedOutputs result.Outputs do

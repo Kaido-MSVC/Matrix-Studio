@@ -181,6 +181,9 @@ type StepKind =
     /// snapshot U; FreeIndex r + 1, Count m, Terminal the ‖wₖ‖²), "Sigma" (the snapshot Σ) or "sigma2" (the snapshot
     /// σ², when not all are rational).
     | SingularValue = 23
+    /// v0.9.0 substitute: Reading "value", Element the parameter, Value the number put in its place; the snapshot is the
+    /// result.
+    | Substitution = 24
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
 /// numbers are cells as Core writes them.
@@ -257,12 +260,18 @@ type CalculationStep internal (description: string, snapshot: ResultMatrix, kind
     [<JsonIgnore>]
     member _.Depth = detail.Depth
 
-type CalculationResult internal (outputs: ResultMatrix array, steps: CalculationStep array, status: string, residual: Nullable<double>, warnings: string array) =
+type CalculationResult internal (outputs: ResultMatrix array, steps: CalculationStep array, status: string, residual: Nullable<double>, warnings: string array,
+                                 parameters: string array) =
+    internal new(outputs, steps, status, residual, warnings) = CalculationResult(outputs, steps, status, residual, warnings, null)
     member _.Outputs = outputs
     member _.Steps = steps
     member _.Status = status
     member _.RelativeResidual = residual
     member _.Warnings = warnings
+    /// The parameters found in the inputs ("k"), or null, and then left out of JSON (v0.9.0). At most one; an array, so
+    /// that more could follow. substitute names the one it replaced.
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Parameters = parameters
 
 module internal Limits =
     let fail message = raise (ArgumentException(message))

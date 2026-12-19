@@ -207,8 +207,9 @@ type QuadraticTests() =
 
     [<TestMethod>]
     member _.ModesOfTheOperations() =
-        // Only min-poly, jordan, power-formula and (v0.8.0) ldlt need exact mode; unknown names support nothing.
-        let exactOnly = [ "min-poly"; "jordan"; "power-formula"; "ldlt" ]
+        // Only min-poly, jordan, power-formula, ldlt (v0.8.0) and substitute (v0.9.0) need exact mode; unknown names
+        // support nothing.
+        let exactOnly = [ "min-poly"; "jordan"; "power-formula"; "ldlt"; "substitute" ]
         for operation in MatrixEngine.Operations do
             Assert.AreEqual(not (List.contains operation exactOnly), MatrixEngine.SupportsFloat operation, operation)
         Assert.IsFalse(MatrixEngine.SupportsFloat "no-such-operation")

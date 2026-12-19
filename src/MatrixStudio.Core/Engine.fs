@@ -6,7 +6,7 @@ open System.Threading
 [<AbstractClass; Sealed>]
 type MatrixEngine private () =
     static let generators = [| "zeros"; "identity"; "ones"; "diagonal"; "random"; "symmetric"; "upper"; "lower"; "hilbert" |]
-    static let basic = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "matrix-exp"; "transpose"; "inverse"; "pinv"; "determinant";
+    static let basic = [| "add"; "subtract"; "multiply"; "scale"; "divide"; "power"; "matrix-exp"; "transpose"; "substitute"; "inverse"; "pinv"; "determinant";
                      "minor"; "cofactor-matrix"; "adjugate"; "cofactor-expansion"; "rank"; "trace"; "norm"; "norm-1"; "norm-2"; "norm-inf"; "condition"; "hadamard"; "kronecker" |]
     static let vectors = [| "vector-add"; "vector-subtract"; "vector-scale"; "dot"; "outer"; "cross"; "length"; "normalize"; "angle"; "project"; "orthogonalize";
                        "subspaces"; "null-space"; "independence"; "span"; "basis"; "extend-basis"; "coordinates"; "change-of-basis" |]
@@ -26,9 +26,11 @@ type MatrixEngine private () =
                      // v0.8.0 stage 4 (32 × 32, as exact eigen).
                      "orth-diag";
                      // v0.8.0 stage 5 (32 per axis; floating point stays in Numeric).
-                     "svd" |]
+                     "svd";
+                     // v0.9.0: a value for the parameter of A.
+                     "substitute" |]
     // Operations without a floating-point mode (decision D12).
-    static let exactOnly = [| "min-poly"; "jordan"; "power-formula"; "ldlt" |]
+    static let exactOnly = [| "min-poly"; "jordan"; "power-formula"; "ldlt"; "substitute" |]
     static let scalarOperations =
         set [ "trace"; "determinant"; "rank"; "condition"; "norm"; "norm-frobenius"; "norm-1"; "norm-2"; "norm-inf"
               "dot"; "length"; "angle" ]
@@ -45,6 +47,8 @@ type MatrixEngine private () =
     static member RequiresB(operation) = Array.contains operation binary
     static member RequiresA(operation) = operation = "diagonal" || not (Array.contains operation generators)
     static member SupportsExact(operation) = Array.contains operation exact
+    /// Whether an exact operation takes a matrix with a parameter (v0.9.0).
+    static member SupportsParameter(operation) = Array.contains operation ParameterOperations.operations
     /// Whether an operation has a floating-point mode; the others need exact mode (v0.7.0). False for unknown names.
     static member SupportsFloat(operation) = Array.contains operation MatrixEngine.Operations && not (Array.contains operation exactOnly)
 
@@ -70,8 +74,16 @@ type MatrixEngine private () =
         if request.Precision < 1 || request.Precision > 17 then Limits.fail "Display precision must be between 1 and 17."
         if not (Double.IsFinite request.Tolerance) || request.Tolerance < 1e-16 || request.Tolerance > 0.1 then
             Limits.fail "Relative tolerance must be from 1e-16 to 0.1."
+        // v0.9.0: exact inputs may hold one parameter.
+        let parameter =
+            if request.Mode <> ArithmeticMode.Exact then null
+            else ParameterOperations.find request (MatrixEngine.RequiresA request.Operation) (MatrixEngine.RequiresB request.Operation)
+        if parameter = "λ" && request.Operation = "char-poly" then
+            Limits.fail "The parameter λ is the variable of the characteristic polynomial. Use another letter, e.g. k."
         let result =
-            if Array.contains request.Operation Spaces.operations then Spaces.run request cancellationToken
+            if request.Operation = "substitute" || (not (isNull parameter) && Array.contains request.Operation ParameterOperations.operations) then
+                ParameterOperations.run request parameter cancellationToken
+            elif Array.contains request.Operation Spaces.operations then Spaces.run request cancellationToken
             elif Array.contains request.Operation Cofactors.operations then Cofactors.run request cancellationToken
             elif Array.contains request.Operation Eigen.operations then Eigen.run request cancellationToken
             elif Array.contains request.Operation MatrixFunction.operations then MatrixFunction.run request cancellationToken

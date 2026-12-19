@@ -384,9 +384,9 @@ type LatexFormat private () =
         if m.Success then m.Groups[2].Value.TrimStart('0') = ""
         else decimal.IsMatch cell && (Double.Parse(cell, Globalization.CultureInfo.InvariantCulture) = 0.0)
 
-    /// A polynomial in λ from its coefficient cells, highest power first: "\lambda^{3} - 6\lambda^{2} + 11\lambda
-    /// - 6"; a coefficient 1 is left out, a fraction is \frac, one with a space (an exponent) in \left( \right).
-    static let polynomialLatex (cells: string array) repeating =
+    /// A polynomial from its coefficient cells, highest power first: "\lambda^{3} - 6\lambda^{2} + 11\lambda - 6"; a
+    /// coefficient 1 is left out, a fraction is \frac, one with a space (an exponent) in \left( \right).
+    static let polynomialIn (letter: string) (cells: string array) repeating =
         if isNull cells || cells.Length = 0 then raise (ArgumentException("The step has no value."))
         let d = cells.Length - 1
         let terms =
@@ -397,7 +397,7 @@ type LatexFormat private () =
                     let negative = cell.StartsWith('-')
                     let magnitude = LatexFormat.Cell((if negative || cell.StartsWith('+') then cell.Substring 1 else cell), repeating)
                     if magnitude.StartsWith('-') then raise (notANumber ())
-                    let variable = match power with 0 -> "" | 1 -> "\\lambda" | k -> $"\\lambda^{{{k}}}"
+                    let variable = match power with 0 -> "" | 1 -> letter | k -> $"{letter}^{{{k}}}"
                     let coefficient =
                         if power = 0 then magnitude
                         elif magnitude = "1" then ""
@@ -409,6 +409,35 @@ type LatexFormat private () =
         | (negative, first) :: rest ->
             (if negative then "-" else "") + first
             + (rest |> List.map (fun (n, t) -> (if n then " - " else " + ") + t) |> String.concat "")
+
+    /// A polynomial in λ: p(λ) and its factors.
+    static let polynomialLatex cells repeating = polynomialIn "\\lambda" cells repeating
+
+    /// The parameter: "k", "\lambda".
+    static let parameterName (name: string) =
+        if not (Expression.isParameterName name) then raise (ArgumentException("Unknown parameter."))
+        if name = "λ" then "\\lambda" else name
+
+    /// A value with a parameter (v0.9.0): a polynomial, or \frac with factored numerator and denominator. Its
+    /// coefficients stay fractions, as in text output.
+    static let parametricLatex (name: string) (f: RationalFunction) =
+        let letter = parameterName name
+        let sum (p: string array) = polynomialIn letter p false
+        if Parametric.isPolynomial f then f.Numerator |> Array.map string |> sum
+        else
+            let parts = Parametric.factored Threading.CancellationToken.None f
+            let product (c: Numerics.BigInteger) (items: (Numerics.BigInteger[] * int)[]) =
+                let text (p: Numerics.BigInteger[]) = p |> Array.map string |> sum
+                match items with
+                | [| p, 1 |] when c.IsOne -> text p
+                | _ ->
+                    let body =
+                        items |> Array.map (fun (p, e) ->
+                            (if Parametric.isVariable p then letter else "(" + text p + ")") + (if e = 1 then "" else $"^{{{e}}}"))
+                        |> String.concat ""
+                    if body = "" then string c elif c.IsOne then body else string c + body
+            let top, bottom = product parts.TopConstant parts.TopFactors, product parts.BottomConstant parts.BottomFactors
+            (if parts.Negative then "-" else "") + $"\\frac{{{top}}}{{{bottom}}}"
 
     /// A sum of cells times terms (1-based), in pieces a line can break between: "2y_1^{2}", "{} - \frac{3}{2}y_2^{2}".
     /// Zero cells are left out, as are coefficients 1 and -1; no term at all is "0".
@@ -551,10 +580,14 @@ type LatexFormat private () =
     static let fittedExact = Collections.Generic.HashSet<string>(Array.concat [ Orthogonal.operations; LeastSquares.operations; [| "cholesky"; "svd" |] ], StringComparer.Ordinal)
     static let isFitted operation mode = fitted.Contains operation || (mode = ArithmeticMode.Exact && fittedExact.Contains operation)
 
-    /// A display, and whether it needs graphicx. named: what to write instead when the body is too wide even for the
+    /// Whether a matrix has an entry with a parameter (v0.9.0). Cells of other results never read as one.
+    static let holdsParameter (cells: string array array) =
+        not (isNull cells) && cells |> Array.exists (Array.exists (fun cell -> (Expression.tryResult cell).IsSome))
+
+    /// A display, and whether it needs graphicx. fit: whether a wide matrix shrinks. named: what to write instead when the body is too wide even for the
     /// smallest font size, and the text below it (see namedJordan).
-    static let displayed operation mode (body: string) (named: (string * string) option) =
-        if isFitted operation mode then
+    static let displayed fit (body: string) (named: (string * string) option) =
+        if fit then
             match LatexFit.display body, named with
             | (_, true), Some (body, note) ->
                 let text, scaled = LatexFit.display body
@@ -667,19 +700,25 @@ type LatexFormat private () =
     static let statusText (result: CalculationResult) =
         if statusPattern.IsMatch result.Status then " (" + result.Status + ")" else ""
 
+    /// The LaTeX names of a result's parameters; [||] without one (v0.9.0).
+    static let parametersOf (result: CalculationResult) = if isNull result.Parameters then [||] else result.Parameters |> Array.map parameterName
+    /// statusText, then ", parameter k" for the comment line.
+    static let headText (result: CalculationResult) =
+        statusText result + (parametersOf result |> Array.map (fun name -> ", parameter " + name) |> String.concat "")
+
     /// Whether a document stretches its rows: a v0.6.0 operation (char-poly, eigen) with a matrix holding \frac or
     /// \sqrt (exact eigenvalues and eigenvectors). Floating-point eigen writes decimals and never does.
-    static let stretches (operation: string) mode (parts: (string * string) list) =
-        (operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan"
+    static let stretches (operation: string) mode parameter (parts: (string * string) list) =
+        (parameter || operation = "eigen" || operation = "char-poly" || operation = "quadratic-form" || operation = "jordan"
          || operation = "power-formula" || operation = "matrix-exp" || (mode = ArithmeticMode.Exact && fittedExact.Contains operation))
         && parts |> List.exists (fun (_, body) -> (body.Contains("matrix}") || body.Contains("{array}")) && (body.Contains("\\frac") || body.Contains("\\sqrt")))
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
     /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
-    static let document operation mode (head: string) (stretch: bool) (parts: (string * string) list) (named: (string * string) option) =
+    static let document fit (head: string) (stretch: bool) (parts: (string * string) list) (named: (string * string) option) =
         let shown =
             parts |> List.map (fun (comment, body) ->
-                comment, displayed operation mode body (if body.StartsWith("J = ", StringComparison.Ordinal) then named else None))
+                comment, displayed fit body (if body.StartsWith("J = ", StringComparison.Ordinal) then named else None))
         let sb = StringBuilder()
         sb.Append(head).Append('\n').Append("\\documentclass{article}\n\\usepackage{amsmath}\n") |> ignore
         if shown |> List.exists (fun (_, (_, scaled)) -> scaled) then sb.Append graphicx |> ignore
@@ -690,8 +729,9 @@ type LatexFormat private () =
         sb.Append("\\end{document}\n").ToString()
 
     /// One cell as LaTeX: "-7/3" → "-\frac{7}{3}", "2.(3)" → "2.\overline{3}", "1.5E-05" → "1.5 \times 10^{-5}",
-    /// "∞" → "\infty", "1.5-2i" → "1.5 - 2i". With repeating, a fraction becomes a decimal when
-    /// ExactFormat.ToRepeating can write it within its default limit. Anything else raises ArgumentException.
+    /// "∞" → "\infty", "1.5-2i" → "1.5 - 2i", "(1/2)k^2-1" → "\frac{1}{2}k^{2} - 1" (v0.9.0).
+    /// With repeating, a fraction becomes a decimal when ExactFormat.ToRepeating can write it within its default limit.
+    /// Anything else raises ArgumentException.
     static member Cell(cell: string, repeating: bool) : string =
         if isNull cell then raise (ArgumentNullException(nameof cell))
         let text = cell.Trim()
@@ -718,10 +758,15 @@ type LatexFormat private () =
                         | None ->
                             // v0.6.0: "≈1.3247" (λ≈) and λ − c (the diagonal of λI − A).
                             if shown.StartsWith('≈') && shown.Length > 1 && shown[1] <> '≈' then
+                                // A parameter is exact: no approximate value has one.
+                                if (Expression.tryResult (shown.Substring 1)).IsSome then raise (notANumber ())
                                 "\\approx " + LatexFormat.Cell(shown.Substring 1, false)
                             else
                                 let m = linear.Match shown
-                                if not m.Success then raise (notANumber ())
+                                if not m.Success then
+                                    match Expression.tryResult shown with
+                                    | Some (name, value) -> parametricLatex name value
+                                    | None -> raise (notANumber ())
                                 elif not m.Groups[1].Success then "\\lambda"
                                 else
                                     let constant = LatexFormat.Cell(m.Groups[2].Value, repeating)
@@ -773,7 +818,8 @@ type LatexFormat private () =
         | StepKind.FullRank
         | StepKind.SymmetricFactor
         | StepKind.OrthogonalDiagonal
-        | StepKind.SingularValue -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.SingularValue
+        | StepKind.Substitution -> LatexFormat.MathParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// A step's title in a report, in text mode: \(Step\) for the row operations and labels (unchanged since
@@ -799,7 +845,8 @@ type LatexFormat private () =
         | StepKind.FullRank
         | StepKind.SymmetricFactor
         | StepKind.OrthogonalDiagonal
-        | StepKind.SingularValue -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
+        | StepKind.SingularValue
+        | StepKind.Substitution -> LatexFormat.TextParts(LatexFormat.ReadingParts(step, repeating))
         | _ -> "\\(" + LatexFormat.Step(step, repeating) + "\\)"
 
     /// The v0.5.0 steps as parts, from their structured fields only (never from Description): every number goes
@@ -1319,6 +1366,7 @@ type LatexFormat private () =
                     | (sign, first) :: rest -> (if sign = " - " then "-" else "") + first + (rest |> List.map (fun (s, t) -> s + t) |> String.concat "")
                 [ Words "With"; Formula "x = Qy"; Words ":"; Formula ("q = x^{\\mathsf{T}} A x = " + sum) ]
             | _ -> unknown ()
+        | StepKind.Substitution when step.Reading = "value" -> [ Formula $"{parameterName step.Element} = {cell step.Value}" ]
         | _ -> raise (ArgumentException("Unknown step kind."))
 
     /// Whether words attach to what precedes them without a space (punctuation).
@@ -1374,8 +1422,10 @@ type LatexFormat private () =
         let sb = StringBuilder()
         let line (text: string) = sb.Append(text).Append('\n') |> ignore
         let mutable scaled = false
+        let parameters = parametersOf result
+        let fit = isFitted operation request.Mode || parameters.Length > 0
         let displayNamed named (body: string) =
-            let text, needsGraphicx = displayed operation request.Mode body named
+            let text, needsGraphicx = displayed fit body named
             if needsGraphicx then scaled <- true
             line text
         let display body = displayNamed None body
@@ -1383,6 +1433,7 @@ type LatexFormat private () =
         line "\\section*{Matrix Studio report}"
         line ("\\noindent Operation: " + operation + "\\\\")
         line ("Mode: " + mode + "\\\\")
+        if parameters.Length > 0 then line ("Parameter: $" + String.Join(", ", parameters) + "$\\\\")
         let sizes =
             if inputs.IsEmpty then
                 if MatrixEngine.RequiresA operation then "none"
@@ -1407,7 +1458,12 @@ type LatexFormat private () =
                 let kinds = MatrixFiles.RowKinds step
                 if MatrixFiles.ReportsSnapshot step && isNull kinds then wide cells true
                 line ""
-                let heading = LatexFormat.StepHeading(step, repeating)
+                let heading =
+                    let text = LatexFormat.StepHeading(step, repeating)
+                    // The sum of a product runs over k; over m when k is the parameter (v0.9.0).
+                    if step.Kind = StepKind.ProductCell && Array.contains "k" parameters then
+                        text.Replace("{k}", "{m}").Replace(",k}", ",m}").Replace("{k,", "{m,")
+                    else text
                 // The v0.5.0 titles are running text with few break points: ragged right, so a long one breaks
                 // instead of running into the margin. The v0.4.0 titles stay exactly as they were.
                 match step.Kind with
@@ -1489,7 +1545,7 @@ type LatexFormat private () =
             for warning in result.Warnings do line ("\\item " + warningLatex warning)
             line "\\end{itemize}"
         let head = StringBuilder()
-        head.Append(header operation request.Mode (statusText result)).Append(", report\n")
+        head.Append(header operation request.Mode (headText result)).Append(", report\n")
             .Append("\\documentclass{article}\n\\usepackage{amsmath}\n").Append(if scaled then graphicx else "")
             // More room between rows, so fractions in adjacent rows do not touch (reports only).
             .Append("\\renewcommand{\\arraystretch}{1.4}\n") |> ignore
@@ -1512,7 +1568,7 @@ type LatexFormat private () =
         ArgumentNullException.ThrowIfNull result
         ArgumentNullException.ThrowIfNull options
         checkOperation operation
-        let status = statusText result
+        let status = headText result
         if result.Outputs.Length = 1 then
             let output = result.Outputs[0]
             let detail = status + (if isScalar operation output then "" else ", " + dimensions output.Display options)
@@ -1543,7 +1599,8 @@ type LatexFormat private () =
         let named =
             result.Outputs |> Array.tryFind (fun output -> output.Name = "J")
             |> Option.bind (fun output -> namedOutput output (multiplicities result) options false "above")
-        document operation mode (header operation mode (statusText result)) (stretches operation mode parts) parts named
+        let parameter = result.Parameters |> isNull |> not
+        document (isFitted operation mode || parameter) (header operation mode (headText result)) (stretches operation mode parameter parts) parts named
 
     /// A complete document with one result output.
     static member Document(output: ResultMatrix, operation: string, mode: ArithmeticMode, options: LatexOptions) : string =
@@ -1553,7 +1610,8 @@ type LatexFormat private () =
         let detail = if isScalar operation output then "" else ", " + dimensions output.Display options
         match outputLines operation output options with
         | [ comment; body ] ->
-            document operation mode (header operation mode detail) (stretches operation mode [ comment, body ]) [ comment, body ]
+            let parameter = holdsParameter output.Display
+            document (isFitted operation mode || parameter) (header operation mode detail) (stretches operation mode parameter [ comment, body ]) [ comment, body ]
                 (namedOutput output null options false null)
         | _ -> failwith "unreachable"
 
@@ -1562,4 +1620,5 @@ type LatexFormat private () =
         let lines = LatexFormat.Input(cells, operand, mode, options).TrimEnd('\n').Split('\n')
         let head = lines[0]
         let body = String.Join("\n", lines[1..])
-        document "" mode head false [ "% " + operand + ": " + dimensions cells options, body ] None
+        let parameter = holdsParameter cells
+        document parameter head false [ "% " + operand + ": " + dimensions cells options, body ] None

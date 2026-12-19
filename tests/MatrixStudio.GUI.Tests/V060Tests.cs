@@ -268,9 +268,9 @@ public sealed class V060Tests
                 if (format == "json")
                     CollectionAssert.AreEqual(e1.Cells.SelectMany(r => r).ToArray(),
                         JsonSerializer.Deserialize<string[][]>(File.ReadAllText(file))!.SelectMany(r => r).ToArray());
-                // Importing takes numbers only: a radical file is refused with a message, never read as other values.
+                // Importing takes numbers and expressions: a radical file is refused with a message, never read as other values.
                 var refused = Assert.ThrowsExactly<ArgumentException>(() => MatrixFiles.Load(file));
-                Assert.AreEqual("A matrix cell is not valid numeric data.", refused.Message);
+                StringAssert.StartsWith(refused.Message, "Row 1, column 1: Unexpected character");
             }
             // A rational eigenspace exports and imports as it is.
             var e = Exact("eigen", "2,1\n1,2").Outputs.Single(o => o.Name == "E1");

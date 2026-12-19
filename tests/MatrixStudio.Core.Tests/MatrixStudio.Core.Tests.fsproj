@@ -31,6 +31,7 @@
     <Compile Include="LdltTests.fs" />
     <Compile Include="OrthDiagTests.fs" />
     <Compile Include="SvdTests.fs" />
+    <Compile Include="ParametricTests.fs" />
     <PackageReference Include="MSTest" Version="4.5.3" />
     <PackageReference Update="FSharp.Core" Version="11.0.102" />
     <ProjectReference Include="../../src/MatrixStudio.Core/MatrixStudio.Core.fsproj" />

@@ -287,8 +287,8 @@ type EigenStepsTests() =
               "λ", "\\lambda"; "λ-2", "\\lambda - 2"; "λ+1/2", "\\lambda + \\frac{1}{2}"; "λ-1.5E-05", "\\lambda - \\left(1.5 \\times 10^{-5}\\right)" ]
         for cell, latex in cases do Assert.AreEqual(latex, LatexFormat.Cell(cell, false), cell)
         Assert.AreEqual("\\lambda + 0.\\overline{3}", LatexFormat.Cell("λ+1/3", true))
-        for bad in [ "√"; "√-5"; "1+√"; "2√2√2"; "(1+√5)/0"; "-√3/0"; "λλ"; "λ--2"; "λ-"; "λ+-1"; "≈"; "≈≈1"; "≈x"; "x"; "\\sqrt{2}"
-                     "(1+√5)"; "1+√5/2"; "√5i"; "i√"; "λ^2" ] do
+        for bad in [ "√"; "√-5"; "1+√"; "2√2√2"; "(1+√5)/0"; "-√3/0"; "λλ"; "λ--2"; "λ-"; "λ+-1"; "≈"; "≈≈1"; "≈x"; "xy"; "\\sqrt{2}"
+                     "(1+√5)"; "1+√5/2"; "√5i"; "i√"; "λ^-2" ] do
             Assert.ThrowsExactly<ArgumentException>((fun () -> LatexFormat.Cell(bad, false) |> ignore), bad) |> ignore
 
     [<TestMethod>]

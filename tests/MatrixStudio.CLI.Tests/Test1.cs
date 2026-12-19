@@ -160,9 +160,46 @@ public sealed class CliTests
             Assert.AreEqual(4, bad.Code);
             var lines = bad.Error.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
             CollectionAssert.AreEqual(new[] { "Scalar: Unknown name 'pie' at character 2.", "  2pie", "   ^^^" }, lines[..3]);
-            // Matrix files still accept numbers only.
+            // v0.9.0: matrix files accept expressions.
             File.WriteAllText(a, "2pi,1");
-            Assert.AreEqual(3, (await Run("transpose", "--input", a)).Code);
+            var read = await Run("transpose", "--input", a);
+            Assert.AreEqual(0, read.Code, read.Error);
+            Assert.StartsWith("6.283185307", read.Output);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task ParameterAndSubstitute()
+    {
+        var folder = Directory.CreateTempSubdirectory("matrix-cli-");
+        try
+        {
+            var a = Path.Combine(folder.FullName, "a.csv");
+            var b = Path.Combine(folder.FullName, "b.csv");
+            var output = Path.Combine(folder.FullName, "c.txt");
+            File.WriteAllText(a, "k,1\n1,K");
+            File.WriteAllText(b, "1\nk-1");
+            // The matrix goes to stdout, the parameter to stderr as the status does.
+            var product = await Run("multiply", "--a", a, "--b", b, "--mode", "exact");
+            Assert.AreEqual((0, "2k-1\nk^2-k+1"), (product.Code, product.Output.Trim().ReplaceLineEndings("\n")), product.Error);
+            Assert.AreEqual("parameter k", product.Error.Trim());
+            Assert.AreEqual(0, (await Run("multiply", "--a", a, "--b", b, "--mode", "exact", "--output", output)).Code);
+            Assert.AreEqual("11\n31", (await Run("substitute", "--input", output, "--mode", "exact", "--scalar", "6")).Output.Trim().ReplaceLineEndings("\n"));
+            // The exit codes: usage 2, the file 3, the calculation 4.
+            var missing = await Run("substitute", "--input", a, "--mode", "exact");
+            Assert.AreEqual(2, missing.Code);
+            StringAssert.Contains(missing.Error, "--scalar 2");
+            var floating = await Run("transpose", "--input", a);
+            Assert.AreEqual(4, floating.Code);
+            StringAssert.StartsWith(floating.Error, "A[1,1]: The parameter 'k' needs exact mode.");
+            File.WriteAllText(b, "1\nk+");
+            var bad = await Run("multiply", "--a", a, "--b", b, "--mode", "exact");
+            Assert.AreEqual((3, "b.csv: Row 2, column 1: A number or expression is missing at character 3."), (bad.Code, bad.Error.Trim()));
+            File.WriteAllText(b, "t\n1");
+            var second = await Run("multiply", "--a", a, "--b", b, "--mode", "exact");
+            Assert.AreEqual(4, second.Code);
+            StringAssert.StartsWith(second.Error, "B[1,1]: Only one parameter is allowed: found 'k' and 't'.");
         }
         finally { folder.Delete(true); }
     }

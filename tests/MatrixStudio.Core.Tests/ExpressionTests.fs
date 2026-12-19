@@ -247,7 +247,7 @@ type ExpressionTests() =
         Assert.AreEqual(ExpressionErrorCode.NotExact, scalar.Error.Code)
         // The transform page marks bad cells itself: its message has no location prefix.
         let transform = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixTransform.Parse2D([| [| "1"; "x" |]; [| "0"; "1" |] |]) |> ignore)
-        Assert.AreEqual("Unknown name 'x' at character 1.", transform.Message)
+        Assert.AreEqual("The parameter 'x' needs exact mode.", transform.Message)
         Assert.AreEqual(2, (transform.InnerException :?> ExpressionException).Column)
 
     [<TestMethod>]
@@ -266,8 +266,8 @@ type ExpressionTests() =
         let error = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.ParseCells "1\t2\n3\t2pie" |> ignore)
         let detail = Assert.IsInstanceOfType<ExpressionException>(error.InnerException)
         Assert.AreEqual((null, 2, 2, ExpressionErrorCode.UnknownName, 1), (detail.Operand, detail.Row, detail.Column, detail.Error.Code, detail.Error.Position))
-        // Syntax only: pi is accepted whatever mode the calculation will use. File import still takes numbers only.
-        Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.Parse("2pi,1", "csv") |> ignore) |> ignore
+        // Syntax only: pi is accepted whatever mode the calculation will use, and from v0.9.0 in files too.
+        CollectionAssert.AreEqual([| "2pi"; "1" |], (MatrixFiles.Parse("2pi,1", "csv"))[0])
         Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixFiles.ParseCells "1\t2\n3" |> ignore) |> ignore
 
     [<TestMethod>]

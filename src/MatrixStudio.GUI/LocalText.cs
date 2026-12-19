@@ -24,6 +24,7 @@ internal sealed class LocalText(string language)
             "divide" => ("Scalar divide", "純量除法", "スカラー除算"),
             "power" => ("Integer power", "整數次方", "整数乗"),
             "transpose" => ("Transpose", "轉置", "転置"),
+            "substitute" => ("Substitute a value", "代入參數值", "パラメーターへの代入"),
             "inverse" => ("Inverse", "反矩陣", "逆行列"),
             "pinv" => ("Pseudoinverse", "偽逆矩陣", "擬似逆行列"),
             "determinant" => ("Determinant", "行列式", "行列式"),

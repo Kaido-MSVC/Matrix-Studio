@@ -489,9 +489,9 @@ public sealed partial class MainWindow : Window
         if (parameters is null) return;
         parameters.Children.Clear();
         scalarField = null;
-        if (operation is "scale" or "divide" or "vector-scale")
+        if (OperationText.UsesScalar(operation))
         {
-            scalarField = Field(T("Scalar", "純量", "スカラー"), scalar, v => scalar = v);
+            scalarField = Field(T("Scalar", "純量", "スカラー"), scalar, v => { scalar = v; UpdateControls(); });
             AutomationProperties.SetAutomationId(scalarField, "scalar");
             ToolTipService.SetToolTip(scalarField, T("A number or an expression such as 2pi or 1/3", "數值或運算式，例如 2pi、1/3", "数値または式（例：2pi、1/3）"));
             parameters.Children.Add(scalarField);
@@ -554,6 +554,8 @@ public sealed partial class MainWindow : Window
         string? invalid = null;
         if (OperationText.ModeProblem(operation, mode, text) is { } wrongMode)
             invalid = wrongMode;
+        else if (OperationText.UsesScalar(operation) && ExpressionText.ScalarProblem(scalar, mode, text, LocalizeMessage) is { } wrongScalar)
+            invalid = wrongScalar;
         else if ((operation is "add" or "subtract" or "hadamard") && (a.Rows != b.Rows || a.Columns != b.Columns))
             invalid = T("A and B must have matching dimensions.", "A 和 B 的維度必須相同。", "A と B のサイズをそろえてください。");
         else if (operation == "multiply" && a.Columns != b.Rows)
@@ -617,7 +619,7 @@ public sealed partial class MainWindow : Window
             Precision = preferences.Precision,
             Tolerance = mode == ArithmeticMode.Float && usesTolerance ? ParseDouble(tolerance) : 1e-12
         };
-        if (operation is "scale" or "divide" or "vector-scale") request.Scalar = scalar;
+        if (OperationText.UsesScalar(operation)) request.Scalar = scalar;
         if (operation == "power") request.Exponent = ParseInt(exponent);
         if (OperationText.UsesEntry(operation))
         {
@@ -1529,7 +1531,21 @@ public sealed partial class MainWindow : Window
     {
         var path = await OpenPath(".csv", ".tsv", ".json", ".txt");
         if (path is null || closed) return;
-        var values = await Task.Run(() => MatrixFiles.Load(path));
+        var importMode = mode;
+        string[][] values;
+        try
+        {
+            values = await Task.Run(() =>
+            {
+                var cells = MatrixFiles.Load(path);
+                MatrixFiles.CheckParameters(cells, importMode);   // refused here, as when pasting
+                return cells;
+            });
+        }
+        catch (ArgumentException error) when (error.InnerException is ExpressionException detail)
+        {
+            throw new SourcedExpressionException(Path.GetFileName(path), true, detail);
+        }
         if (closed) return;
         target.Replace(values);
         (target == model.A ? editorA : editorB)?.Refresh();

@@ -305,13 +305,13 @@ internal sealed class Transform3DPage : UserControl
         {
             // Parse3D stops at the first cell it cannot evaluate (for example sqrt(-1)); mark that one as well.
             if (ExpressionText.Find(error) is { Row: > 0 } detail) failed = (detail.Row - 1, detail.Column - 1);
-            message = describe(error);
+            message = ExpressionText.PlotParameter(error, text) ?? describe(error);
             matrix = null!;
         }
         for (int r = 0; r < 4; r++)
             for (int c = 0; c < 4; c++)
             {
-                bool bad = r < n && c < n && (MatrixExpression.CheckSyntax(input[r][c]) is not null || failed == (r, c));
+                bool bad = r < n && c < n && (MatrixExpression.CheckSyntax(input[r][c], ArithmeticMode.Float) is not null || failed == (r, c));
                 var style = StudioVisuals.Style(bad ? "StudioInvalidCellStyle" : "StudioCellStyle");
                 if (!ReferenceEquals(cells[r, c].Style, style)) cells[r, c].Style = style;
             }
