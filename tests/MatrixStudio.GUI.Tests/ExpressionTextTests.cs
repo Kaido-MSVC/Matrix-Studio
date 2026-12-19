@@ -43,6 +43,8 @@ public sealed class ExpressionTextTests
         foreach (string message in new[]
         {
             Failure("char-poly", "λ").Message, Failure("transpose", "k 1 1 1 1 1 1 1 1").Message,
+            Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "quadratic-form", Mode = ArithmeticMode.Exact, A = [["k^3-k-1"]] })).Message,
+            Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "quadratic-form", Mode = ArithmeticMode.Exact, A = [.. Enumerable.Repeat(Enumerable.Repeat("k", 7).ToArray(), 7)] })).Message,
             Assert.ThrowsExactly<ArgumentException>(() => MatrixEngine.Calculate(new CalculationRequest { Operation = "power", Mode = ArithmeticMode.Exact, A = [["k"]], Exponent = 65 })).Message,
             MatrixEngine.Calculate(new CalculationRequest { Operation = "substitute", Mode = ArithmeticMode.Exact, A = [["1"]], Scalar = "2" }).Warnings[0]
         })

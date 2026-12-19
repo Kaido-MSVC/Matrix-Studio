@@ -475,6 +475,14 @@ type LatexFormat private () =
                     else string parts.TopConstant
                 (if parts.Negative then "-" else "") + constant + factorsLatex name parts.TopFactors
 
+    /// "(-\infty, 2]" (v0.9.0); with \left and \right around fractions.
+    static let bracketed lowerClosed (low: string) (high: string) upperClosed =
+        let left, right = (if lowerClosed then "[" else "("), (if upperClosed then "]" else ")")
+        if low.Contains "\\frac" || high.Contains "\\frac" then $"\\left{left}{low}, {high}\\right{right}" else $"{left}{low}, {high}{right}"
+    static let intervalLatex (interval: ParameterInterval) repeating =
+        let cell text = LatexFormat.Cell(text, repeating)
+        bracketed interval.LowerClosed (cell interval.Lower) (cell interval.Upper) interval.UpperClosed
+
     /// When a case applies: "k \neq 1,\ k \neq -2", "k = 1", "k^{3} - k - 1 = 0 \ (k \approx 1.324717957)" (v0.9.0).
     static let caseCondition (parameter: string) repeating (item: ParameterCase) =
         let letter = parameterName parameter
@@ -486,6 +494,7 @@ type LatexFormat private () =
             $"{cell item.Polynomial} = 0 \\ ({letter} \\approx {roots})"
         | "general" ->
             item.Excluded |> Array.map (fun x -> if x.Contains parameter then $"{cell x} \\neq 0" else $"{letter} \\neq {cell x}") |> String.concat ",\\ "
+        | "interval" -> $"{letter} \\in {intervalLatex item.Interval repeating}"
         | _ -> raise (ArgumentException("Unknown kind of case."))
 
     /// The statuses of a case, as they are written in running text.
@@ -515,6 +524,69 @@ type LatexFormat private () =
                     $"{cell rank}, & {condition item}{status}"
                 | _ -> raise (ArgumentException("Unknown outputs of a case.")))
         "\\operatorname{rank}(A) = \\begin{cases}\n" + String.Join(" \\\\\n", lines) + "\n\\end{cases}"
+
+    /// Whether the cases are those of quadratic-form: intervals and values that cover the real line (v0.9.0).
+    static let isLine (result: CalculationResult) =
+        not (isNull result.Cases) && result.Cases |> Array.exists (fun item -> item.Kind = "interval")
+
+    /// "positive definite" from a class of quadratic-form.
+    static let className status =
+        match status with
+        | "positive-definite" | "negative-definite" | "positive-semidefinite" | "negative-semidefinite" | "indefinite" | "zero" -> status.Replace('-', ' ')
+        | _ -> raise (ArgumentException("Unknown status."))
+
+    /// "x^{\mathsf{T}} A x \text{ is } \begin{cases} \text{positive definite}, & k \in (-2, 2) \\ … \end{cases}".
+    static let lineLatex (result: CalculationResult) repeating =
+        let condition = caseCondition result.Parameters[0] repeating
+        match result.Cases with
+        | [| item |] -> $"x^{{\\mathsf{{T}}}} A x \\text{{ is {className item.Status}}}, \\quad {condition item}"
+        | cases ->
+            let lines = cases |> Array.map (fun item -> $"\\text{{{className item.Status}}}, & {condition item}")
+            "x^{\\mathsf{T}} A x \\text{ is } \\begin{cases}\n" + String.Join(" \\\\\n", lines) + "\n\\end{cases}"
+
+    /// ExactFormat.DefiniteSummary as running text: "Positive definite for $k \in (-2, 2)$.", one line each.
+    static let summaryLines (result: CalculationResult) repeating =
+        if not (isLine result) then [||]
+        else
+            let letter = parameterName result.Parameters[0]
+            [| for status in [ "positive-definite"; "negative-definite" ] do
+                 let found = result.Cases |> Array.filter (fun item -> item.Status = status)
+                 let where =
+                     if found.Length = 0 then $"no real ${letter}$"
+                     elif result.Cases.Length = 1 then $"every real ${letter}$"
+                     else $"${letter} \\in " + (found |> Array.map (fun item -> intervalLatex item.Interval repeating) |> String.concat " \\cup ") + "$"
+                 let name = className status
+                 yield $"{Char.ToUpperInvariant name[0]}{name.Substring 1} for {where}." |]
+
+    /// "\Delta_2", "M_{\{1,3\}}": the name of a principal minor in the steps of quadratic-form.
+    static let minorPattern = Regex(@"^(?:Δ([1-9])|M\{([1-9](?:,[1-9])*)\})$", options)
+    static let minorName (name: string) =
+        let m = minorPattern.Match(if isNull name then "" else name)
+        if not m.Success then raise (ArgumentException("Unknown minor."))
+        elif m.Groups[1].Success then "\\Delta_" + m.Groups[1].Value
+        else "M_{\\{" + m.Groups[2].Value + "\\}}"
+
+    /// The sign table of quadratic-form: the intervals and values in a row, the signs of each minor, the classes.
+    static let signTable (step: CalculationStep) =
+        let cells, labels = step.Snapshot.Display, step.Terminal
+        if isNull labels || labels.Length <> cells.Length || cells.Length < 3 then raise (ArgumentException("The step has no table."))
+        let header = cells[0]
+        let cell text = LatexFormat.Cell(text, false)
+        // Intervals and values alternate.
+        let places =
+            header |> Array.mapi (fun c text ->
+                if c % 2 = 1 then cell text
+                else
+                    let low = if c = 0 then "-\\infty" else cell header[c - 1]
+                    let high = if c = header.Length - 1 then "\\infty" else cell header[c + 1]
+                    bracketed false low high false)
+        let row label (items: string[]) = label + " & " + String.Join(" & ", items)
+        let sign text = match text with "+" | "-" | "0" -> text | _ -> raise (ArgumentException("Unknown sign."))
+        let form text = match text with "PD" | "ND" | "PSD" | "NSD" | "I" | "0" -> $"\\text{{{text}}}" | _ -> raise (ArgumentException("Unknown status."))
+        let last = cells.Length - 1
+        let signs = [| for r in 1 .. last - 1 -> row (minorName labels[r]) (cells[r] |> Array.map sign) |]
+        $"\\begin{{array}}{{c|{String('c', header.Length)}}}\n{row (parameterName labels[0]) places} \\\\ \\hline\n"
+        + String.Join(" \\\\\n", signs) + " \\\\ \\hline\n" + row "\\text{form}" (cells[last] |> Array.map form) + "\n\\end{array}"
 
     /// "$k^{2} + 1$ has no real root, so it is never 0 for real $k$." from Core's warning of v0.9.0; None for others.
     static let noRealRoot (warning: string) =
@@ -1538,8 +1610,55 @@ type LatexFormat private () =
                     | "inconsistent" | "singular" -> ": " + step.Space
                     | _ -> unknown ()
                 [ Formula (productLatex step.Value + " = 0"); Words what ]
+            // quadratic-form.
+            | "symmetric-part" -> [ Formula "S = (A + A^{\\mathsf{T}})/2" ]
+            | "leading-minors" -> Words "Leading principal minors:" :: LatexFormat.minorValues step cell
+            | "all-minors" ->
+                [ Formula ("\\Delta_" + index step.Count + " = 0"); Words "for every"; Formula (parameterName step.Element)
+                  Words ", so all principal minors decide (M with its rows and columns):" ] @ LatexFormat.minorValues step cell
+            | "minor-roots" ->
+                Formula (minorName step.Space) :: Formula ("= " + productLatex step.Value)
+                :: (if step.Terminal.Length = 0 then [ Words ": no real root" ]
+                    else Words ": 0 at" :: LatexFormat.commaList [ for root in step.Terminal -> $"{parameterName step.Element} = {cell root}" ])
+            | "sign-table" ->
+                [ Words "Signs (PD, ND: positive, negative definite; PSD, NSD: semidefinite;"; Words "I: indefinite; 0: zero form)" ]
+            | "endpoint" ->
+                let reason =
+                    match step.Space with
+                    | "positive-semidefinite" -> "none is negative"
+                    | "negative-semidefinite" -> "those of odd order are not positive, those of even order not negative"
+                    | "zero" -> "all are 0"
+                    | "indefinite" -> "their signs fit no semidefinite form"
+                    | _ -> unknown ()
+                [ Formula $"{parameterName step.Element} = {cell step.Value}"; Words ": all principal minors (M with its rows and columns):" ]
+                @ LatexFormat.minorValues step cell @ [ Words ("; " + reason); Words (": " + className step.Space) ]
+            | "regions" ->
+                if isNull step.Terminal || step.Terminal.Length % 4 <> 0 then unknown ()
+                let letter = parameterName step.Element
+                let part (item: string[]) =
+                    let where =
+                        if not (isNull item[1]) then $"{letter} = {cell item[1]}"
+                        else
+                            let low, high = item[2], item[3]
+                            if not ("([".Contains low[0] && ")]".Contains high[high.Length - 1]) then unknown ()
+                            let interval = bracketed (low[0] = '[') (cell (low.Substring 1)) (cell (high.Substring(0, high.Length - 1))) (high[high.Length - 1] = ']')
+                            $"{letter} \\in {interval}"
+                    where, className item[0]
+                let items = step.Terminal |> Array.chunkBySize 4 |> Array.map part
+                Words "Result:" :: [ for i, (where, status) in Array.indexed items do
+                                         yield Formula where
+                                         yield Words (": " + status + (if i < items.Length - 1 then ";" else "")) ]
             | _ -> unknown ()
         | _ -> raise (ArgumentException("Unknown step kind."))
+
+    /// Formulas with commas between them.
+    static member private commaList(formulas: string list) : StepPart list =
+        formulas |> List.mapi (fun i text -> Formula (if i < formulas.Length - 1 then text + "," else text))
+
+    /// "\Delta_1 = k,", "\Delta_2 = k^{2} - 1" from names and values in turn.
+    static member private minorValues (step: CalculationStep) (cell: string -> string) : StepPart list =
+        if isNull step.Terminal || step.Terminal.Length = 0 || step.Terminal.Length % 2 = 1 then raise (ArgumentException("The step has no value."))
+        LatexFormat.commaList [ for pair in Array.chunkBySize 2 step.Terminal -> $"{minorName pair[0]} = {cell pair[1]}" ]
 
     /// Whether words attach to what precedes them without a space (punctuation).
     static member private Glued(words: string) = words.Length > 0 && ":;,.".Contains(words[0])
@@ -1628,7 +1747,8 @@ type LatexFormat private () =
                 token.ThrowIfCancellationRequested()
                 let cells = step.Snapshot.Display
                 let kinds = MatrixFiles.RowKinds step
-                if MatrixFiles.ReportsSnapshot step && isNull kinds then wide cells true
+                let isSignTable (step: CalculationStep) = step.Kind = StepKind.ParameterCase && step.Reading = "sign-table"
+                if MatrixFiles.ReportsSnapshot step && isNull kinds && not (isSignTable step) then wide cells true
                 line ""
                 let heading =
                     let text = LatexFormat.StepHeading(step, repeating)
@@ -1648,6 +1768,7 @@ type LatexFormat private () =
                     line $"\\paragraph{{Step {index + 1}}} {{\\raggedright {heading}\\par}}"
                 | _ -> line $"\\paragraph{{Step {index + 1}}} {heading}"
                 if not (isNull kinds) then display (rankTable step kinds)
+                elif isSignTable step then display (signTable step)
                 elif MatrixFiles.ReportsSnapshot step then
                     // A term of the expansion of det(λI − A) shows its submatrix by name: M_{1,j} = [ … ].
                     let label =
@@ -1700,7 +1821,7 @@ type LatexFormat private () =
         line ""
         line "\\subsection*{Result}"
         let status = statusText result
-        if not (isNull result.Cases) then line $"The result depends on the parameter ${parameters[0]}$."
+        if not (isNull result.Cases) && result.Cases.Length > 1 then line $"The result depends on the parameter ${parameters[0]}$."
         elif status <> "" then line ("Status: " + status.Trim().Trim('(', ')') + ".")
         if result.RelativeResidual.HasValue then
             line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")
@@ -1708,6 +1829,10 @@ type LatexFormat private () =
             if isRankByCases operation then
                 line "% by cases"
                 display (casesLatex result.Parameters[0] result.Cases repeating)
+            elif isLine result then
+                line "% by cases"
+                display (lineLatex result repeating)
+                for text in summaryLines result repeating do line ("\\par\\noindent " + text)
             else
                 for item in result.Cases do
                     for output in item.Outputs do wide output.Display (fits output.Display)
@@ -1756,7 +1881,12 @@ type LatexFormat private () =
         let status = headText result
         // A snippet is only mathematics: what is never 0 for real values is a comment.
         let notes = result.Warnings |> Array.choose noRealRoot |> Array.map (fun text -> "% " + text.Replace("$", "")) |> List.ofArray
-        if not (isNull result.Cases) && not (isRankByCases operation) then
+        if isLine result then
+            let summary = summaryLines result options.RepeatingDecimals |> Array.map (fun text -> "% " + text.Replace("$", "")) |> List.ofArray
+            let cases = snippet ("% by cases" :: lineLatex result options.RepeatingDecimals :: summary)
+            let outputs = [ for output in result.Outputs -> snippet (outputLines operation output options) ]
+            snippet [ header operation mode status ] + "\n" + String.Join("\n", outputs @ [ cases ])
+        elif not (isNull result.Cases) && not (isRankByCases operation) then
             // Each condition is a formula of its own, followed by the outputs of the case.
             let parts =
                 [ for i, item in Array.indexed result.Cases do
@@ -1795,13 +1925,17 @@ type LatexFormat private () =
                   | _ -> failwith "unreachable"
               if not (isNull result.Cases) then
                   if isRankByCases operation then yield "% by cases", casesLatex result.Parameters[0] result.Cases options.RepeatingDecimals
+                  elif isLine result then yield "% by cases", lineLatex result options.RepeatingDecimals
                   else yield! caseParts (fun _ -> false) operation result options ]
         let named =
             result.Outputs |> Array.tryFind (fun output -> output.Name = "J")
             |> Option.bind (fun output -> namedOutput output (multiplicities result) options false "above")
         let parameter = result.Parameters |> isNull |> not
         let text = document (isFitted operation mode || parameter) (header operation mode (headText result)) (stretches operation mode parameter parts) parts named
-        let notes = result.Warnings |> Array.choose noRealRoot |> Array.map (fun note -> note + "\n")
+        let notes =
+            let summary = summaryLines result options.RepeatingDecimals
+            Array.append (result.Warnings |> Array.choose noRealRoot) (if summary.Length = 0 then [||] else [| String.Join("\\\\\n", summary) |])
+            |> Array.map (fun note -> note + "\n")
         if notes.Length = 0 then text
         else text.Insert(text.LastIndexOf("\\end{document}", StringComparison.Ordinal), "\n\\noindent " + String.Join("\n", notes))
 

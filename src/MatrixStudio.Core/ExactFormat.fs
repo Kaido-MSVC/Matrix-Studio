@@ -50,9 +50,26 @@ type ExactFormat private () =
         if obj.ReferenceEquals(item, null) then nullArg (nameof item)
         match item.Kind with
         | "value" -> $"{parameter} = {item.Value}"
+        | "interval" -> $"{parameter} ∈ {item.Interval}"
         | "roots" -> $"""{item.Polynomial} = 0 ({parameter} ≈ {String.Join(", ", item.Approximate)})"""
         // An excluded polynomial has the parameter in it, an excluded value never does.
         | _ -> item.Excluded |> Array.map (fun x -> if x.Contains parameter then $"{x} ≠ 0" else $"{parameter} ≠ {x}") |> String.concat ", "
+
+    /// "positive-definite for k ∈ (-2, 2)", "negative-definite for no real k", "positive-definite for every real k": where
+    /// the quadratic form is definite, from the cases of quadratic-form; empty for other results (v0.9.0).
+    static member DefiniteSummary(result: CalculationResult) : string array =
+        ArgumentNullException.ThrowIfNull(result)
+        if isNull result.Cases || result.Cases |> Array.forall (fun item -> item.Kind <> "interval") then [||]
+        else
+            let parameter = result.Parameters[0]
+            [| for status in [ "positive-definite"; "negative-definite" ] do
+                 // Definite on an open set, so never at a single value alone.
+                 let found = result.Cases |> Array.filter (fun item -> item.Status = status)
+                 let where =
+                     if found.Length = 0 then $"no real {parameter}"
+                     elif result.Cases.Length = 1 then $"every real {parameter}"
+                     else $"{parameter} ∈ " + (found |> Array.map (fun item -> string item.Interval) |> String.concat " ∪ ")
+                 yield $"{status} for {where}" |]
 
     /// "det(A) = (k-1)^2(k+2)" for a determinant with a parameter whose product says more than its cell, else null
     /// (v0.9.0).

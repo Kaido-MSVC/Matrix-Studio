@@ -420,7 +420,15 @@ type MatrixFiles private () =
                 | null -> ()
                 | product -> line product
             // v0.9.0: each case after a blank line, "k = 1: singular", then its outputs.
-            if not (isNull result.Cases) then
+            let summary = ExactFormat.DefiniteSummary result
+            if summary.Length > 0 then
+                // quadratic-form: one line each, then where the form is definite.
+                line ""
+                for item in result.Cases do line $"{ExactFormat.CaseCondition(result.Parameters[0], item)}: {item.Status}"
+                line ""
+                for text in summary do line text
+                if result.Steps.Length > 0 then line ""
+            elif not (isNull result.Cases) then
                 for item in result.Cases do
                     line ""
                     let condition = ExactFormat.CaseCondition(result.Parameters[0], item)
@@ -431,7 +439,13 @@ type MatrixFiles private () =
             for idx in 0 .. result.Steps.Length - 1 do
                 let step = result.Steps[idx]
                 line $"{idx+1}. {step.Description}"
-                if MatrixFiles.ReportsSnapshot step then
+                if step.Kind = StepKind.ParameterCase && step.Reading = "sign-table" then
+                    // The sign table of quadratic-form, in columns.
+                    let rows = Array.map2 (fun label cells -> Array.append [| label |] cells) step.Terminal step.Snapshot.Display
+                    let widths = Array.init rows[0].Length (fun c -> rows |> Array.map (fun row -> row[c].Length) |> Array.max)
+                    for row in rows do
+                        line (String.Join("  ", row |> Array.mapi (fun c cell -> cell.PadRight widths[c])).TrimEnd())
+                elif MatrixFiles.ReportsSnapshot step then
                     match MatrixFiles.RowLabels step with
                     | null -> matrix (shown step.Snapshot.Display)
                     | labels -> step.Snapshot.Display |> Array.iteri (fun row cells -> line $"""{labels[row]} : {String.Join(" ", cells)}""")

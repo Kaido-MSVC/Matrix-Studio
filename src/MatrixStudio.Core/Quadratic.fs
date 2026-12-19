@@ -16,7 +16,7 @@ module internal QuadraticForm =
     /// Up to this order the inertia is checked against the signs of p(λ) (decision D5).
     let descartesOrder = 32
 
-    let private notSymmetric = "A is not symmetric; the quadratic form uses (A + Aᵀ)/2."
+    let notSymmetric = "A is not symmetric; the quadratic form uses (A + Aᵀ)/2."
 
     /// Asserts what the algorithms guarantee; a failure is a bug, never a result.
     let private assertion holds what = if not holds then raise (InvalidOperationException($"Internal check failed: {what}."))
@@ -149,7 +149,7 @@ module internal QuadraticForm =
         let zero = p |> Array.rev |> Array.takeWhile (fun v -> v.IsZero) |> Array.length
         variations p, variations (p |> Array.mapi (fun i v -> if (n - i) % 2 = 1 then -v else v)), zero
 
-    let private status (plus, minus, zero) =
+    let status (plus, minus, zero) =
         match plus, minus, zero with
         | 0, 0, _ -> "zero"
         | _, 0, 0 -> "positive-definite"

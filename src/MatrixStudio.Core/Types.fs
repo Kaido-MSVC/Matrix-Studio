@@ -192,6 +192,12 @@ type StepKind =
     /// polynomial at whose roots the rank is Count) or "no-real-root" (no snapshot: Value the polynomial). Systems, echelon
     /// forms and inverses: "candidates" (no snapshot: Value the product whose roots are calculated anew), "same" (no
     /// snapshot: the general result holds at the roots of Value) and "roots-status" (as "roots", Space the status).
+    /// quadratic-form: "symmetric-part" (the snapshot (A + Aᵀ)/2), "leading-minors" and "all-minors" (no snapshot: Terminal
+    /// names and values in turn), "minor-roots" (no snapshot: Space the name, Value the product, Terminal the roots),
+    /// "sign-table" (the snapshot: a row of intervals and values, the signs, the classes; Terminal the labels of the rows),
+    /// "endpoint" (no snapshot: Value the root, Space the class, Terminal as "all-minors") and "regions" (no snapshot:
+    /// Terminal holds four for each case: the class, the value or null, "(" or "[" with the lower end, the upper end with
+    /// ")" or "]").
     | ParameterCase = 25
 
 /// The structured part of the v0.5.0 steps (not written to JSON). Reading and Space are fixed Core strings; the
@@ -269,13 +275,30 @@ type CalculationStep internal (description: string, snapshot: ResultMatrix, kind
     [<JsonIgnore>]
     member _.Depth = detail.Depth
 
+/// An interval of real values of the parameter (v0.9.0): "(-∞, (1+√5)/2]". An infinite end is never closed.
+type ParameterInterval internal (lower: string, upper: string, lowerClosed: bool, upperClosed: bool) =
+    /// "-∞" or an exact value, as ParameterCase.Value.
+    member _.Lower = lower
+    /// "∞" or an exact value.
+    member _.Upper = upper
+    /// Whether Lower belongs to the interval.
+    member _.LowerClosed = lowerClosed
+    member _.UpperClosed = upperClosed
+    /// "(-∞, 2]", with a bracket for a closed end.
+    override _.ToString() = $"""{(if lowerClosed then "[" else "(")}{lower}, {upper}{(if upperClosed then "]" else ")")}"""
+
 /// One case of a result that depends on the value of the parameter (v0.9.0). The members a Kind does not use are null
 /// and left out of JSON.
 type ParameterCase internal (kind: string, value: string, polynomial: string, approximate: string array, excluded: string array,
-                             status: string, outputs: ResultMatrix array) =
+                             status: string, outputs: ResultMatrix array, interval: ParameterInterval) =
+    internal new(kind, value, polynomial, approximate, excluded, status, outputs) =
+        ParameterCase(kind, value, polynomial, approximate, excluded, status, outputs, Unchecked.defaultof<ParameterInterval>)
     /// "general" (every real value but those of the other cases), "value" (one special value) or "roots" (the real roots
-    /// of a polynomial that have no exact form).
+    /// of a polynomial that have no exact form). quadratic-form: "interval" or "value" only.
     member _.Kind = kind
+    /// "interval": where the case holds.
+    [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
+    member _.Interval = interval
     /// "value": the special value, "1", "-2/3", "(1+√5)/2".
     [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
     member _.Value = value
@@ -306,7 +329,8 @@ type CalculationResult internal (outputs: ResultMatrix array, steps: Calculation
     member _.Parameters = parameters
     /// The cases when the result depends on the value of the parameter (Status "depends-on-parameter"): "general" first,
     /// then the special values from large to small, then the roots of polynomials. Outputs then holds only what is true
-    /// for every value. Null otherwise, and then left out of JSON (v0.9.0).
+    /// for every value. Null otherwise, and then left out of JSON (v0.9.0). quadratic-form with a parameter always has
+    /// cases: they cover the real line from −∞ to ∞, and a single one (then Status is its class) covers all of it.
     [<JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)>]
     member _.Cases = cases
 

@@ -49,6 +49,25 @@
 
 不屬於修正錯誤的不相容變更，只會出現在下一個主要版本（2.0）。
 
-## 5. 如何檢查
+## 5. v0.9.0 新增的 JSON 欄位
+
+這些欄位只出現在含參數的結果；不含參數的結果與 v0.8.0 相同。格式在 v1.0 凍結。
+
+| 欄位 | 內容 |
+|---|---|
+| `Parameters` | 參數名稱的陣列，目前只有一個，例如 `["k"]` |
+| `Cases` | 結果隨參數改變時的各種情況；此時 `Outputs` 只放對所有參數值都成立的輸出 |
+| `Cases[].Kind` | `general`（一般情形）、`value`（單一值）、`roots`（多項式的根）、`interval`（區間，只用於 `quadratic-form`） |
+| `Cases[].Value`、`Polynomial`、`Approximate`、`Excluded`、`Interval` | 條件的內容；該 `Kind` 用不到的欄位不會出現 |
+| `Cases[].Status`、`Outputs` | 該情況的結論與輸出 |
+
+`quadratic-form` 含參數時一定有 `Cases`，由 −∞ 到 ∞ 依序涵蓋整條實數線，不重疊、不遺漏，相鄰兩項的 `Status` 不同：
+
+- `Interval` 有 `Lower`、`Upper`（文字）與 `LowerClosed`、`UpperClosed`（布林值，`true` 表示包含端點）。無限的端點寫成 `"-∞"` 與 `"∞"`，一律不包含。
+- 端點是精確值，寫法與 `Value` 相同，例如 `"-4/5"`、`"(1+√5)/2"`。
+- 整條實數線結論相同時只有一項，最上層的 `Status` 就是該結論；否則是 `depends-on-parameter`。
+- 有端點無法精確表示時不輸出結果，CLI 結束代碼為 4。
+
+## 6. 如何檢查
 
 `tests/Compare-Baseline.ps1` 以前一個發布版的 CLI 產生基準，再與新組建逐位元組比對，只忽略版本號。基準包含各運算的 CSV、文字、JSON、LaTeX 與步驟輸出，以及可匯入的檔案寫法。每次發布前都必須沒有差異，或每一項差異都已依第 4 節處理。

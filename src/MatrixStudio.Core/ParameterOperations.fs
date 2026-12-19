@@ -8,7 +8,7 @@ open System.Threading
 module internal ParameterOperations =
     /// The operations that take a parameter. substitute gives it a value, and always runs here.
     let operations = [| "add"; "subtract"; "multiply"; "scale"; "transpose"; "trace"; "power"; "substitute"; "determinant"; "rank"
-                        "solve"; "ref"; "gaussian"; "rref"; "gauss-jordan"; "inverse"; "null-space"; "independence"; "char-poly" |]
+                        "solve"; "ref"; "gaussian"; "rref"; "gauss-jordan"; "inverse"; "null-space"; "independence"; "char-poly"; "quadratic-form" |]
     let private usesScalar operation =
         match operation with
         | "scale" | "divide" | "vector-scale" | "substitute" -> true
@@ -142,6 +142,9 @@ module internal ParameterOperations =
         | "char-poly" ->
             square ()
             ParametricCharacteristic.run token request.ShowSteps parameter (numerators a)
+        | "quadratic-form" ->
+            square ()
+            ParametricQuadratic.run token request.ShowSteps parameter (numerators a)
         | "inverse" ->
             square ()
             cases "inverse" unchanged (Elimination.identity field (a.GetLength 0))

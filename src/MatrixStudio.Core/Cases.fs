@@ -180,14 +180,14 @@ module internal CaseAnalysis =
 
     // ---- Special values ----
 
-    type private Roots =
+    type Roots =
         | RationalRoot of Rational
         | RadicalRoots of Quadratic * Quadratic   // the larger first
         | OtherRoots of string[]
         | NoRealRoot
 
     /// The real roots of a factor of degree 1, 2 or more.
-    let private rootsOf token digits (f: BigInteger[]) =
+    let rootsOf token digits (f: BigInteger[]) =
         match f with
         | [| a; b |] -> RationalRoot (Rational.Create(-b, a))
         | [| a; b; c |] ->
@@ -271,6 +271,13 @@ module internal CaseAnalysis =
                for _, text, status, outputs in values do yield ParameterCase("value", text, null, null, null, status, outputs)
                for text, approximate, status, outputs in others do yield ParameterCase("roots", null, text, approximate, null, status, outputs) |]
         CalculationResult([||], steps.Result, "depends-on-parameter", Nullable(), warnings, [| parameter |], cases)
+
+    /// det(A) of a square matrix as a polynomial.
+    let determinantOf (token: CancellationToken) (a: Rational[][,]) =
+        let result = eliminate token (fun _ -> true) a
+        if result.Rank < a.GetLength 0 then [| Rational.Zero |]
+        elif result.Negative then Poly.scale (Rational.Create(BigInteger.MinusOne, BigInteger.One)) result.Minor
+        else result.Minor
 
     /// det(A), the same polynomial for every value of the parameter: no cases.
     let determinant (token: CancellationToken) showSteps parameter (a: Rational[][,]) =

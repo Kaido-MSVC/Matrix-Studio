@@ -232,6 +232,11 @@ public sealed class CliTests
                 independence.Output.Trim().ReplaceLineEndings("\n"), independence.Error);
             var characteristic = await Run("char-poly", "--input", a, "--mode", "exact");
             Assert.AreEqual("1 -2k k^2-1\np(λ) = λ^2 - 2kλ + k^2 - 1 = (λ - k - 1)(λ - k + 1)", characteristic.Output.Trim().ReplaceLineEndings("\n"), characteristic.Error);
+            // One output and cases: everything is written, and CSV refuses.
+            var form = await Run("quadratic-form", "--input", a, "--mode", "exact");
+            StringAssert.Contains(form.Output, "k ∈ (-1, 1): indefinite", form.Error);
+            StringAssert.Contains(form.Output, "positive-definite for k ∈ (1, ∞)");
+            Assert.AreEqual(4, (await Run("quadratic-form", "--input", a, "--mode", "exact", "--format", "csv")).Code);
             var power = await Run("power", "--input", a, "--mode", "exact", "--exponent", "-1", "--format", "latex");
             StringAssert.Contains(power.Output, "\\dfrac{k}{(k - 1)(k + 1)}");
             var determinant = await Run("determinant", "--input", a, "--mode", "exact");

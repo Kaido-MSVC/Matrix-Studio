@@ -491,6 +491,10 @@ internal static partial class OperationText
         return text.Get($"Quadratic formula: {formula}", $"二次公式：{formula}", $"解の公式：{formula}");
     }
 
+    /// <summary>The refusal of quadratic-form with a parameter: the principal minor and its factor (v0.9.0).</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^Not supported: the principal minor (\S+) has a factor (.+) whose real roots are neither ")]
+    private static partial System.Text.RegularExpressions.Regex InexactRoots();
+
     private static string Diagonalize(CalculationStep step, LocalText text) => step.Reading switch
     {
         "P" => text.Get("P: the eigenvectors as columns, in the order of λ", "P：特徵向量依 λ 的順序排成各行", "P：固有ベクトルを λ の順に列として並べる"),
@@ -580,6 +584,12 @@ internal static partial class OperationText
                 ("特徵值是否全為實數，是由近似值判定的。", "固有値がすべて実数かどうかは、近似値から判定しました。"),
             "With a parameter, A and B can have at most 8 rows and 8 columns." =>
                 ("含參數時，A 與 B 最多 8 列、8 行。", "パラメーターを含む場合、A と B は 8 行 8 列までです。"),
+            "With a parameter, quadratic-form takes at most 6 rows and 6 columns: it may need all 2^n-1 principal minors." =>
+                ("含參數時，二次型最多 6 列、6 行：可能需要檢查全部 2ⁿ − 1 個主子式。",
+                 "パラメーターを含む場合、二次形式は 6 行 6 列までです。2ⁿ − 1 個の主小行列式すべてを調べることがあるためです。"),
+            _ when InexactRoots().Match(message) is { Success: true } match =>
+                ($"不支援：主子式 {match.Groups[1].Value} 的因式 {match.Groups[2].Value} 有實根，但不是有理數，也不是 a+b√d 的形式，因此區間沒有精確的端點。請改為代入參數的值。",
+                 $"未対応：主小行列式 {match.Groups[1].Value} の因数 {match.Groups[2].Value} の実根は有理数でも a+b√d の形でもないため、区間の端点を厳密に表せません。パラメーターに値を代入してください。"),
             "The result exceeds degree 64 in the parameter." =>
                 ("結果中參數的次數超過 64。", "結果に含まれるパラメーターの次数が 64 を超えています。"),
             "Where the vectors have more than one independent relation, the coefficients show only one of them; null-space gives a basis of all." =>

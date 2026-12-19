@@ -18,9 +18,10 @@
     <Compile Include="Eigen.fs" />
     <Compile Include="Cases.fs" />
     <Compile Include="ParametricCharacteristic.fs" />
+    <Compile Include="Quadratic.fs" />
+    <Compile Include="ParametricQuadratic.fs" />
     <Compile Include="ParameterOperations.fs" />
     <Compile Include="MatrixFunction.fs" />
-    <Compile Include="Quadratic.fs" />
     <Compile Include="Orthogonal.fs" />
     <Compile Include="LeastSquares.fs" />
     <Compile Include="Ldlt.fs" />

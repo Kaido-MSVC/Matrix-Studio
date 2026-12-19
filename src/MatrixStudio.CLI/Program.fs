@@ -410,7 +410,7 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                         elif has "--latex-document" then LatexFormat.Document(result, operation, mode, latex)
                         else LatexFormat.Result(result, operation, mode, latex)
                     fun writer -> writer.Write text
-                elif report || result.Outputs.Length <> 1 then
+                elif report || result.Outputs.Length <> 1 || not (isNull result.Cases) then
                     // Without --report a result that is not one matrix is still written as a report (TXT or JSON).
                     if format = "csv" || format = "tsv" then
                         if not (isNull result.Cases) then
