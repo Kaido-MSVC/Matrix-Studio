@@ -62,8 +62,17 @@ let private help () =
     printfn "  it cannot contain spaces."
     printfn "  Exact mode: cells may contain one parameter, a letter (not e, i, l or o; case is ignored) or λ,"
     printfn "  as a polynomial of degree up to 4: k^2-1, (k+1)/2, 2k(k-3). A and B up to 8 x 8. pi is always π;"
-    printfn "  write p*q between two letters. Supported by %s." (MatrixEngine.Operations |> Array.filter MatrixEngine.SupportsParameter |> String.concat ", ")
-    printfn "  substitute --scalar N|EXPR puts a number in place of the parameter of A."
+    printfn "  write p*q between two letters. Only one parameter is allowed in A, B and --scalar together;"
+    printfn "  char-poly does not take λ. Supported by %s." (MatrixEngine.Operations |> Array.filter MatrixEngine.SupportsParameter |> String.concat ", ")
+    printfn "  Other operations, and floating point, refuse a parameter. substitute --scalar N|EXPR puts a"
+    printfn "  number in place of the parameter of A."
+    printfn "  When the result depends on the parameter the status is depends-on-parameter, and each case is"
+    printfn "  listed with its condition (json: Cases): k ≠ 1, k ≠ -2, then k = 1 and k = -2. Values without an"
+    printfn "  exact form are given by their polynomial and decimals (≈). Results go up to degree 64."
+    printfn "  quadratic-form with a parameter: up to 6 x 6. It divides the real line into intervals and"
+    printfn "  single values, without D, P, inertia and signature. The ends must be rational or a + b√d;"
+    printfn "  otherwise it writes \"Not supported: ...\" and no result, with exit code 4."
+    printfn "  latex documents and reports set a matrix with a parameter that is too wide in blocks of columns."
     printfn "Subspaces"
     printfn "  subspaces, null-space, independence, span, basis, extend-basis, coordinates and"
     printfn "  change-of-basis take vectors as the columns of A (one vector per column)."
@@ -151,7 +160,8 @@ let private help () =
     printfn "  svd --mode exact: U, Σ and V^T (U and V square) when every σ² is rational; otherwise only σ²,"
     printfn "  the eigenvalues of A^T A, with a warning. Floating point always gives U, Σ and V^T."
     printfn "Exit codes 0 success, 2 usage (or a large calculation not confirmed), 3 input/output,"
-    printfn "4 calculation (also: needs exact mode, not enough memory), 130 cancellation."
+    printfn "4 calculation (also: not supported, past a limit, needs exact mode, not enough memory),"
+    printfn "130 cancellation."
 
 /// Columns a character takes in a console: 2 for East Asian wide and full-width forms.
 let private columnWidth (c: char) =

@@ -1,10 +1,10 @@
-# Matrix Studio v0.8.0
+# Matrix Studio v0.9.0
 
 [English](README.en.md)
 
 Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 圖形介面和命令列共用同一套 F# 運算核心。
 
-[下載 v0.8.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.8.0)
+[下載 v0.9.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.9.0)
 
 ![新版 WinUI 3 矩陣工作區，結果已送回矩陣 B](docs/images/matrix-studio-zh-TW.png)
 
@@ -12,7 +12,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 
 - GUI 目標為 Windows 11 x64，組建 22000 以上。最終 Portable 實測環境為組建 26200。兩份 ZIP 都隨附 .NET 11 執行階段，組合版另隨附 Windows App SDK 元件。
 - 將組合 Portable ZIP 完整解壓縮到同一資料夾，啟動 `GUI/MatrixStudio.exe`，或從命令列執行 `CLI/matrixstudio-cli.exe`。CLI-only ZIP 在解壓目錄根目錄提供 `matrixstudio-cli.exe`。GUI 語言、主題與視窗偏好設定存放在 `%LOCALAPPDATA%\Matrix Studio`。
-- `MatrixStudio-v0.8.0-win-x64.msi` 提供英文安裝精靈，採全機安裝，預設位置為 `%ProgramFiles%\Matrix Studio`。精靈含授權接受頁、自訂目錄、開始功能表捷徑及可選桌面捷徑。已安裝 v0.7.0 或更早的版本時，直接執行 v0.8.0 MSI 即可覆蓋安裝升級，沿用原安裝路徑，偏好設定與工作區檔不受影響。實測結果見[驗收報告](docs/VALIDATION.md)。
+- `MatrixStudio-v0.9.0-win-x64.msi` 提供英文安裝精靈，採全機安裝，預設位置為 `%ProgramFiles%\Matrix Studio`。精靈含授權接受頁、自訂目錄、開始功能表捷徑及可選桌面捷徑。已安裝 v0.8.0 或更早的版本時，直接執行 v0.9.0 MSI 即可覆蓋安裝升級，沿用原安裝路徑，偏好設定與工作區檔不受影響。實測結果見[驗收報告](docs/VALIDATION.md)。
 - 應用程式支援繁體中文、英文及日文。預設跟隨系統顯示語言，也可在 GUI 設定中手動切換。
 
 ## GUI 與運算
@@ -30,6 +30,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 - 矩陣分解頁另有特徵多項式（`char-poly`），特徵值分解也可以在精確模式計算，見[特徵多項式與精確特徵值](#特徵多項式與精確特徵值)。
 - 二次型與正定性、最小多項式、Jordan 標準型、Aᵏ 一般式（矩陣分解頁）與矩陣指數 eᴬ（矩陣工作區，「冪次」之後），見[二次型、Jordan 標準型與矩陣函數](#二次型jordan-標準型與矩陣函數)。
 - 正交對角化、LDLᵀ 分解（矩陣分解頁）與投影矩陣（線性方程式頁），以及 QR、最小平方法、偽逆、Cholesky、SVD 與向量運算的精確模式，見[正交性、最小平方與對稱矩陣](#正交性最小平方與對稱矩陣)。
+- 精確模式可以使用一個參數（例如 `k`），並依參數值分情況列出結果，見[含一個參數的矩陣](#含一個參數的矩陣)。
 
 ### 特徵多項式與精確特徵值
 
@@ -96,6 +97,88 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 - **精確 SVD**：σ²（AᵀA 的特徵值）全為有理數時輸出完整的 U、Σ、Vᵀ，否則只輸出 σ² 並發出警告。浮點模式一律輸出 U、Σ、Vᵀ。
 - **送回 A／B**：全為有理數的輸出可以送回，含根式的不行。λ 與 σ² 的清單一律不提供送回。
 
+### 含一個參數的矩陣
+
+精確模式的矩陣可以含有一個參數，例如 `k`。結果隨參數改變時，會依參數值分情況列出。
+
+| 運算（CLI 名稱） | 含參數時的輸出 |
+|---|---|
+| 加、減、乘、純量乘法、轉置、跡、冪次（`add`、`subtract`、`multiply`、`scale`、`transpose`、`trace`、`power`） | k 的多項式；負次方同反矩陣，分情況列出 |
+| 行列式、特徵多項式（`determinant`、`char-poly`） | k 的多項式，另附因式分解 |
+| 列梯形（`ref`、`gaussian`） | 對所有 k 都成立的一個列梯形 |
+| 秩、RREF、反矩陣、求解 AX = B、零空間、線性獨立（`rank`、`rref`、`gauss-jordan`、`inverse`、`solve`、`null-space`、`independence`） | 一般情形，加上每個特殊值各一種情況 |
+| 二次型與正定性（`quadratic-form`） | 把實數線分成區間與單一值，逐段標出正定、半正定、負定、半負定、不定或零 |
+| 代入參數值（`substitute`） | 把 A 的參數換成純量欄（`--scalar`）的數值 |
+
+例如 `k.csv` 的內容是 `k,1,1`、`1,k,1`、`1,1,k` 三列，`b.csv` 是三個 1：
+
+```text
+> matrixstudio-cli determinant --input k.csv --mode exact
+k^3-3k+2
+det(A) = (k-1)^2(k+2)
+
+> matrixstudio-cli solve --a k.csv --b b.csv --mode exact
+depends-on-parameter
+parameter k
+
+k ≠ 1, k ≠ -2: unique
+solution
+1/(k+2)
+1/(k+2)
+1/(k+2)
+
+k = 1: infinite
+solution
+1
+0
+0
+null-space
+-1 -1
+1 0
+0 1
+
+k = -2: inconsistent
+```
+
+`q.csv` 的內容是 `1,k`、`k,4` 兩列：
+
+```text
+> matrixstudio-cli quadratic-form --input q.csv --mode exact
+depends-on-parameter
+parameter k
+Δ
+1
+-k^2+4
+
+k ∈ (-∞, -2): indefinite
+k = -2: positive-semidefinite
+k ∈ (-2, 2): positive-definite
+k = 2: positive-semidefinite
+k ∈ (2, ∞): indefinite
+
+positive-definite for k ∈ (-2, 2)
+negative-definite for no real k
+```
+
+- **參數名稱**：一個英文字母（不分大小寫，`e`、`i`、`l`、`o` 除外）或 `λ`；特徵多項式不能用 `λ`。`pi` 一律是 π，兩個字母相乘請寫成 `p*q`。A、B 與純量合計只能有一個參數。
+- **輸入**：參數的多項式，最高 4 次，例如 `k^2-1`、`(k+1)/2`、`2k(k-3)`。參數不能出現在分母、指數或函式裡。
+- **上限**：A、B 最多 8 × 8，二次型最多 6 × 6，結果最高 64 次。超過時說明原因，不計算。
+- **特殊值的寫法**：有理數與 a + b√d 寫成精確值。其他的根寫成多項式與近似值，例如 `k^3-2 = 0 (k ≈ 1.25992105)`。只考慮實數的 k。
+- **二次型**：含參數時輸出順序主子式 Δ 與各區間的結論，不輸出標準型的 D、P，也不輸出慣性指數與符號差。
+- **不支援的情況**：
+  - 分段用到的主子式有一個根既不是有理數，也不是 a + b√d 時，二次型無法寫出精確的端點，所以不輸出結果。CLI 顯示以下訊息，結束代碼為 4；GUI 顯示為一般提示。可以先用 `substitute` 代入數值再判斷。
+
+    ```text
+    > matrixstudio-cli quadratic-form --input cubic.csv --mode exact
+    Not supported: the principal minor Δ3 has a factor k^3-k-1 whose real roots are neither rational nor of the form a+b√d, so the intervals have no exact ends. Give the parameter a value instead.
+    ```
+
+  - 上表以外的運算與浮點模式不接受參數，CLI 的結束代碼同樣是 4。2D、3D 變換頁與熱力圖也只接受數值。
+- **GUI**：輸入時就顯示參數名稱；運算不支援參數或超過上限時停用「計算」並說明原因。計算超過 2 秒、而且預估需要 3 秒以上時，會顯示預估時間，可以取消。
+- **送回 A／B**：4 次以內的多項式可以送回。參數在分母或次數超過 4 的結果不能送回，可以複製或匯出。
+- **整數化**：「基底化為整數向量」（`--integer-basis`）對含參數的矩陣不起作用，會發出警告。
+- **步驟與 LaTeX**：純量乘法、轉置與跡沒有步驟，其餘都有。LaTeX 文件與報告中放不下的矩陣會分欄列出，過長的行列式與特徵多項式會分行。
+
 ### 視覺化與結果檢視
 
 - **2D 變換**：輸入 2 × 2 線性或 3 × 3 齊次矩陣，或套用旋轉、縮放、剪切、鏡射、平移預設，畫面同時顯示原始與變換後的網格、i／j 基底向量和範例圖形，並標示行列式、面積倍率、方向翻轉與奇異矩陣。射影變換遇到 w 接近 0 的點時，線段在無窮遠處斷開並顯示提示。滾輪縮放、拖曳平移，按兩下或 0 鍵重設。
@@ -148,7 +231,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 - **存成 .tex**：Ctrl+E 或「匯出」的存檔類型選 TEX，寫出只需 amsmath、可直接編譯的完整文件，內容是選取的那一個輸出。輸入矩陣先依目前模式把運算式換算成數值，任何一格無法求值就不匯出，並跳到出錯的儲存格。
 - **格式**：分數寫成 `\frac`，「精確結果顯示」設為循環小數時以 `\overline` 表示循環節；浮點數使用顯示精度後的值，指數寫成 `\times 10^{n}`。超過 20 列或 10 欄時以 `\cdots`、`\vdots`、`\ddots` 省略，部分元素很長時完成訊息會提醒可能超出頁寬。內容只有 ASCII，不受介面語言影響。
 - **報告存成 .tex**：「匯出報告」的存檔類型選 TEX，寫出可直接編譯的完整報告：標頭（運算、模式、尺寸）、輸入矩陣、每個步驟、結果與警告。每個步驟各自一段（`\paragraph{Step k}` 加上步驟說明，如 `R_1 \leftrightarrow R_2`、`R_2 \div 3`、`R_3 \leftarrow R_3 - 2R_1`），可在步驟之間換頁。步驟中的矩陣一律完整輸出，不套用 20 × 10 的省略；增廣矩陣 [A | I]、[A | b] 以直線分隔；最寬的矩陣超過 10 欄時自動加上 `\setcounter{MaxMatrixCols}{N}`。輸入與結果不超過 256 格時也完整輸出，更大的照一般規則省略。報告與矩陣匯出共用上次使用的檔案類型。
-- **寬矩陣**：二次型、最小多項式、Jordan、Aᵏ、eᴬ，以及 v0.8.0 的新運算與新精確模式的完整文件與報告，會依各行最長的元素估計矩陣寬度，超出頁寬時依序改用較小的字級（`\small`、`\footnotesize`、`\scriptsize`）並縮小欄距；仍放不下才以 `\resizebox` 縮放到頁寬，這時文件另需 graphicx。位數不變。例外是 Jordan 的近似 J：不縮放到頁寬，對角線上的近似值改寫為 $\tilde{\lambda}_i$（λ 的第 i 列），下方加一句說明。其他運算的 LaTeX 維持原樣。
+- **寬矩陣**：二次型、最小多項式、Jordan、Aᵏ、eᴬ，以及 v0.8.0 的新運算與新精確模式的完整文件與報告，會依各行最長的元素估計矩陣寬度，超出頁寬時依序改用較小的字級（`\small`、`\footnotesize`、`\scriptsize`）並縮小欄距；仍放不下才以 `\resizebox` 縮放到頁寬，這時文件另需 graphicx。位數不變。例外是 Jordan 的近似 J：不縮放到頁寬，對角線上的近似值改寫為 $\tilde{\lambda}_i$（λ 的第 i 列），下方加一句說明。含參數的矩陣改為分欄列出，只有單獨一欄仍放不下時才縮放。其他運算的 LaTeX 維持原樣。
 - 設定頁的「LaTeX 矩陣環境」可選方括號（`bmatrix`，預設）或圓括號（`pmatrix`）。
 
 ## 運算式
@@ -167,7 +250,7 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 - **科學記號**：`e` 或 `E` 後面緊接數字（或正負號加數字）才是指數，例如 `2e3 = 2000`、`1.5e-3 = 0.0015`。`2e` 是 2·e。
 - **循環小數**：循環節寫在小數點後的括號內，例如 `0.(3) = 1/3`、`0.1(6) = 1/6`、`2.(3) = 7/3`。括號內只能是數字，循環小數不能再接指數。後面要乘括號時須寫 `*`，例如 `0.(3)*(4)`。
 - **常數與函式**（名稱不分大小寫）：常數 `pi`（`π`）、`e`、`deg`（π/180）。函式 `sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs`。三角函式使用弧度，`sin(30deg)` 可輸入角度。`log` 是常用對數（底 10），`ln` 是自然對數。
-- **精確模式**只允許有理運算：`+ - * /`、整數次方、括號、`abs`，以及整數、分數、有限小數、科學記號（指數絕對值最多 5,000）與循環小數。常數與其他函式會報錯，並建議改用浮點模式。次方的指數必須是整數，`2^(1/2)` 會報錯。`0^0 = 1`。分子、分母上限 16,384 位元，次方在計算前先估算位數，超過就直接報錯。
+- **精確模式**只允許有理運算：`+ - * /`、整數次方、括號、`abs`，以及整數、分數、有限小數、科學記號（指數絕對值最多 5,000）與循環小數。常數與其他函式會報錯，並建議改用浮點模式。次方的指數必須是整數，`2^(1/2)` 會報錯。`0^0 = 1`。分子、分母上限 16,384 位元，次方在計算前先估算位數，超過就直接報錯。精確模式另外可以使用[一個參數](#含一個參數的矩陣)。
 - **Unicode 別名**：`π` 等於 `pi`，`×` 與 `·` 等於 `*`，`÷` 等於 `/`，`−`（U+2212）等於 `-`。全形字元與逗號會提示改用半形字元與句點。
 - **上限**：運算式最多 1,000 字元、巢狀 64 層。不含運算子的純數值沿用 v0.2.0 的解析方式與上限，數值逐位元相同。容差、次方、列數、欄數、亂數範圍與種子等設定欄仍只接受數值。
 
@@ -231,10 +314,12 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 .\matrixstudio-cli.exe least-squares --a A.csv --b b.csv --mode exact
 .\matrixstudio-cli.exe orth-diag --input A.csv --mode exact --steps --format latex --output orth-diag.tex
 .\matrixstudio-cli.exe ldlt --input A.csv --mode exact
+.\matrixstudio-cli.exe rank --input k.csv --mode exact --steps
+.\matrixstudio-cli.exe substitute --input k.csv --mode exact --scalar 1/2
 .\matrixstudio-cli.exe inverse --input large.csv --max-dim 4000 --yes --output inverse.csv --format csv
 ```
 
-`--scalar` 接受運算式，請加上引號，例如 `--scalar "2pi"`、`--scalar "-1/3"`。運算式有誤時，錯誤訊息下方以 `^` 標出出錯的字元。`--exact-format fraction|repeating`（預設 `fraction`）只影響精確模式的 TXT、LaTeX 輸出與 TXT 報告，CSV、TSV、JSON 一律使用分數。矩陣輸入檔也接受運算式與一個參數（見[與 v0.2.0 不同的行為](#與-v020-不同的行為)）。
+`--scalar` 接受運算式，請加上引號，例如 `--scalar "2pi"`、`--scalar "-1/3"`。運算式有誤時，錯誤訊息下方以 `^` 標出出錯的字元。`--exact-format fraction|repeating`（預設 `fraction`）只影響精確模式的 TXT、LaTeX 輸出與 TXT 報告，CSV、TSV、JSON 一律使用分數。矩陣輸入檔也接受運算式與一個參數（見[與 v0.8.0 不同的行為](#與-v080-不同的行為)）。含參數的結果在 JSON 另有 `Parameters` 與 `Cases` 欄位，格式見[相容性原則](docs/COMPATIBILITY.md)。
 
 `--format latex` 輸出 LaTeX 片段，多輸出運算依序輸出全部並加上名稱。`--latex-env bmatrix|pmatrix`（預設 `bmatrix`）選擇矩陣環境，`--latex-document` 改輸出完整文件；兩者依旗標而不是副檔名決定，搭配其他格式時不起作用。`--report` 或 `--steps` 搭配 `--format latex` 輸出完整的報告文件（內容同 GUI 的 TEX 報告），`--steps` 加上運算步驟，行為與 TXT 報告相同；`--latex-env` 與 `--exact-format repeating` 同樣適用。報告不支援 CSV、TSV。
 
@@ -246,7 +331,16 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 
 `min-poly`、`jordan`、`power-formula` 只支援精確模式，浮點模式會以結束代碼 4 拒絕，不讀取檔案。五個新運算大多有多個輸出，請用 TXT、JSON 或 LaTeX；浮點的 `matrix-exp` 與冪零矩陣的精確 `matrix-exp` 只有一個矩陣，也可以存成 CSV、TSV。
 
-一般 JSON 矩陣格式為巢狀陣列，例如 `[[1,"2/3"],[3,4]]`。純文字可使用空格、定位字元或逗號分隔。批次 JSON 為最多 100 組工作，例如 `[{"a":"A.csv","output":"A-transposed.tsv"}]`，同一批次共用一個運算及其命令列參數。相對路徑以清單所在目錄為準。清單代表檔案操作指令，請在執行前確認來源及路徑。輸出檔預設禁止覆寫，`--force` 啟用覆寫。退出碼為 0（成功）、2（參數有誤，或沒有同意執行大型運算）、3（輸入／輸出）、4（運算）、130（取消）。聯立方程式無解是有效的數學結果。
+一般 JSON 矩陣格式為巢狀陣列，例如 `[[1,"2/3"],[3,4]]`。純文字可使用空格、定位字元或逗號分隔。批次 JSON 為最多 100 組工作，例如 `[{"a":"A.csv","output":"A-transposed.tsv"}]`，同一批次共用一個運算及其命令列參數。相對路徑以清單所在目錄為準。清單代表檔案操作指令，請在執行前確認來源及路徑。輸出檔預設禁止覆寫，`--force` 啟用覆寫。退出碼為 0（成功）、2（參數有誤，或沒有同意執行大型運算）、3（輸入／輸出）、4（無法計算，包括不支援與超過上限）、130（取消）。聯立方程式無解是有效的數學結果。
+
+## 與 v0.8.0 不同的行為
+
+- 內容含有參數或使用「代入參數值」的工作區存為第 7 版，v0.8.0 與更早的版本無法開啟（顯示「Unsupported workspace data.」）；其他工作區維持原本的版本。v0.2.0～v0.8.0 的工作區都能在 v0.9.0 開啟。
+- 從 CSV、TSV、JSON 或純文字檔匯入矩陣時也接受運算式，精確模式另接受一個參數。v0.8.0 能匯入的檔案，得到的矩陣不變。以空白分隔的純文字檔裡，運算式不能有空格：`k + 1` 會被拆成三格，請寫成 `k+1`，或改用 CSV、TSV、JSON。
+- 匯入 CSV、TSV 時，匯出時加在儲存格開頭的撇號一律還原；v0.8.0 只還原分數。
+- 不含參數的運算，結果、步驟與報告都不變。例外是 LaTeX 步驟標題的一個正負號錯誤已修正，見[版本紀錄](CHANGELOG.md)。
+
+從 v1.0 起，檔案格式、輸出與命令列適用[相容性原則](docs/COMPATIBILITY.md)。後續方向見[路線圖](docs/ROADMAP.md)。
 
 ## 與 v0.7.0 不同的行為
 
@@ -281,14 +375,13 @@ Matrix Studio 是 Windows 11 x64 的離線矩陣與線性代數工具。WinUI 3 
 
 - 浮點數模式也接受分數，例如 `1/3`。精確模式另接受科學記號，`1/2/3` 由錯誤改為 1/6。v0.2.0 能讀的純數值，值都不變。
 - 填滿只接受單一值，例如 `1,5` 會被拒絕。貼上與填滿接受運算式，以空白分隔的文字會把 `2 pi` 拆成兩格，從 Excel 或本程式複製（定位字元分隔）不受影響。
-- 從 CSV、TSV、JSON 或純文字檔匯入矩陣時也接受運算式，精確模式另接受一個參數（例如 `k+1`，v0.9.0 起）。以空白分隔的純文字檔裡，運算式不能有空格：`k + 1` 會被拆成三格，請寫成 `k+1`，或改用 CSV、TSV、JSON。
-- 輸入的多項式最高 4 次。含參數的結果可以更高次，但次數超過 4 的結果不能送回 A 或 B，可以複製或匯出。
+- 從 CSV、TSV、JSON 或純文字檔匯入矩陣時，v0.9.0 起也接受運算式，見[與 v0.8.0 不同的行為](#與-v080-不同的行為)。
 - 匯出輸入矩陣時，運算式依目前模式換算成數值，純數值保留原文。任何一格無法求值就整批不匯出，並跳到出錯的儲存格。
 - 含運算式的工作區存為第 2 版，v0.2.0 無法開啟。只含 v0.2.0 在當時模式下能計算之內容的工作區仍存為第 1 版，兩版都能開啟。
 
 ## 數值條件
 
-- 數值矩陣最多每軸 2,000、共 1,000,000 個儲存格（CLI 預設 2,000 × 2,000，可用 `--max-dim` 調整，見 [CLI](#cli)）。SVD 完整分解等會配置方陣的運算另受中間矩陣維度限制。精確模式最多 64 × 64（精確特徵值分解、最小多項式、Jordan、Aᵏ、eᴬ、QR、正交化、Cholesky、SVD 與正交對角化為 32 × 32），分數分子或分母最多 16,384 位元。
+- 數值矩陣最多每軸 2,000、共 1,000,000 個儲存格（CLI 預設 2,000 × 2,000，可用 `--max-dim` 調整，見 [CLI](#cli)）。SVD 完整分解等會配置方陣的運算另受中間矩陣維度限制。精確模式最多 64 × 64（精確特徵值分解、最小多項式、Jordan、Aᵏ、eᴬ、QR、正交化、Cholesky、SVD 與正交對角化為 32 × 32；含參數時為 8 × 8，二次型為 6 × 6），分數分子或分母最多 16,384 位元。
 - 儲存格最多 10,000 字元。運算式最多 1,000 字元、巢狀 64 層，精確模式科學記號的指數絕對值最多 5,000。循環小數顯示最多 100 位。
 - 浮點 LU 與特徵值分解須為方陣，精確 LU 接受 m × n 矩陣。QR 與 SVD 接受長方陣。Cholesky 須為對稱正定矩陣。特徵值與向量可以是複數。
 - 浮點數的秩、偽逆與一般求解採相對容差。逐步求解以消去法顯示實際列運算。病態資料可能對容差或所用方法敏感。最小平方法在兩種模式都提供最小範數解。

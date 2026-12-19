@@ -1,10 +1,10 @@
-# Matrix Studio v0.8.0
+# Matrix Studio v0.9.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.8.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.8.0)
+[Download v0.9.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.9.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.8.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.7.0 or earlier, run the v0.8.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v0.9.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.8.0 or earlier, run the v0.9.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -30,6 +30,7 @@ Use the dimension button on a matrix to resize it. Navigate cells with the arrow
 - The Decompositions page also has the characteristic polynomial (`char-poly`), and eigendecomposition now works in exact mode too; see [Characteristic polynomial and exact eigenvalues](#characteristic-polynomial-and-exact-eigenvalues).
 - Quadratic forms and definiteness, the minimal polynomial, the Jordan form, and a formula for Aᵏ (Decompositions page), and the matrix exponential eᴬ (matrix workspace, after Power): see [Quadratic forms, the Jordan form, and matrix functions](#quadratic-forms-the-jordan-form-and-matrix-functions).
 - Orthogonal diagonalization and LDLᵀ (Decompositions page), the projection matrix (Linear equations page), and exact modes of QR, least squares, the pseudoinverse, Cholesky, SVD, and the vector operations: see [Orthogonality, least squares, and symmetric matrices](#orthogonality-least-squares-and-symmetric-matrices).
+- Exact mode takes one parameter, such as `k`, and lists the results case by case: see [Matrices with one parameter](#matrices-with-one-parameter).
 
 ### Characteristic polynomial and exact eigenvalues
 
@@ -96,6 +97,88 @@ Vector addition, subtraction, scaling, dot, outer and cross products, length, no
 - **Exact SVD**: the full U, Σ, and Vᵀ when every σ² (eigenvalue of AᵀA) is rational; otherwise only σ², with a warning. Floating-point mode always gives U, Σ, and Vᵀ.
 - **Reuse**: outputs that are all rational can be sent back to A or B; those with radicals cannot. The lists of λ and σ² are never offered.
 
+### Matrices with one parameter
+
+In exact mode a matrix can contain one parameter, such as `k`. When the result depends on the parameter, it is listed case by case.
+
+| Operation (CLI name) | Output with a parameter |
+|---|---|
+| Addition, subtraction, multiplication, scalar multiplication, transpose, trace, powers (`add`, `subtract`, `multiply`, `scale`, `transpose`, `trace`, `power`) | Polynomials in k; a negative power is listed by cases, like the inverse |
+| Determinant, characteristic polynomial (`determinant`, `char-poly`) | Polynomials in k, also in factored form |
+| Row echelon form (`ref`, `gaussian`) | One echelon form that holds for every k |
+| Rank, RREF, inverse, solve AX = B, null space, independence (`rank`, `rref`, `gauss-jordan`, `inverse`, `solve`, `null-space`, `independence`) | The general case, and one case for each special value |
+| Quadratic form and definiteness (`quadratic-form`) | The real line divided into intervals and single values, each positive or negative definite or semidefinite, indefinite, or zero |
+| Substitute a value (`substitute`) | A with the parameter replaced by the number in the scalar field (`--scalar`) |
+
+For example, `k.csv` holds the rows `k,1,1`, `1,k,1`, and `1,1,k`, and `b.csv` three ones:
+
+```text
+> matrixstudio-cli determinant --input k.csv --mode exact
+k^3-3k+2
+det(A) = (k-1)^2(k+2)
+
+> matrixstudio-cli solve --a k.csv --b b.csv --mode exact
+depends-on-parameter
+parameter k
+
+k ≠ 1, k ≠ -2: unique
+solution
+1/(k+2)
+1/(k+2)
+1/(k+2)
+
+k = 1: infinite
+solution
+1
+0
+0
+null-space
+-1 -1
+1 0
+0 1
+
+k = -2: inconsistent
+```
+
+`q.csv` holds the rows `1,k` and `k,4`:
+
+```text
+> matrixstudio-cli quadratic-form --input q.csv --mode exact
+depends-on-parameter
+parameter k
+Δ
+1
+-k^2+4
+
+k ∈ (-∞, -2): indefinite
+k = -2: positive-semidefinite
+k ∈ (-2, 2): positive-definite
+k = 2: positive-semidefinite
+k ∈ (2, ∞): indefinite
+
+positive-definite for k ∈ (-2, 2)
+negative-definite for no real k
+```
+
+- **Name**: one Latin letter (case is ignored; not `e`, `i`, `l`, or `o`) or `λ`; the characteristic polynomial does not take `λ`. `pi` is always π, so write a product of two letters as `p*q`. A, B, and the scalar can have only one parameter together.
+- **Input**: polynomials in the parameter of degree up to 4, such as `k^2-1`, `(k+1)/2`, or `2k(k-3)`. The parameter cannot be in a denominator, an exponent, or a function.
+- **Limits**: A and B up to 8 × 8, quadratic forms up to 6 × 6, results up to degree 64. Past a limit nothing is calculated and the reason is shown.
+- **Special values**: rational numbers and a + b√d are exact. Other roots are given by their polynomial and an approximation, such as `k^3-2 = 0 (k ≈ 1.25992105)`. Only real k are considered.
+- **Quadratic forms**: with a parameter, the outputs are the leading principal minors Δ and the conclusion for each interval; there is no D and P of the standard form, and no inertia or signature.
+- **What is not supported**:
+  - When a principal minor that the intervals need has a root that is neither rational nor a + b√d, the interval has no exact end, so a quadratic form gives no result. The CLI writes the message below with exit code 4; the GUI shows it as an ordinary notice. Use `substitute` to give the parameter a value first.
+
+    ```text
+    > matrixstudio-cli quadratic-form --input cubic.csv --mode exact
+    Not supported: the principal minor Δ3 has a factor k^3-k-1 whose real roots are neither rational nor of the form a+b√d, so the intervals have no exact ends. Give the parameter a value instead.
+    ```
+
+  - Operations that are not in the table, and floating-point mode, do not take a parameter; the CLI exit code is also 4. The 2D and 3D transform pages and the heatmap take numbers only.
+- **GUI**: the parameter is named as you type. When the operation does not take it or a limit is exceeded, Calculate is disabled and the reason is shown. A calculation that is still running after 2 seconds and is expected to need 3 seconds or more shows the estimated time, and can be canceled.
+- **Reuse**: polynomials of degree up to 4 can be sent back to A or B. Results with the parameter in a denominator, or of a higher degree, cannot; copy or export them instead.
+- **Integer vectors**: `--integer-basis` (the integer basis option in the GUI) has no effect with a parameter and gives a warning.
+- **Steps and LaTeX**: every operation has steps except scalar multiplication, transpose, and trace. In LaTeX documents and reports, a matrix that does not fit is set in blocks of columns, and a long determinant or characteristic polynomial is broken into lines.
+
 ### Visualization and results
 
 - **2D transform**: enter a 2 × 2 linear or 3 × 3 homogeneous matrix, or apply a rotation, scale, shear, reflection, or translation preset. The plot shows the original and transformed grids, the i and j basis vectors, and a sample shape, with the determinant, area scale, orientation reversal, and singular matrices called out. For projective transforms, lines break where points reach infinity (w near 0) and a notice explains why. Use the wheel to zoom, drag to pan, and double-click or press 0 to reset.
@@ -148,7 +231,7 @@ The "Exact results" setting shows exact results as fractions (the default) or as
 - **Save as .tex**: choose TEX as the file type in Ctrl+E or Export to write a complete document that needs only amsmath and compiles as is, holding the selected output. Input matrices first have their expressions converted to numbers in the current mode; if any cell cannot be evaluated, nothing is exported and the app moves to that cell.
 - **Format**: fractions use `\frac`; with "Exact results" set to repeating decimals, the period is written with `\overline`. Floating-point values use the display precision, with exponents as `\times 10^{n}`. Matrices over 20 rows or 10 columns are shortened with `\cdots`, `\vdots`, and `\ddots`, and the completion message warns when some entries are long enough to overflow the page width. The output is ASCII only and does not depend on the interface language.
 - **Reports as .tex**: choose TEX as the file type in "Export report" to write a complete report that compiles as is: a heading (operation, mode, sizes), the input matrices, every step, the result, and the warnings. Each step is its own paragraph (`\paragraph{Step k}` with the step, such as `R_1 \leftrightarrow R_2`, `R_2 \div 3`, or `R_3 \leftarrow R_3 - 2R_1`), so pages can break between steps. Step matrices are always written in full, without the 20 × 10 shortening; augmented matrices [A | I] and [A | b] get a vertical bar, and `\setcounter{MaxMatrixCols}{N}` is added when the widest matrix has more than 10 columns. Inputs and results of up to 256 cells are written in full too; larger ones are shortened as usual. Reports share the remembered file type with matrix exports.
-- **Wide matrices**: complete documents and reports of quadratic forms, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, and the new operations and exact modes of v0.8.0 estimate the width of each matrix from the longest entry of every column. One that is too wide for the page gets a smaller font size (`\small`, `\footnotesize`, then `\scriptsize`) with less space between the columns; only when that is not enough is it scaled to the line with `\resizebox`, and the document then also needs graphicx. Digits are never dropped. The exception is an approximate J of the Jordan form: instead of being scaled, it writes its approximate eigenvalues as $\tilde{\lambda}_i$ (row i of λ), with a sentence below that says so. The LaTeX of other operations is unchanged.
+- **Wide matrices**: complete documents and reports of quadratic forms, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, and the new operations and exact modes of v0.8.0 estimate the width of each matrix from the longest entry of every column. One that is too wide for the page gets a smaller font size (`\small`, `\footnotesize`, then `\scriptsize`) with less space between the columns; only when that is not enough is it scaled to the line with `\resizebox`, and the document then also needs graphicx. Digits are never dropped. The exception is an approximate J of the Jordan form: instead of being scaled, it writes its approximate eigenvalues as $\tilde{\lambda}_i$ (row i of λ), with a sentence below that says so. A matrix with a parameter is set in blocks of columns instead, and scaled only when a single column does not fit. The LaTeX of other operations is unchanged.
 - The "LaTeX matrix environment" setting chooses square brackets (`bmatrix`, the default) or parentheses (`pmatrix`).
 
 ## Expressions
@@ -167,7 +250,7 @@ An expression combines numbers, `+ - * / ^`, parentheses, constants, and functio
 - **Scientific notation**: `e` or `E` starts an exponent only when a digit (or a sign and a digit) follows: `2e3 = 2000`, `1.5e-3 = 0.0015`. `2e` is 2·e.
 - **Repeating decimals**: put the period in parentheses after the decimal point: `0.(3) = 1/3`, `0.1(6) = 1/6`, `2.(3) = 7/3`. Only digits go inside the parentheses, and a repeating decimal takes no exponent. Write `*` before a parenthesis that follows one: `0.(3)*(4)`.
 - **Constants and functions** (case-insensitive): constants `pi` (`π`), `e`, and `deg` (π/180). Functions `sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs`. Trigonometric functions use radians; `sin(30deg)` takes degrees. `log` is the base-10 logarithm and `ln` the natural logarithm.
-- **Exact mode** allows rational arithmetic only: `+ - * /`, integer powers, parentheses, `abs`, and integers, fractions, terminating decimals, scientific notation (exponent magnitude up to 5,000), and repeating decimals. Constants and other functions are rejected with a hint to use floating-point mode. A power needs an integer exponent, so `2^(1/2)` is an error. `0^0 = 1`. Numerators and denominators are limited to 16,384 bits, and a power is estimated before it is computed, so an oversized one fails at once.
+- **Exact mode** allows rational arithmetic only: `+ - * /`, integer powers, parentheses, `abs`, and integers, fractions, terminating decimals, scientific notation (exponent magnitude up to 5,000), and repeating decimals. Constants and other functions are rejected with a hint to use floating-point mode. A power needs an integer exponent, so `2^(1/2)` is an error. `0^0 = 1`. Numerators and denominators are limited to 16,384 bits, and a power is estimated before it is computed, so an oversized one fails at once. Exact mode also takes [one parameter](#matrices-with-one-parameter).
 - **Unicode aliases**: `π` for `pi`, `×` and `·` for `*`, `÷` for `/`, and `−` (U+2212) for `-`. Full-width characters and commas get a hint to use half-width characters and a period.
 - **Limits**: an expression has at most 1,000 characters and 64 levels of nesting. A plain number without operators keeps the v0.2.0 parser and limits, with bit-identical values. Settings such as tolerance, exponent, rows, columns, random range, and seed still take plain numbers only.
 
@@ -231,10 +314,12 @@ Ctrl+0 on a plot opens About & licenses and leaves the view as it is. The 3D pag
 .\matrixstudio-cli.exe least-squares --a A.csv --b b.csv --mode exact
 .\matrixstudio-cli.exe orth-diag --input A.csv --mode exact --steps --format latex --output orth-diag.tex
 .\matrixstudio-cli.exe ldlt --input A.csv --mode exact
+.\matrixstudio-cli.exe rank --input k.csv --mode exact --steps
+.\matrixstudio-cli.exe substitute --input k.csv --mode exact --scalar 1/2
 .\matrixstudio-cli.exe inverse --input large.csv --max-dim 4000 --yes --output inverse.csv --format csv
 ```
 
-`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files also take expressions and one parameter (see [Changes from v0.2.0](#changes-from-v020)).
+`--scalar` accepts an expression; quote it, as in `--scalar "2pi"` or `--scalar "-1/3"`. For an invalid expression, a line of `^` under the error marks the characters at fault. `--exact-format fraction|repeating` (default `fraction`) affects only exact-mode TXT and LaTeX output and TXT reports; CSV, TSV, and JSON always use fractions. Matrix input files also take expressions and one parameter (see [Changes from v0.8.0](#changes-from-v080)). In JSON, a result with a parameter also has the fields `Parameters` and `Cases`; see the [compatibility policy](docs/COMPATIBILITY.md) (in Traditional Chinese).
 
 `--format latex` writes a LaTeX snippet; for several outputs it writes them all in order, each named. `--latex-env bmatrix|pmatrix` (default `bmatrix`) chooses the matrix environment and `--latex-document` writes a complete document instead. Both are flags, not inferred from the file extension, and have no effect with other formats. `--report` or `--steps` with `--format latex` writes a complete report document (the same as the GUI's TEX report); `--steps` adds the calculation steps, as for TXT reports. `--latex-env` and `--exact-format repeating` apply. Reports cannot be CSV or TSV.
 
@@ -246,7 +331,16 @@ Subspace and basis operations take each column of A as one vector; for `span` an
 
 `min-poly`, `jordan`, and `power-formula` need exact mode; in floating point they are refused with exit code 4 before any file is read. Most results of the five new operations have several outputs, so use TXT, JSON, or LaTeX; a floating-point `matrix-exp`, and an exact one of a nilpotent matrix, is a single matrix and can be CSV or TSV too.
 
-Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage (or a large calculation that was not confirmed), 3 for I/O, 4 for calculation errors, and 130 for cancellation. An inconsistent system is a valid mathematical result.
+Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage (or a large calculation that was not confirmed), 3 for I/O, 4 when the calculation is not possible (including not supported and past a limit), and 130 for cancellation. An inconsistent system is a valid mathematical result.
+
+## Changes from v0.8.0
+
+- Workspaces that contain a parameter or use "Substitute a value" are saved as version 7, which v0.8.0 and earlier cannot open (they show "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.8.0 open in v0.9.0.
+- Importing a matrix from a CSV, TSV, JSON, or plain-text file also takes expressions, and in exact mode one parameter. Files that v0.8.0 could import give the same matrix. In a text file separated by white space, an expression cannot contain spaces: `k + 1` would be three cells. Write `k+1`, or use CSV, TSV, or JSON.
+- Importing CSV and TSV always removes the apostrophe that exporting puts in front of a cell; v0.8.0 did so for fractions only.
+- Results, steps, and reports without a parameter are unchanged, except that a wrong sign in LaTeX step headings is fixed; see the [changelog](CHANGELOG.md).
+
+From v1.0 on, file formats, output, and the command line follow the [compatibility policy](docs/COMPATIBILITY.md). For what comes next, see the [roadmap](docs/ROADMAP.md). Both are in Traditional Chinese.
 
 ## Changes from v0.7.0
 
@@ -281,14 +375,13 @@ Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4
 
 - Floating-point mode accepts fractions such as `1/3`. Exact mode also accepts scientific notation, and `1/2/3` is now 1/6 instead of an error. Every plain number v0.2.0 read keeps its value.
 - Fill takes a single value only; `1,5` is rejected. Paste and fill accept expressions. Space-separated text splits `2 pi` into two cells; copies from Excel or from this app (tab-separated) are not affected.
-- Importing a matrix from a CSV, TSV, JSON, or plain-text file also takes expressions, and in exact mode one parameter (such as `k+1`; since v0.9.0). In a text file separated by white space, an expression cannot contain spaces: `k + 1` would be three cells. Write `k+1`, or use CSV, TSV, or JSON.
-- An input polynomial has degree 4 at most. Results with a parameter can have a higher degree, but a result of degree above 4 cannot be sent back to A or B; it can be copied or exported.
+- Importing a matrix from a CSV, TSV, JSON, or plain-text file also takes expressions since v0.9.0; see [Changes from v0.8.0](#changes-from-v080).
 - Exporting an input matrix converts expressions to numbers in the current mode; plain numbers keep their text. If any cell cannot be evaluated, nothing is exported and the app moves to that cell.
 - A workspace that contains expressions is saved as version 2, which v0.2.0 cannot open. A workspace whose content v0.2.0 could calculate in its saved mode is still saved as version 1 and opens in both versions.
 
 ## Numerical limits
 
-- Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells (2,000 × 2,000 by default in the CLI, adjustable with `--max-dim`; see [CLI examples](#cli-examples)). Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 (32 × 32 for exact eigendecomposition, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, QR, orthogonalization, Cholesky, SVD, and orthogonal diagonalization) and 16,384 bits per numerator or denominator.
+- Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells (2,000 × 2,000 by default in the CLI, adjustable with `--max-dim`; see [CLI examples](#cli-examples)). Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 (32 × 32 for exact eigendecomposition, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, QR, orthogonalization, Cholesky, SVD, and orthogonal diagonalization; 8 × 8 with a parameter, 6 × 6 for quadratic forms) and 16,384 bits per numerator or denominator.
 - A cell holds at most 10,000 characters. An expression has at most 1,000 characters and 64 levels of nesting, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
 - Floating-point LU and eigendecomposition require square matrices; exact LU takes m × n matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
 - Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns the minimum-norm solution in both modes.
