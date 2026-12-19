@@ -677,9 +677,27 @@ type LatexFormat private () =
         indexed letter index
     static let rowName (row: int) = lineName "R" row
 
-    /// "R_3 \leftarrow R_3 - 2R_1", from the multiple as LaTeX. A negative multiple turns the minus into a plus.
+    /// −v for LaTeX v that starts with a minus: every term of a sum changes its sign, "-k^{2} + 1" to "k^{2} - 1". Signs
+    /// inside braces or parentheses belong to one term.
+    static let opposite (latex: string) =
+        let text = Text.StringBuilder()
+        let mutable depth = 0
+        for i in 1 .. latex.Length - 1 do
+            match latex[i] with
+            | '{' | '(' -> depth <- depth + 1
+            | '}' | ')' -> depth <- depth - 1
+            | _ -> ()
+            let isOperator = depth = 0 && latex[i - 1] = ' ' && i + 1 < latex.Length && latex[i + 1] = ' '
+            text.Append(match latex[i] with
+                        | '+' when isOperator -> '-'
+                        | '-' when isOperator -> '+'
+                        | c -> c) |> ignore
+        text.ToString()
+
+    /// "R_3 \leftarrow R_3 - 2R_1", from the multiple as LaTeX. A multiple with a minus in front turns the minus into a
+    /// plus, and changes all its signs.
     static let subtraction (target: string) (source: string) (value: string) =
-        let sign, magnitude = if value.StartsWith('-') then "+", value.Substring 1 else "-", value
+        let sign, magnitude = if value.StartsWith('-') then "+", opposite value else "-", value
         let multiple =
             if magnitude = "1" then ""
             elif magnitude.Contains(' ') then $"\\left({magnitude}\\right) "
