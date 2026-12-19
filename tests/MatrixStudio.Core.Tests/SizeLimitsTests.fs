@@ -18,6 +18,24 @@ type SizeLimitsTests() =
         finally folder.Delete true
     let joined separator count = String.Join((separator: string), Array.create count "1")
 
+    /// A "static let" in a type and a value of a module in the same file give two static initializers that wait for each
+    /// other. Entered from both sides by two threads at once, the first use of Core fails with InvalidOperationException
+    /// (v0.7.0 to v0.8.0: SizeLimits.Default and Limits.invariant). So a file has one kind or the other.
+    [<TestMethod>]
+    member _.NoFileHasTwoWaysIntoItsStaticValues() =
+        let flags = Reflection.BindingFlags.Static ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic ||| Reflection.BindingFlags.DeclaredOnly
+        let statics (t: Type) = t.GetFields flags |> Array.map _.Name
+        let types = typeof<SizeLimits>.Assembly.GetTypes()
+        Assert.IsNull(typeof<SizeLimits>.TypeInitializer)
+        // The types with a "static let" check it in a field init@<line>; the values of modules are in the class of the file.
+        let checkedTypes =
+            types |> Array.filter (fun t -> statics t |> Array.exists (fun name -> name.StartsWith "init@" && name <> "init@"))
+            |> Array.map _.Name |> Array.sort
+        CollectionAssert.AreEqual([| "LatexFormat"; "MatrixEngine"; "MatrixFiles" |], checkedTypes)
+        for file in [ "LatexFormat"; "Engine"; "MatrixFiles" ] do
+            let startup = types |> Array.find (fun t -> t.Name = "$" + file && t.FullName.StartsWith "<StartupCode$")
+            CollectionAssert.AreEqual([| "init@" |], statics startup, file)
+
     [<TestMethod>]
     member _.DefaultMessagesAreThoseOfV060() =
         let limits = SizeLimits.Default

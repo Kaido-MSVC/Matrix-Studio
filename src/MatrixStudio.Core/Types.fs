@@ -17,9 +17,10 @@ type SizeLimits(floatAxis: int, floatCells: int, subspaceAxis: int, fileBytes: i
     do
         if floatAxis < 1 || floatCells < 1 || subspaceAxis < 1 || fileBytes < 1L then
             raise (ArgumentOutOfRangeException(nameof floatAxis, "Size limits must be positive."))
-    static let standard = SizeLimits(2000, 1_000_000, 1000, 32L * 1024L * 1024L)
     /// 2,000 rows or columns, 1,000,000 cells, 1,000 per axis for subspaces and extend-basis, files of 32 MiB.
-    static member Default = standard
+    /// Made anew each time, not kept in a "static let": that would give this file two static initializers that wait for
+    /// each other (the type's and the file's, for Limits.invariant), and a first use from two threads could fail.
+    static member Default = SizeLimits(2000, 1_000_000, 1000, 32L * 1024L * 1024L)
     /// The most rows, and the most columns, of a floating-point matrix.
     member _.FloatAxis = floatAxis
     /// The most cells of a floating-point matrix.

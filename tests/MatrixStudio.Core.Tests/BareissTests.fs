@@ -128,7 +128,7 @@ type BareissTests() =
             agree operation a [||]
         agree "solve" a (Array.init 10 (fun r -> [| string r |]))
 
-    [<TestMethod>]
+    [<TestMethod; DoNotParallelize>]
     member _.LargestExactInverseIsFastAndCancellable() =
         let a = random (Random(99)) 64 64 true
         let watch = Stopwatch.StartNew()
@@ -140,7 +140,13 @@ type BareissTests() =
         // Cancellation keeps its strict bound: it is one token check away, not a share of the CPU.
         use cancel = new CancellationTokenSource()
         let request = CalculationRequest(Operation = "inverse", Mode = ArithmeticMode.Exact, A = a)
-        let work = Tasks.Task.Run(fun () -> MatrixEngine.Calculate(request, cancel.Token) |> ignore)
+        // On a thread of its own, and only once it runs: in a busy thread pool the wait for a free thread was measured too
+        // (579 ms once).
+        use started = new ManualResetEventSlim()
+        let work =
+            Tasks.Task.Factory.StartNew((fun () -> started.Set(); MatrixEngine.Calculate(request, cancel.Token) |> ignore),
+                                        CancellationToken.None, Tasks.TaskCreationOptions.LongRunning, Tasks.TaskScheduler.Default)
+        started.Wait()
         Thread.Sleep 30
         let stopped = Stopwatch.StartNew()
         cancel.Cancel()
