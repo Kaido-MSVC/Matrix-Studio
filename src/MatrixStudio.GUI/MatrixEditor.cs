@@ -144,6 +144,10 @@ internal sealed class MatrixEditor : StackPanel
         fillApply.VerticalAlignment = VerticalAlignment.Bottom;
         fillTools.Children.Add(fillApply);
         var fillTool = StudioVisuals.Tool(T("Fill", "填滿", "埋める"), Symbol.Edit, $"{mark}-fill-menu");
+        // An AppBarButton does not take the focus from the pointer, and its flyout inherits that: without this, nothing can
+        // be typed in the box when the flyout was opened with the mouse.
+        fillTool.AllowFocusOnInteraction = true;
+        fillFlyout.Opened += (_, _) => fill.SelectAll();   // typing replaces the value
         fillTool.Flyout = fillFlyout;
         tools.PrimaryCommands.Add(fillTool);
         Children.Add(tools);

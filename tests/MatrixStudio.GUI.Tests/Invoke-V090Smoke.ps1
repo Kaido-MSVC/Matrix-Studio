@@ -2,8 +2,8 @@
 param(
     [Parameter(Mandatory)][long]$Hwnd,
     [Parameter(Mandatory)][string]$EvidenceDirectory,
-    # Only these parts: operations, notices, export, slow, workspace, languages, theme.
-    [string[]]$Parts = @('operations', 'notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
+    # Only these parts: fill, operations, notices, export, slow, workspace, languages, theme.
+    [string[]]$Parts = @('fill', 'operations','notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
     # Workspaces saved by released versions, named "v0.8.0-….matrixstudio": opened, calculated, and their bytes compared.
     [string]$ReleasedWorkspaces
 )
@@ -47,6 +47,30 @@ function Show-Element([string]$Selector) {
     Start-Sleep -Milliseconds 500
 }
 $circulant = 'k,1,1;1,k,1;1,1,k'
+function Click-Element([string]$Selector) {
+    & winapp ui click $Selector -w $Hwnd 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        $script:Retries++
+        Restore-Foreground
+        Invoke-Ui @('click', $Selector) | Out-Null
+    }
+    Start-Sleep -Milliseconds 700
+}
+# Fills a matrix as a person does: the mouse opens the flyout, real keys type the value, the mouse presses Fill. Not
+# with invoke and set-value: they work even when the box cannot take the keyboard focus (the fault up to v0.8.0).
+function Fill-Matrix([string]$Value, [bool]$ClickBox, [string]$Mark = 'A') {
+    Click-Element "$Mark-1-1"
+    Click-Element "$Mark-fill-menu"
+    if ($ClickBox) {
+        Click-Element "$Mark-fill-value"
+        Send ctrl+a
+    }
+    Invoke-Ui @('send-keys', $Value, '--verbatim', '--via', 'send-input') | Out-Null
+    Start-Sleep -Milliseconds 400
+    Expect-Exact "$Mark-fill-value" $Value
+    Click-Element "$Mark-fill"
+    foreach ($cell in '1-1', '1-2', '2-1', '2-2') { Expect-Exact "$Mark-$cell" $Value }
+}
 
 Step 'language-english'
 Set-Language 'English'
@@ -54,6 +78,28 @@ Select-Option exact-display 'Fractions'
 Send ctrl+1
 Set-Mode exact
 Set-Check show-steps $true
+
+if ('fill' -in $Parts) {
+    Step 'fill, floating point'
+    Set-Mode float
+    Resize-Matrix A 2 2
+    Fill-Matrix '3' $true
+    Fill-Matrix '-2' $true
+    Fill-Matrix '1/2' $true
+    Fill-Matrix '2pi' $true
+    Step 'fill, exact'
+    Set-Mode exact
+    Fill-Matrix '1/2' $true
+    Fill-Matrix 'k+1' $true
+    Expect-Like operation-hint '*Parameter: k'
+    Shot '00-fill'
+    Step 'fill, typing as soon as the flyout is open'
+    Fill-Matrix '7' $false
+    Fill-Matrix '2k' $false
+    Step 'fill, matrix B'
+    Resize-Matrix B 2 2
+    Fill-Matrix 'k+1' $true B
+}
 
 if ('operations' -in $Parts) {
     Step 'determinant'
