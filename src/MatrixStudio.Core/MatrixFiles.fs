@@ -41,8 +41,8 @@ type MatrixFiles private () =
             let unquoted =
                 if text.Length >= 2 && text[0] = '"' && text[text.Length-1] = '"' then text.Substring(1, text.Length-2)
                 else text
-            if unquoted.StartsWith("'") && unquoted.Contains('/') && numeric.IsMatch(unquoted.Substring(1)) then unquoted.Substring(1)
-            else unquoted)
+            // The leading ' that Format adds, before fractions and (v0.9.0) any other cell, as in clipboardField.
+            if unquoted.StartsWith("'") then unquoted.Substring(1) else unquoted)
 
     /// Splits delimited text into rows with the v0.2.0 rules: the first non-blank line picks Tab, comma or
     /// white space, blank lines are skipped, and the limits on rows, columns and cells apply. Prescan.text counts

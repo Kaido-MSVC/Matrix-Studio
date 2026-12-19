@@ -195,10 +195,13 @@ type ParametricTests() =
         Assert.Contains("1,000", message (String.replicate 600 "k+" + "k") "csv")
         Assert.Contains("64", message (String.replicate 70 "(" + "k" + String.replicate 70 ")") "csv")
         // Export, then import: the same cells and the same result.
-        let result = exact "multiply" "(1/2)k k;k^2-1 3" "1 k;k 1/3" "1"
-        for format in [ "txt"; "json" ] do
+        // CSV and TSV put a ' before everything but plain decimals.
+        let result = exact "multiply" "(1/2)k -k;k^2-1 3" "-1 k;k 1/3" "1"
+        for format in [ "csv"; "tsv"; "txt"; "json" ] do
             let back = load (MatrixFiles.Format(result.Outputs[0].Cells, format)) format
             Assert.AreEqual(cells result, back |> Array.map (String.concat " ") |> String.concat ";", format)
+        CollectionAssert.AreEqual([| "2pi"; "-5"; "1/2" |], (load "\"'2pi\",'-5,\"'1/2\"" "csv")[0])
+        Assert.AreEqual("Row 1, column 2: Unexpected character ''' at character 1.", message "1,''2" "csv")
         // An editor in floating point refuses the parameter at once.
         CollectionAssert.AreEqual([| "1"; "k" |], (MatrixFiles.ParseCells("1\tk", ArithmeticMode.Exact))[0])
         let pasted = refused (fun () -> MatrixFiles.ParseCells("1\tk", ArithmeticMode.Float) |> ignore)
