@@ -393,7 +393,15 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                     Minimum = minValue, Maximum = maxValue, Seed = seed, ShowSteps = has "--steps",
                     IntegerBasis = has "--integer-basis", MinorRow = minorRow, MinorColumn = minorColumn,
                     ExpandAlongColumn = alongColumn, ExpansionIndex = expansionIndex)
-            let result = MatrixEngine.Calculate(request, token)
+            let result =
+                // v0.9.0: only a calculation with a parameter that is not done after two seconds says so, once.
+                let notify _ =
+                    let seconds = MatrixEngine.EstimateParameterSeconds request
+                    if seconds.HasValue then
+                        let expected = if seconds.Value >= 3.0 then $" (estimated: about {Math.Round seconds.Value} s)" else ""
+                        eprintfn "Still calculating%s; Ctrl+C cancels." expected
+                use _ = new Timer(TimerCallback notify, null, 2000, Timeout.Infinite)
+                MatrixEngine.Calculate(request, token)
             // What fails for this result fails here, before the status is printed; the text itself is streamed below.
             let write: TextWriter -> unit =
                 if format = "latex" then
@@ -422,6 +430,8 @@ let runWith (supportsFloat: string -> bool) (operation: string) (options: Dictio
                         if format = "txt" && MatrixFiles.IsPolynomialOutput item then
                             writer.Write Environment.NewLine
                             writer.Write $"{item.Name} = {ExactFormat.Polynomial(display[0], false)}"
+                            // With a parameter also as a product (v0.9.0).
+                            if not (isNull item.Factors) then writer.Write(" = " + ExactFormat.Factored(item.Factors, false, repeating))
                         // A determinant with a parameter: the expanded polynomial, then the product (TXT only; v0.9.0).
                         if format = "txt" && not (isNull (ExactFormat.FactoredDeterminant item)) then
                             writer.Write Environment.NewLine

@@ -64,6 +64,18 @@ type MatrixEngine private () =
             || scalarNames.Contains output.Name
             || (not (isNull output.Name) && entryName.IsMatch output.Name))
 
+    /// About how many seconds an exact calculation with a parameter takes (v0.9.0): 0 when it takes no time worth telling,
+    /// null without a parameter and for a request Calculate refuses.
+    static member EstimateParameterSeconds(request: CalculationRequest) : Nullable<float> =
+        ArgumentNullException.ThrowIfNull request
+        if request.Mode <> ArithmeticMode.Exact || not (MatrixEngine.SupportsParameter request.Operation) then Nullable()
+        else
+            try
+                match ParameterOperations.find request (MatrixEngine.RequiresA request.Operation) (MatrixEngine.RequiresB request.Operation) with
+                | null -> Nullable()
+                | _ -> Nullable(ParameterOperations.estimateSeconds request)
+            with :? ArgumentException | :? ArithmeticException | :? InvalidOperationException -> Nullable()
+
     static member Calculate(request: CalculationRequest, cancellationToken: CancellationToken) =
         ArgumentNullException.ThrowIfNull request
         ArgumentNullException.ThrowIfNull request.Limits

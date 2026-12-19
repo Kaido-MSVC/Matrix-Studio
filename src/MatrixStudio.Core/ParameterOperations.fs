@@ -8,7 +8,7 @@ open System.Threading
 module internal ParameterOperations =
     /// The operations that take a parameter. substitute gives it a value, and always runs here.
     let operations = [| "add"; "subtract"; "multiply"; "scale"; "transpose"; "trace"; "power"; "substitute"; "determinant"; "rank"
-                        "solve"; "ref"; "gaussian"; "rref"; "gauss-jordan"; "inverse" |]
+                        "solve"; "ref"; "gaussian"; "rref"; "gauss-jordan"; "inverse"; "null-space"; "independence"; "char-poly" |]
     let private usesScalar operation =
         match operation with
         | "scale" | "divide" | "vector-scale" | "substitute" -> true
@@ -36,6 +36,23 @@ module internal ParameterOperations =
         if usesB then matrix "B" request.B
         if usesScalar request.Operation then look "Scalar" 0 0 request.Scalar
         found
+
+    /// About how many seconds a calculation with a parameter takes, from the size n and the degree d: measured for dense
+    /// 8 × 8 matrices of degree 4, and from 5 × 5 up it grows like n⁶d². 0 for the operations that take no time.
+    let estimateSeconds (request: CalculationRequest) =
+        let seconds =
+            match request.Operation with
+            | "inverse" -> 12.0
+            | "power" when request.Exponent < 0 -> 12.0
+            | "solve" | "ref" | "gaussian" | "rref" | "gauss-jordan" | "null-space" | "independence" -> 4.5
+            | _ -> 0.0
+        if seconds = 0.0 then 0.0
+        else
+            let degree =
+                Seq.append request.A (if request.Operation = "solve" then request.B else [||]) |> Seq.collect id
+                |> Seq.map (Expression.parseParametric >> Parametric.degreeOf) |> Seq.fold max 1
+            let size = max request.A.Length request.A[0].Length
+            seconds * Math.Pow(float size / float Parametric.maxAxis, 6.0) * Math.Pow(float degree / float Parametric.maxInputDegree, 2.0)
 
     /// Runs one of the operations above. parameter is what find returned; null only for substitute on plain numbers.
     let run (request: CalculationRequest) (parameter: string) (token: CancellationToken) =
@@ -106,6 +123,16 @@ module internal ParameterOperations =
         | "ref" | "gaussian" -> cases "ref" unchanged null
         | "rref" | "gauss-jordan" -> cases "rref" unchanged null
         | "solve" -> cases "solve" unchanged b.Value
+        | "null-space" | "independence" ->
+            let found = cases request.Operation unchanged null
+            if not request.IntegerBasis then found
+            else
+                // Clearing denominators would multiply by a polynomial that can be 0.
+                let warnings = Array.append found.Warnings [| "With a parameter, vectors are not scaled to integers." |]
+                CalculationResult(found.Outputs, found.Steps, found.Status, Nullable(), warnings, found.Parameters, found.Cases)
+        | "char-poly" ->
+            square ()
+            ParametricCharacteristic.run token parameter (numerators a)
         | "inverse" ->
             square ()
             cases "inverse" unchanged (Elimination.identity field (a.GetLength 0))

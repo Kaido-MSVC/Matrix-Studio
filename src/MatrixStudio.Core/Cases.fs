@@ -391,9 +391,27 @@ module internal CaseAnalysis =
                 let particular, basis = Elimination.solutions field m pivots columns (m.GetLength 1 - columns)
                 if basis.GetLength 1 = 0 then "unique", [ "solution", particular ]
                 else "infinite", [ "solution", particular; "null-space", basis ]
+        // The outputs have the names they have without a parameter.
+        | "null-space" ->
+            let basis = snd (Elimination.solutions field m pivots columns 0)
+            "", [ (if basis.GetLength 1 = 0 then "nullity", array2D [ [ field.Zero ] ] else "N(A)", basis) ]
+        | "independence" ->
+            let rank = array2D [ [ pivots |> Array.fold (fun sum _ -> field.Add sum field.One) field.Zero ] ]
+            if pivots.Length = columns then "independent", [ "rank", rank ]
+            else
+                let basis = snd (Elimination.solutions field m pivots columns 0)
+                "dependent", [ "rank", rank; "coefficients", basis[*,0..0] ]
         | _ ->   // inverse, and power with a negative exponent
             if pivots.Length < columns then "singular", []
             else "invertible", [ operation, Array2D.init columns columns (fun r c -> m[r,columns + c]) ]
+
+    /// The steps that read a null space or a dependence off the reduced form, as without a parameter.
+    let private recordReading operation (trace: Trace<'T>) (m: 'T[,]) pivots columns (items: (string * 'T[,]) list) =
+        match operation, items with
+        | "null-space", [ _, basis ] -> Spaces.readNullSpace trace "N(A)" "x" m pivots columns basis ignore
+        | "independence", [ _; _, coefficients ] -> Spaces.readIndependence trace m pivots columns coefficients
+        | "independence", _ -> Spaces.readIndependence trace m pivots columns null
+        | _ -> ()
 
     /// The list with f added, kept pairwise coprime by splitting.
     let private addCoprime token (basis: BigInteger[] list) (f: BigInteger[]) =
@@ -409,8 +427,8 @@ module internal CaseAnalysis =
                       if g.Length < e.Length then yield quotient e g ]
         if f.Length = 1 then split else split @ [ f ]
 
-    /// ref, rref, solve, inverse and power (a negative one: finish makes the power of the inverse) by cases. right is
-    /// what stands beside A: B, or the identity; null for the echelon forms.
+    /// ref, rref, solve, null-space, independence, inverse and power (a negative one: finish makes the power of the
+    /// inverse) by cases. right is what stands beside A: B, or the identity; null for the operations on A alone.
     ///
     /// The formulas in general are true at k₀ when A has the same rank there and they are defined there: every row of
     /// the matrix is a combination of their rows at k₀ too (by continuity), and as many rows as the rank span no more.
@@ -436,8 +454,10 @@ module internal CaseAnalysis =
         let r = pivots.Length
         let status, items = interpret operation field m pivots columns
         if status = "singular" then Limits.fail "The matrix is singular."
+        if showSteps then recordReading operation trace m pivots columns items
         let items = items |> List.map (fun (name, data) -> name, (if status = "invertible" then finish trace data else data) |> Array2D.map Parametric.checkedResult)
         steps.Add trace
+        let generalItems = items
         let general =
             outputs (fun f -> Parametric.isPolynomial f && Parametric.degreeOf f <= Parametric.maxInputDegree) (Parametric.text token parameter) items
         // Candidates: polynomials at whose roots something can change.
@@ -446,7 +466,10 @@ module internal CaseAnalysis =
         let conditions =
             if status = "inconsistent" then []
             else
-                [ for f in Seq.cast<RationalFunction> m do yield f.Denominator
+                // A dependence is not unique either: the one in general holds wherever it is defined and the rank is the same.
+                let shown = if operation = "independence" then items |> List.map snd else [ m ]
+                [ for data in shown do
+                      for f in Seq.cast<RationalFunction> data do yield f.Denominator
                   if not reduced then yield! [ for i in 0 .. r - 1 -> m[i,pivots[i]].Numerator ] ]
                 |> List.filter (fun p -> p.Length > 1) |> List.map Parametric.primitivePart |> List.distinct
         let candidates =
@@ -478,7 +501,8 @@ module internal CaseAnalysis =
             steps.Note(parameter, "candidates", text, 0, 0, $"{text} = 0: the result is calculated anew for each of these values")
         let statusAt rank whole =
             match operation with
-            | "ref" | "rref" -> ""
+            | "ref" | "rref" | "null-space" -> ""
+            | "independence" -> if rank = columns then "independent" else "dependent"
             | "solve" -> if whole > rank then "inconsistent" elif rank = columns then "unique" else "infinite"
             | _ -> if rank < columns then "singular" else "invertible"
         let warnings = ResizeArray<string>()
@@ -496,7 +520,13 @@ module internal CaseAnalysis =
             assertion (pivots.Length = rank) "the rank at a special value"
             let status, items = interpret operation field found pivots columns
             assertion (status = statusAt rank whole) "the status at a special value"
-            if not special && reduced && status <> "inconsistent" then
+            if special then recordReading operation trace found pivots columns items
+            elif operation = "independence" then
+                for coefficients in generalItems |> List.filter (fst >> (=) "coefficients") |> List.map snd do
+                    let c = coefficients |> Array2D.map (fun (f: RationalFunction) -> field.Divide (valueAt field ofRational x f.Numerator) (valueAt field ofRational x f.Denominator))
+                    let product = Elimination.product field (Trace(field, false, token)) false token data c
+                    assertion (product |> Seq.cast<'T> |> Seq.forall (fun v -> field.Score v = 0.0)) "the coefficients at a value that is not special"
+            elif reduced && status <> "inconsistent" then
                 let same (f: RationalFunction) (v: 'T) =
                     let top, bottom = valueAt field ofRational x f.Numerator, valueAt field ofRational x f.Denominator
                     field.Score (field.Subtract top (field.Multiply bottom v)) = 0.0
@@ -558,7 +588,8 @@ module internal CaseAnalysis =
                 | _ -> ()
         let warnings = Array.append steps.Warnings (warnings.ToArray())
         if values.Count = 0 && others.Count = 0 then
-            // As without a parameter: one output "result", and a status only for a system.
-            let general = if operation = "solve" then general else general |> Array.map (fun o -> ResultMatrix("result", o.Cells, o.Display, o.CanReuse))
-            CalculationResult(general, steps.Result, (if operation = "solve" then status else ""), Nullable(), warnings, [| parameter |])
+            // As without a parameter: the same names, "result" where there is only one, and no status for an inverse.
+            let named = operation = "solve" || operation = "null-space" || operation = "independence"
+            let general = if named then general else general |> Array.map (fun o -> ResultMatrix("result", o.Cells, o.Display, o.CanReuse))
+            CalculationResult(general, steps.Result, (if named then status else ""), Nullable(), warnings, [| parameter |])
         else assemble parameter steps warnings (status, general) (values.ToArray()) (others.ToArray())

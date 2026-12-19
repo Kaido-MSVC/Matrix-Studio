@@ -71,6 +71,38 @@ module internal Spaces =
         if x.GetLength 0 > axis || x.GetLength 1 > axis then
             Limits.fail $"Dimensions exceed bounds ({axis} per axis, {int64 axis * int64 axis} cells)."
 
+    let private oneBased (indices: int array) = Array.map ((+) 1) indices
+    let private reading name space = { StepDetail.Empty with Reading = name; Space = space }
+    let private freeColumns (pivots: int array) columns = [| 0 .. columns - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots))
+
+    /// How N(A) or N(Aᵀ) (variables x or y) is read off the RREF: one step per free variable set to 1, the others 0.
+    /// afterVector runs after the step of each vector, counted from 0. Only with steps shown.
+    let readNullSpace (trace: Trace<'T>) space variable (reduced: 'T[,]) (pivots: int array) columns (basis: 'T[,]) (afterVector: int -> unit) =
+        let read (message: string) (data: 'T[,]) (detail: StepDetail) = trace.RecordDetail(message, data, StepKind.ReadBasis, 0, 0, null, 0, detail)
+        let free = freeColumns pivots columns
+        if free.Length = 0 then
+            read $"No free variables: {space} = {{0}}" reduced { reading "zero-space" space with Pivots = oneBased pivots }
+        else
+            free |> Array.iteri (fun k f ->
+                let settings = free |> Array.map (fun g -> $"{variable}{g + 1} = {(if g = f then 1 else 0)}") |> String.concat ", "
+                let names = free |> Array.map (fun g -> $"{variable}{g + 1}") |> String.concat ", "
+                let plural = if free.Length = 1 then "Free variable" else "Free variables"
+                read $"{plural} {names}: {settings} gives {space} basis vector {k + 1}" (Array2D.init columns 1 (fun r _ -> basis[r,k]))
+                     { reading "free-variable" space with Pivots = oneBased pivots; Free = oneBased free; FreeIndex = f + 1 }
+                afterVector k)
+
+    /// How independence is read off the RREF; first is the first vector of the null space, null for independent columns.
+    let readIndependence (trace: Trace<'T>) (reduced: 'T[,]) (pivots: int array) columns (first: 'T[,]) =
+        let read (message: string) (data: 'T[,]) (detail: StepDetail) = trace.RecordDetail(message, data, StepKind.ReadBasis, 0, 0, null, 0, detail)
+        if isNull first then
+            read "Every column is a pivot column: the vectors are linearly independent" reduced
+                 { reading "independent" "coefficients" with Pivots = oneBased pivots }
+        else
+            let free = freeColumns pivots columns
+            let settings = free |> Array.map (fun g -> $"x{g + 1} = {(if g = free[0] then 1 else 0)}") |> String.concat ", "
+            read $"Column {free[0] + 1} is not a pivot column: {settings} gives the coefficients" first
+                 { reading "dependent" "coefficients" with Pivots = oneBased pivots; Free = oneBased free; FreeIndex = free[0] + 1 }
+
     let private calculate (limits: SizeLimits) (kit: Kit<'T>)(operation: string) (a: Lazy<'T[,]>) (b: Lazy<'T[,]>) =
         let field = kit.Field
         let trace = kit.Trace
@@ -91,8 +123,6 @@ module internal Spaces =
         // ---- The ReadBasis steps: how each output is read off the RREF (recorded only with steps shown). ----
         let read (message: string) (data: 'T[,]) split (detail: StepDetail) =
             if kit.ShowSteps then trace.RecordDetail(message, data, StepKind.ReadBasis, 0, 0, null, split, detail)
-        let reading name space = { StepDetail.Empty with Reading = name; Space = space }
-        let oneBased (indices: int array) = Array.map ((+) 1) indices
         let list (indices: int array) = indices |> Array.map string |> String.concat ", "
         let column (x: 'T[,]) j = Array.init (x.GetLength 0) (fun r -> x[r,j])
         /// With IntegerBasis, a step after a vector's reading with the factor that made it an integer vector (also
@@ -111,19 +141,8 @@ module internal Spaces =
         /// N(A) or N(Aᵀ) (variables x or y): one step per free variable set to 1, the others 0, then its scaling.
         let readNull space variable (reduced: 'T[,]) (pivots: int array) columns (basis: 'T[,]) (scaled: 'T[,]) =
             if kit.ShowSteps then
-                let free = [| 0 .. columns - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots))
-                if free.Length = 0 then
-                    read $"No free variables: {space} = {{0}}" reduced 0 { reading "zero-space" space with Pivots = oneBased pivots }
-                else
-                    free |> Array.iteri (fun k f ->
-                        let settings = free |> Array.map (fun g -> $"{variable}{g + 1} = {(if g = f then 1 else 0)}") |> String.concat ", "
-                        let names = free |> Array.map (fun g -> $"{variable}{g + 1}") |> String.concat ", "
-                        let plural = if free.Length = 1 then "Free variable" else "Free variables"
-                        let vector = column basis k
-                        read $"{plural} {names}: {settings} gives {space} basis vector {k + 1}"
-                             (Array2D.init columns 1 (fun r _ -> vector[r])) 0
-                             { reading "free-variable" space with Pivots = oneBased pivots; Free = oneBased free; FreeIndex = f + 1 }
-                        integerStep space (k + 1) vector (column scaled k) false)
+                readNullSpace trace space variable reduced pivots columns basis (fun k ->
+                    integerStep space (k + 1) (column basis k) (column scaled k) false)
         match operation with
         | "subspaces" ->
             let x = a.Value
@@ -188,8 +207,7 @@ module internal Spaces =
             // The rank in both cases, so an independent result still has one output (CSV and TSV write it).
             let rank = count "rank" pivots.Length
             if pivots.Length = k then
-                read "Every column is a pivot column: the vectors are linearly independent" reduced 0
-                     { reading "independent" "coefficients" with Pivots = oneBased pivots }
+                if kit.ShowSteps then readIndependence trace reduced pivots k null
                 result "independent" [| rank |]
             else
                 // The first null-space vector: the first non-pivot column as a combination of the pivot columns before it.
@@ -197,10 +215,7 @@ module internal Spaces =
                 let first = Array2D.init k 1 (fun r _ -> basis[r,0])
                 let scaled = kit.IntegerColumns first
                 if kit.ShowSteps then
-                    let free = [| 0 .. k - 1 |] |> Array.filter (fun c -> not (Array.contains c pivots))
-                    let settings = free |> Array.map (fun g -> $"x{g + 1} = {(if g = free[0] then 1 else 0)}") |> String.concat ", "
-                    read $"Column {free[0] + 1} is not a pivot column: {settings} gives the coefficients" first 0
-                         { reading "dependent" "coefficients" with Pivots = oneBased pivots; Free = oneBased free; FreeIndex = free[0] + 1 }
+                    readIndependence trace reduced pivots k first
                     integerStep "coefficients" 1 (column first 0) (column scaled 0) false
                 result "dependent" [| rank; output "coefficients" scaled |]
         | "basis" ->

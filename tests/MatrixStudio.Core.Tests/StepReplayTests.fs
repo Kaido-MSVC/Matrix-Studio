@@ -143,7 +143,8 @@ type StepReplayTests() =
             let rows, columns = rnd.Next(2, 5), rnd.Next(2, 5)
             for operation, a, b in [ "rank", matrix rows columns, null; "determinant", matrix rows rows, null; "rank", irrational (), null
                                      "rref", matrix rows columns, null; "ref", matrix rows columns, null; "solve", matrix rows columns, matrix rows 1
-                                     "solve", irrational (), matrix 3 1; "inverse", irrational (), null ] do
+                                     "solve", irrational (), matrix 3 1; "inverse", irrational (), null
+                                     "null-space", matrix rows columns, null; "independence", matrix rows columns, null ] do
                 let steps = run operation a b
                 exact <- exact + replay exactField parseExact sameExact isRational steps
                 radical <- radical + replay floatField parseFloat sameFloat (fun text -> isReal text && not (text.Contains 'k')) steps

@@ -77,11 +77,33 @@ type ExactFormat private () =
             | true, value -> value = 0.0
             | _ -> cell.Length > 0 && cell |> Seq.forall (fun c -> c = '0' || c = '-' || c = '+')
         let minus = if unicode then "−" else "-"
+        // v0.9.0: a coefficient with a parameter (e is never one, so "1e-5" is a number).
+        let hasParameter (cell: string) = cell |> Seq.exists (fun c -> c >= 'a' && c <= 'z' && c <> 'e')
+        /// The opposite of every term of a polynomial in the parameter written without its first minus. Its parentheses
+        /// hold a fraction only.
+        let opposite (text: string) = text |> String.map (fun c -> match c with '+' -> '-' | '-' -> '+' | c -> c)
+        let styled (text: string) =
+            if not unicode then text
+            else
+                Text.RegularExpressions.Regex.Replace(text, @"\^([0-9]+)", fun m -> superscript (int m.Groups[1].Value)).Replace("-", "−")
         let d = coefficients.Length - 1
         let terms =
             [ for i in 0 .. d do
                 let cell = coefficients[i].Trim()
-                if not (zero cell) then
+                if hasParameter cell then
+                    // "- (k+1)λ", "+ 2kλ", and the last one term by term: "+ k^2 - 1".
+                    let power = d - i
+                    let negative = cell.StartsWith '-'
+                    let magnitude = if negative then cell.Substring 1 else cell
+                    let single = magnitude.IndexOfAny([| '+'; '-' |]) < 0
+                    if power = 0 then
+                        yield negative, styled (Text.RegularExpressions.Regex.Replace(magnitude, "[+-]", " $0 "))
+                    else
+                        let variable =
+                            if power = 1 then "λ" elif unicode then "λ" + superscript power else $"λ^{power}"
+                        let body = if single then magnitude elif negative then "(" + opposite magnitude + ")" else "(" + magnitude + ")"
+                        yield negative, styled body + variable
+                elif not (zero cell) then
                     let power = d - i
                     let negative = cell.StartsWith '-'
                     let magnitude = if negative || cell.StartsWith '+' then cell.Substring 1 else cell

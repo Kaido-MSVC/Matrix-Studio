@@ -227,6 +227,11 @@ public sealed class CliTests
             var solve = await Run("solve", "--a", a, "--b", b, "--mode", "exact");
             Assert.AreEqual("depends-on-parameter\nparameter k\n\nk ≠ 1, k ≠ -1: unique\nsolution\n1/(k+1)\n1/(k+1)\n\nk = 1: infinite\nsolution\n1\n0\nnull-space\n-1\n1\n\nk = -1: inconsistent",
                 solve.Output.Trim().ReplaceLineEndings("\n"), solve.Error);
+            var independence = await Run("independence", "--input", a, "--mode", "exact");
+            Assert.AreEqual("depends-on-parameter\nparameter k\n\nk ≠ 1, k ≠ -1: independent\nrank\n2\n\nk = 1: dependent\nrank\n1\ncoefficients\n-1\n1\n\nk = -1: dependent\nrank\n1\ncoefficients\n1\n1",
+                independence.Output.Trim().ReplaceLineEndings("\n"), independence.Error);
+            var characteristic = await Run("char-poly", "--input", a, "--mode", "exact");
+            Assert.AreEqual("1 -2k k^2-1\np(λ) = λ^2 - 2kλ + k^2 - 1 = (λ - k - 1)(λ - k + 1)", characteristic.Output.Trim().ReplaceLineEndings("\n"), characteristic.Error);
             var power = await Run("power", "--input", a, "--mode", "exact", "--exponent", "-1", "--format", "latex");
             StringAssert.Contains(power.Output, "\\frac{k}{(k - 1)(k + 1)}");
             var determinant = await Run("determinant", "--input", a, "--mode", "exact");

@@ -397,12 +397,24 @@ type LatexFormat private () =
         let terms =
             [ for i in 0 .. d do
                 let cell = if isNull cells[i] then raise (notANumber ()) else cells[i].Trim()
-                if not (isZeroCell cell) then
+                let variable = match d - i with 0 -> "" | 1 -> letter | k -> $"{letter}^{{{k}}}"
+                match Expression.tryResult cell with
+                // v0.9.0: a coefficient with a parameter, "- (k + 1)\lambda"; the last one term by term.
+                | Some (name, value) when Parametric.isPolynomial value ->
+                    let negative = value.Numerator[0].Numerator.Sign < 0
+                    let single = (value.Numerator |> Array.filter (fun c -> not c.IsZero)).Length = 1
+                    if i = d then
+                        let text = LatexFormat.Cell(cell, false)
+                        yield negative, (if negative then text.Substring 1 else text)
+                    else
+                        let body = LatexFormat.Cell(Parametric.polynomialText name (if negative then (Parametric.negate value).Numerator else value.Numerator), false)
+                        yield negative, (if single then body elif body.Contains "\\frac" then $"\\left({body}\\right)" else $"({body})") + variable
+                | _ when isZeroCell cell -> ()
+                | _ ->
                     let power = d - i
                     let negative = cell.StartsWith('-')
                     let magnitude = LatexFormat.Cell((if negative || cell.StartsWith('+') then cell.Substring 1 else cell), repeating)
                     if magnitude.StartsWith('-') then raise (notANumber ())
-                    let variable = match power with 0 -> "" | 1 -> letter | k -> $"{letter}^{{{k}}}"
                     let coefficient =
                         if power = 0 then magnitude
                         elif magnitude = "1" then ""
@@ -477,7 +489,7 @@ type LatexFormat private () =
         | _ -> raise (ArgumentException("Unknown kind of case."))
 
     /// The statuses of a case, as they are written in running text.
-    static let caseStatuses = set [ "invertible"; "singular"; "unique"; "infinite"; "inconsistent" ]
+    static let caseStatuses = set [ "invertible"; "singular"; "unique"; "infinite"; "inconsistent"; "independent"; "dependent" ]
     static let caseStatus (item: ParameterCase) =
         if item.Status = "" || caseStatuses.Contains item.Status then item.Status else raise (ArgumentException("Unknown status."))
 
@@ -596,7 +608,14 @@ type LatexFormat private () =
         if isPolynomialOutput output.Name && not (isNull output.Display) && output.Display.Length = 1 && not (isNull output.Display[0]) then
             let label, commentLabel = name output.Name
             let degree = output.Display[0].Length - 1
-            [ "% " + commentLabel + $"degree {degree}"; $"{label.Value} = {polynomialLatex output.Display[0] o.RepeatingDecimals}" ]
+            let expanded = polynomialLatex output.Display[0] o.RepeatingDecimals
+            let body =
+                // v0.9.0: p(λ) with a parameter also as a product, the only p(λ) with factors.
+                if output.Name = "p(λ)" && not (isNull output.Factors) then
+                    let product = factorsLatex output.Factors o.RepeatingDecimals |> String.concat ""
+                    $"\\begin{{aligned}}\n{label.Value} & = {expanded} \\\\\n & = {product}\n\\end{{aligned}}"
+                else $"{label.Value} = {expanded}"
+            [ "% " + commentLabel + $"degree {degree}"; body ]
         elif output.Name = "inertia" && not (isNull output.Display) && output.Display.Length = 1 && not (isNull output.Display[0]) then
             let label, _ = name output.Name
             let counts = output.Display[0] |> Array.map (fun cell -> LatexFormat.Cell(cell, false)) |> String.concat ", "
@@ -1493,7 +1512,7 @@ type LatexFormat private () =
                 let what =
                     match step.Space with
                     | "" -> $": the rank is {step.Count}"
-                    | "unique" | "infinite" -> $": {step.Space}, the rank of A is {step.Count}"
+                    | "unique" | "infinite" | "independent" | "dependent" -> $": {step.Space}, the rank of A is {step.Count}"
                     | "inconsistent" | "singular" -> ": " + step.Space
                     | _ -> unknown ()
                 [ Formula (productLatex step.Value + " = 0"); Words what ]

@@ -337,8 +337,10 @@ type CasesTests() =
                 rest |> Array.forall (isNull' field)
             shape && Array.forall combination a
         let mutable problems, special, irrational, points, rootCases, sameRank, silent, missed = 0, 0, 0, 0, 0, 0, 0, 0
-        for round in 1 .. 2400 do
-            let operation = [| "solve"; "rref"; "inverse"; "ref"; "solve"; "rref" |][round % 6]
+        let counts = Collections.Generic.Dictionary<string, int>()
+        for round in 1 .. 3600 do
+            let operation = [| "solve"; "rref"; "inverse"; "ref"; "solve"; "rref"; "null-space"; "independence"; "null-space" |][round % 9]
+            counts[operation] <- 1 + (match counts.TryGetValue operation with | true, n -> n | _ -> 0)
             let rows = rnd.Next(1, 4)
             let columns = if operation = "inverse" then rows else rnd.Next(1, 5)
             let a = if round % 3 = 0 then planted rnd rows columns else textbook rnd rows columns
@@ -368,6 +370,7 @@ type CasesTests() =
                 let expectedStatus rank rankWhole =
                     match operation with
                     | "solve" -> if rankWhole > rank then "inconsistent" elif rank = columns then "unique" else "infinite"
+                    | "independence" -> if rank = columns then "independent" else "dependent"
                     | "inverse" -> if rank < columns then "singular" else (if cases.Length = 0 then "" else "invertible")
                     | _ -> ""
                 Assert.AreEqual(expectedStatus dA.Length dW.Length, statusOf None, shown)
@@ -375,6 +378,22 @@ type CasesTests() =
                 let right (field: Field<'T>) rank rankWhole (a: 'T[][]) (b: 'T[][]) (found: (string * 'T[][]) list) =
                     match operation, found with
                     | ("rref" | "ref"), [ _, m ] -> isEchelon field (operation = "rref") a m rank
+                    | "null-space", [ "nullity", m ] -> rank = columns && isNull' field (m[0].[0])
+                    | "null-space", [ "N(A)", n ] ->
+                        // The convention: the columns that are no combination of those before them are the pivot columns; each
+                        // vector has 1 at its free variable and 0 at the others.
+                        let rankOfFirst c = if c = 0 then 0 else numericRankOf field (a |> Array.map (Array.truncate c))
+                        let free = [| for c in 0 .. columns - 1 do if rankOfFirst (c + 1) = rankOfFirst c then c |]
+                        n[0].Length = columns - rank && free.Length = columns - rank
+                        && times field a n |> Array.forall (Array.forall (isNull' field))
+                        && same field (free |> Array.map (fun c -> n[c])) (Array.init free.Length (fun i -> Array.init free.Length (fun j -> if i = j then field.One else field.Zero)))
+                    | "independence", (("rank", r) :: rest) ->
+                        equal field (r[0].[0]) (Seq.replicate rank field.One |> Seq.fold field.Add field.Zero)
+                        && (match rest with
+                            | [] -> rank = columns
+                            | [ "coefficients", c ] ->
+                                rank < columns && c |> Array.exists (fun row -> not (isNull' field row[0])) && times field a c |> Array.forall (Array.forall (isNull' field))
+                            | _ -> false)
                     | "inverse", [] -> rank < columns
                     | "inverse", [ _, m ] -> same field (times field a m) b
                     | "solve", [] -> rankWhole > rank
@@ -450,8 +469,91 @@ type CasesTests() =
                         Assert.AreEqual(expectedStatus rank rankWhole, item.Status, shown)
                         if item.Outputs.Length > 0 then Assert.AreEqual(string rank, item.Outputs[0].Cells[0][0], shown)
                         Assert.AreNotEqual(0, item.Approximate.Length)
+        Console.WriteLine("problems of each operation: " + (counts |> Seq.map (fun p -> $"{p.Key} {p.Value}") |> String.concat ", "))
         Console.WriteLine $"{problems} problems, {points} rational values put in, {special} special rational values ({sameRank} with the same rank, {silent} where the formulas in general are defined but wrong, {missed} that A alone does not show), {irrational} special irrational values, {rootCases} polynomials of degree 3 or more"
         for count in [ sameRank; silent; missed; irrational; rootCases ] do Assert.IsGreaterThan(20, count)
+
+    /// p(λ) against det(λ₀I − A) by the elimination for numbers, and its factors against matrices built from known ones.
+    [<TestMethod>]
+    member _.CharacteristicPolynomials() =
+        let rnd = Random 20261221
+        let number (n: int) = Rational.Create(BigInteger n, 1I)
+        let value x (p: Rational[]) = at x p
+        let mutable points = 0
+        for round in 1 .. 600 do
+            let n = rnd.Next(1, 6)
+            let a = if round % 2 = 0 then planted rnd n n else textbook rnd n n
+            let p = ParametricCharacteristic.coefficients token (array2D a)
+            Assert.AreEqual(n + 1, p.Length)
+            for x in [ number 0; number 1; number -3; number 7; Rational.Create(5I, 3I); Rational.Create(-7I, 2I) ] do
+                let coefficients = p |> Array.map (value x)
+                for lambda in [ number 0; number 2; number -5; Rational.Create(4I, 3I) ] do
+                    let m = Array2D.init n n (fun i j -> Rational.Subtract((if i = j then lambda else Rational.Zero), value x (a[i].[j])))
+                    let cells = Array.init n (fun i -> Array.init n (fun j -> string m[i,j]))
+                    let determinant = MatrixEngine.Calculate(CalculationRequest(Operation = "determinant", Mode = ArithmeticMode.Exact, A = cells)).Outputs[0].Cells[0][0]
+                    Assert.AreEqual(determinant, string (value lambda coefficients))
+                    points <- points + 1
+        // Block diagonal companion matrices of known factors, mixed by row and column operations that keep p(λ).
+        let coefficient degree = Array.init (degree + 1) (fun _ -> Rational.Create(BigInteger(rnd.Next(-4, 5)), BigInteger(if rnd.Next 4 = 0 then 2 else 1))) |> fun p -> Poly.add p [| Rational.Zero |]
+        let one = [| Rational.One |]
+        let isSquare (d: Rational[]) =
+            // A polynomial that is a square is one at every integer.
+            [ 1000003 .. 1000012 ] |> List.forall (fun x ->
+                let v = at (number x) d
+                let root (n: BigInteger) = n.Sign >= 0 && (let r = Poly.isqrt n in r * r = n)
+                root v.Numerator && root v.Denominator)
+        let mutable linear, quadratic, cubic = 0, 0, 0
+        for round in 1 .. 300 do
+            let factors =
+                [ for _ in 1 .. rnd.Next(1, 4) do
+                    match rnd.Next 5 with
+                    | 0 | 1 -> yield [| one; coefficient (rnd.Next 3) |]
+                    | 4 -> yield [| one; [| Rational.Zero |]; [| Rational.Zero |]; polynomial [ 1; rnd.Next(-3, 4) ] |]   // λ³ + k + c
+                    | _ ->
+                        let b, c = coefficient (rnd.Next 2), coefficient (rnd.Next 3)
+                        let d = Poly.add (Parametric.multiplyPolynomials b b) (Poly.scale (number -4) c)
+                        if not (isSquare d) then yield [| one; b; c |] ]
+            let factors = if round % 10 = 0 then [| one; [| Rational.Zero |]; polynomial [ -1; 0 ] |] :: factors else factors   // λ² − k
+            let factors = if rnd.Next 4 = 0 && not factors.IsEmpty then factors.Head :: factors else factors
+            let n = factors |> List.sumBy (fun f -> f.Length - 1)
+            if n >= 1 && n <= 8 then
+                let a = Array2D.create n n [| Rational.Zero |]
+                let mutable start = 0
+                for f in factors do
+                    let d = f.Length - 1
+                    for i in 0 .. d - 1 do
+                        a[start + i, start + d - 1] <- Poly.scale (number -1) f[d - i]
+                        if i > 0 then a[start + i, start + i - 1] <- one
+                    start <- start + d
+                for _ in 1 .. n do
+                    let i, j, c = rnd.Next n, rnd.Next n, number (rnd.Next(-2, 3))
+                    if i <> j then
+                        for t in 0 .. n - 1 do a[i,t] <- Poly.add a[i,t] (Poly.scale c a[j,t])
+                        for t in 0 .. n - 1 do a[t,j] <- Poly.add a[t,j] (Poly.scale (Rational.Subtract(Rational.Zero, c)) a[t,i])
+                let text (f: Rational[][]) = f |> Array.map (Parametric.polynomialText "k") |> String.concat " "
+                let p = ParametricCharacteristic.coefficients token a
+                Assert.AreEqual(text (factors |> List.reduce ParametricCharacteristic.multiply), text p)
+                let found = ParametricCharacteristic.factors token a p |> List.map (fun (f, m) -> text f, m)
+                for f, group in factors |> List.groupBy text do
+                    match group.Head.Length with
+                    | 2 | 3 ->
+                        Assert.IsTrue(List.contains (f, group.Length) found, $"{f} in {found}")
+                        if group.Head.Length = 2 then linear <- linear + 1 else quadratic <- quadratic + 1
+                    | _ ->   // cubic factors of the same multiplicity may stay together
+                        Assert.IsTrue(found |> List.exists (fun (g, m) -> m = group.Length && g.Split(' ').Length >= 4), f)
+                        cubic <- cubic + 1
+        Console.WriteLine $"{points} values of p, {linear} linear, {quadratic} quadratic and {cubic} cubic factors found"
+        for expected, a in
+            [ "λ^2 - (k+1)λ + k = (λ - 1)(λ - k)", "0 k;-1 k+1"
+              "λ^2 - kλ - 1", "k 1;1 0"
+              "λ^3 - 3kλ^2 + (3k^2-3)λ - k^3 + 3k - 2 = (λ - k - 2)(λ - k + 1)^2", "k 1 1;1 k 1;1 1 k"
+              "λ^2 - k", "0 k;1 0"
+              "λ - k", "k" ] do
+            let output = (run "char-poly" a).Outputs[0]
+            let shown = ExactFormat.Polynomial(output.Cells[0], false) + (if isNull output.Factors then "" else " = " + ExactFormat.Factored(output.Factors, false, false))
+            Assert.AreEqual(expected, shown)
+        Assert.AreEqual("λ² − (k+1)λ + k² − 1", ExactFormat.Polynomial([| "1"; "-k-1"; "k^2-1" |], true))
+        Assert.AreEqual("-(1/2)kλ^2 + ((1/2)k-1)λ - (1/3)k^2 + 1/2", ExactFormat.Polynomial([| "-(1/2)k"; "(1/2)k-1"; "-(1/3)k^2+1/2" |], false))
 
     [<TestMethod>]
     member _.FormulaCases() =
@@ -474,6 +576,16 @@ type CasesTests() =
               "k ≠ 0:  ref=k 1;0 1 | k = 0:  ref=0 1;0 0", run "ref" "k 1;k 2"
               "k ≠ 0: invertible inverse=1/k 0;0 1 | k = 0: singular", run "inverse" "k 0;0 1"
               "result=1 -k;0 1", run "inverse" "1 k;0 1"
+              // Columns that are the vectors of a textbook problem: for which k are they independent?
+              "k ≠ 1, k ≠ -2: independent rank=3 | k = 1: dependent rank=1 coefficients=-1;1;0 | k = -2: dependent rank=2 coefficients=1;1;1",
+              run "independence" "k 1 1;1 k 1;1 1 k"
+              "independent rank=2", run "independence" "1 k;0 1"
+              // Other pivot columns at 0, but the dependence −v₂ + v₃ = 0 still holds.
+              "dependent rank=2 coefficients=0;-1;1;0", run "independence" "k 0 0 1;0 1 1 0"
+              "k ≠ 1, k ≠ -1:  N(A)=-1/(k+1);-1/(k+1);1 | k = 1:  N(A)=-1 -1;1 0;0 1 | k = -1:  N(A)=1;1;0", run "null-space" "1 k 1;k 1 1"
+              "k ≠ 0:  nullity=0 | k = 0:  N(A)=1;0", run "null-space" "k 0;0 1"
+              "N(A)=-k;1", run "null-space" "1 k"
+              "nullity=0", run "null-space" "1 k;0 1"
               "k ≠ √2, k ≠ -√2: unique solution=0;0 | k = √2: infinite solution=0;0 null-space=-√2/2;1 | k = -√2: infinite solution=0;0 null-space=√2/2;1",
               solve "k 1;2 k" "0;0" ] do
             Assert.AreEqual(expected, text result)
@@ -489,13 +601,31 @@ type CasesTests() =
         // Reports of all of them.
         let options = LatexOptions()
         for operation, a, b in [ "solve", "k 1 1;1 k 1;1 1 k", "1;k;k^2"; "solve", "k 1 0;0 k 1;1 3 k", "1;0;0"; "solve", "k 1 0;0 k 1;1 3 k", "0;0;0"; "rref", "k 1 0 1;0 k 1 0;1 3 k 2", "0"
-                                 "ref", "k 1;1 k", "0"; "inverse", "k 1;-1 k", "0"; "power", "k 1 0;0 k 1;1 3 k", "0"; "solve", "1 1;1 1", "1;k" ] do
+                                 "null-space", "k 1 0;0 k 1;1 3 k", "0"; "null-space", "1 k 1;k 1 1", "0"; "independence", "k 1 0;0 k 1;1 3 k", "0"
+                                 "independence", "k 1 1;1 k 1;1 1 k", "0"; "char-poly", "k 1 1;1 k 1;1 1 k", "0"; "ref", "k 1;1 k", "0"; "inverse", "k 1;-1 k", "0"; "power", "k 1 0;0 k 1;1 3 k", "0"; "solve", "1 1;1 1", "1;k" ] do
             let request = CalculationRequest(Operation = operation, Mode = ArithmeticMode.Exact, A = parse a, B = parse b, Exponent = -1, ShowSteps = true)
             let result = MatrixEngine.Calculate request
             for latex in [ LatexFormat.Report(request, result, options, token); LatexFormat.Document(result, operation, ArithmeticMode.Exact, options) ] do
                 Assert.Contains("\\end{document}", latex)
                 if not (isNull result.Cases) then Assert.Contains("\\paragraph{Case 1}", latex)
             Assert.DoesNotContain("≠", LatexFormat.Result(result, operation, ArithmeticMode.Exact, options))
+            // The cases of a document have the order of Cases: the one in general first.
+            if not (isNull result.Cases) then
+                Assert.AreEqual("general", result.Cases[0].Kind)
+                let latex = LatexFormat.Document(result, operation, ArithmeticMode.Exact, options)
+                let found = [ for m in Text.RegularExpressions.Regex.Matches(latex, @"\\paragraph\{Case (\d+)\} \{\\raggedright \\\((.*?)\\\)") -> int m.Groups[1].Value, m.Groups[2].Value ]
+                Assert.AreEqual(result.Cases.Length, found.Length)
+                for (number, condition), (i, item) in List.zip found (List.ofArray (Array.indexed result.Cases)) do
+                    Assert.AreEqual(i + 1, number)
+                    let expected =
+                        match item.Kind with
+                        | "general" -> "\\neq"
+                        | "value" -> "= " + LatexFormat.Cell(item.Value, false)
+                        | _ -> LatexFormat.Cell(item.Polynomial, false) + " = 0"
+                    Assert.Contains(expected, condition)
+        let scaled = MatrixEngine.Calculate(CalculationRequest(Operation = "null-space", Mode = ArithmeticMode.Exact, A = parse "2 k", IntegerBasis = true))
+        Assert.AreEqual("With a parameter, vectors are not scaled to integers.", scaled.Warnings[0])
+        Assert.AreEqual("-(1/2)k", scaled.Outputs[0].Cells[0][0])
 
     /// The size limit, degree 4 everywhere: in time, or the clear refusal; and it can be cancelled.
     [<TestMethod>]

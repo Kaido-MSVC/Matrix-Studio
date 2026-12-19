@@ -17,6 +17,7 @@
     <Compile Include="Cofactors.fs" />
     <Compile Include="Eigen.fs" />
     <Compile Include="Cases.fs" />
+    <Compile Include="ParametricCharacteristic.fs" />
     <Compile Include="ParameterOperations.fs" />
     <Compile Include="MatrixFunction.fs" />
     <Compile Include="Quadratic.fs" />
