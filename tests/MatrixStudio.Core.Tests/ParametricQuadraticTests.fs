@@ -132,6 +132,15 @@ type ParametricQuadraticTests() =
         let latex = LatexFormat.Document(result, "quadratic-form", ArithmeticMode.Exact, options)
         Assert.Contains("\\text{positive definite}, & k \\in \\left(\\frac{1 + \\sqrt{5}}{2}, \\infty\\right)", latex)
         Assert.Contains("Positive definite for $k \\in \\left(", latex)
+        // One class on the whole line is said in words, in every format.
+        let request = CalculationRequest(Operation = "quadratic-form", Mode = ArithmeticMode.Exact, ShowSteps = true, A = parse "k 1;1 -k")
+        let always = MatrixEngine.Calculate request
+        Assert.Contains("every real k: indefinite", MatrixFiles.FormatReport(always, "txt"))
+        let document = LatexFormat.Report(request, always, options, Threading.CancellationToken.None)
+        Assert.Contains("The result is the same for every real $k$.", document)
+        Assert.Contains("\\text{ is indefinite for every real } k", document)
+        Assert.DoesNotContain("Status:", document)
+        Assert.DoesNotContain("(-\\infty, \\infty)", document)
         Assert.Contains("k \\in [1, \\infty)", LatexFormat.Result(run "1 1 1;1 1 1;1 1 k", "quadratic-form", ArithmeticMode.Exact, options))
         // The steps: every principal minor at an end, and the table.
         let steps = result.Steps |> Array.map _.Reading

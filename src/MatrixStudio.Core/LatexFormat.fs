@@ -539,7 +539,7 @@ type LatexFormat private () =
     static let lineLatex (result: CalculationResult) repeating =
         let condition = caseCondition result.Parameters[0] repeating
         match result.Cases with
-        | [| item |] -> $"x^{{\\mathsf{{T}}}} A x \\text{{ is {className item.Status}}}, \\quad {condition item}"
+        | [| item |] -> $"x^{{\\mathsf{{T}}}} A x \\text{{ is {className item.Status} for every real }} {parameterName result.Parameters[0]}"
         | cases ->
             let lines = cases |> Array.map (fun item -> $"\\text{{{className item.Status}}}, & {condition item}")
             "x^{\\mathsf{T}} A x \\text{ is } \\begin{cases}\n" + String.Join(" \\\\\n", lines) + "\n\\end{cases}"
@@ -1645,6 +1645,8 @@ type LatexFormat private () =
                             $"{letter} \\in {interval}"
                     where, className item[0]
                 let items = step.Terminal |> Array.chunkBySize 4 |> Array.map part
+                if items.Length = 1 then [ Words $"Result: {snd items[0]} for every real"; Formula letter ]
+                else
                 Words "Result:" :: [ for i, (where, status) in Array.indexed items do
                                          yield Formula where
                                          yield Words (": " + status + (if i < items.Length - 1 then ";" else "")) ]
@@ -1821,7 +1823,8 @@ type LatexFormat private () =
         line ""
         line "\\subsection*{Result}"
         let status = statusText result
-        if not (isNull result.Cases) && result.Cases.Length > 1 then line $"The result depends on the parameter ${parameters[0]}$."
+        if isLine result && result.Cases.Length = 1 then line $"The result is the same for every real ${parameters[0]}$."
+        elif not (isNull result.Cases) then line $"The result depends on the parameter ${parameters[0]}$."
         elif status <> "" then line ("Status: " + status.Trim().Trim('(', ')') + ".")
         if result.RelativeResidual.HasValue then
             line ("Relative residual: $" + LatexFormat.Cell(Limits.roundTrip result.RelativeResidual.Value, false) + "$.")

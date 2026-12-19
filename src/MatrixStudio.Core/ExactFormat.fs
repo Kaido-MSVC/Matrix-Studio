@@ -50,6 +50,7 @@ type ExactFormat private () =
         if obj.ReferenceEquals(item, null) then nullArg (nameof item)
         match item.Kind with
         | "value" -> $"{parameter} = {item.Value}"
+        | "interval" when item.Interval.Lower = "-∞" && item.Interval.Upper = "∞" -> $"every real {parameter}"
         | "interval" -> $"{parameter} ∈ {item.Interval}"
         | "roots" -> $"""{item.Polynomial} = 0 ({parameter} ≈ {String.Join(", ", item.Approximate)})"""
         // An excluded polynomial has the parameter in it, an excluded value never does.
