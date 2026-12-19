@@ -1,6 +1,10 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'App')]
 param(
-    [Parameter(Mandatory)][long]$Hwnd,
+    # The app to test: started with "csv" as the export type (the save dialog lists the type used last first, so a person's
+    # own "tex" would save case-output.csv.tex), then stopped, and the preferences put back byte for byte.
+    [Parameter(Mandatory, ParameterSetName = 'App')][string]$App,
+    # Or the window of an app that runs already; its export type must be csv, and its preferences are left as they are.
+    [Parameter(Mandatory, ParameterSetName = 'Window')][long]$Hwnd,
     [Parameter(Mandatory)][string]$EvidenceDirectory,
     # Only these parts: fill, numbers, operations, notices, export, slow, workspace, languages, theme.
     [string[]]$Parts = @('fill', 'numbers','operations','notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
@@ -28,10 +32,40 @@ function Write-Results([string]$Outcome) {
     $lines = @("Invoke-V090Smoke $((Get-Date).ToString('s')) ($($Parts -join ', ')) $Outcome", "retries: $script:Retries", '') + $script:Log
     Set-Content -LiteralPath (Join-Path $EvidenceDirectory "results-$($Parts -join '-').txt") -Value $lines -Encoding utf8
 }
+$preferencesFile = Join-Path $env:LOCALAPPDATA 'Matrix Studio\preferences.json'
+$script:Process = $null
+$script:SavedPreferences = $null
+function Restore-Session {
+    if ($script:Process) {
+        Stop-Process -Id $script:Process.Id -ErrorAction SilentlyContinue
+        $null = $script:Process.WaitForExit(10000)
+        $script:Process = $null
+    }
+    if ($null -ne $script:SavedPreferences) {
+        [IO.File]::WriteAllBytes($preferencesFile, $script:SavedPreferences)
+        $script:SavedPreferences = $null
+    }
+    if ($null -ne $savedClipboard) { Set-Clipboard -Value $savedClipboard }
+}
 trap {
     Write-Results "FAIL in step '$script:Step': $_"
-    if ($null -ne $savedClipboard) { Set-Clipboard -Value $savedClipboard }
+    Restore-Session
     break
+}
+if ($App) {
+    if (Get-Process MatrixStudio -ErrorAction SilentlyContinue) { throw 'Close Matrix Studio first: it shares the preferences.' }
+    # Without a preferences file the app starts with csv.
+    if (Test-Path -LiteralPath $preferencesFile) {
+        $script:SavedPreferences = [IO.File]::ReadAllBytes($preferencesFile)
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+        $preferences | Add-Member -NotePropertyName ExportFormat -NotePropertyValue 'csv' -Force
+        $preferences | ConvertTo-Json | Set-Content -LiteralPath $preferencesFile -Encoding utf8
+    }
+    $script:Process = Start-Process -FilePath $App -PassThru
+    Start-Sleep -Seconds 5
+    $main = winapp ui list-windows -a $script:Process.Id --json | ConvertFrom-Json | Where-Object { $_.title -match 'Matrix Studio' } | Select-Object -First 1
+    if (-not $main) { throw 'The app window did not open.' }
+    $Hwnd = [long]$main.hwnd
 }
 # As Calculate, for results without an output of their own; the named element comes into view.
 function Calculate-Cases([string]$Show = 'cases-tools') {
@@ -459,5 +493,5 @@ if ('theme' -in $Parts) {
 }
 
 Write-Results 'PASS'
-if ($null -ne $savedClipboard) { Set-Clipboard -Value $savedClipboard }
+Restore-Session
 "PASS: $($script:Log.Count) checks noted, $script:Retries retries"
