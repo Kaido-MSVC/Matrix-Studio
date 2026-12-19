@@ -9,7 +9,7 @@ param(
     # Only these parts: fill, numbers, operations, notices, export, slow, workspace, languages, theme.
     [string[]]$Parts = @('fill', 'numbers','operations','notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
     # Workspaces saved by released versions, named "v0.8.0-….matrixstudio": opened, calculated, and their bytes compared.
-    [string]$ReleasedWorkspaces
+    [string]$ReleasedWorkspaces = (Join-Path $PSScriptRoot 'workspaces')
 )
 # v0.9.0 stage 6 check of the GUI: the parameter hint, the results by cases (blocks and tables), the factored determinant,
 # Use as A, Copy as LaTeX, the steps; notices and refusals; the heatmap and transform pages; version-7 workspaces and
@@ -425,7 +425,8 @@ if ('workspace' -in $Parts) {
             $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
             Use-FileDialog ctrl+o $file.FullName
             Expect-Exact A-1-1 $json.A[0][0]
-            Calculate
+            # With a parameter these two give cases; everything else has an output of its own.
+            if ($json.Version -eq 7 -and $json.Operation -in 'inverse', 'quadratic-form') { Calculate-Cases } else { Calculate }
             if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne $hash) { throw "$($file.Name) changed." }
             Note "$($file.Name) (version $($json.Version), $($json.Operation)) opened and calculated; unchanged"
         }

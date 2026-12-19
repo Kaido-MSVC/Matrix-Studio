@@ -1,0 +1,36 @@
+{
+  "Version": 2,
+  "A": [
+    [
+      "sqrt(2)",
+      "1"
+    ],
+    [
+      "pi/2",
+      "3"
+    ]
+  ],
+  "B": [
+    [
+      "1",
+      "0"
+    ],
+    [
+      "0",
+      "1"
+    ]
+  ],
+  "Mode": "float",
+  "Operation": "lu",
+  "Options": {
+    "Scalar": "1",
+    "Exponent": "2",
+    "Rows": "3",
+    "Columns": "3",
+    "Minimum": "0",
+    "Maximum": "1",
+    "Seed": "",
+    "Tolerance": "1e-12",
+    "ShowSteps": false
+  }
+}

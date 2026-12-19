@@ -1,0 +1,41 @@
+{
+  "Version": 1,
+  "A": [
+    [
+      "1",
+      "0"
+    ],
+    [
+      "1",
+      "1"
+    ],
+    [
+      "1",
+      "2"
+    ]
+  ],
+  "B": [
+    [
+      "1"
+    ],
+    [
+      "1"
+    ],
+    [
+      "4"
+    ]
+  ],
+  "Mode": "float",
+  "Operation": "least-squares",
+  "Options": {
+    "Scalar": "1",
+    "Exponent": "5",
+    "Rows": "3",
+    "Columns": "3",
+    "Minimum": "0",
+    "Maximum": "1",
+    "Seed": "",
+    "Tolerance": "1e-9",
+    "ShowSteps": false
+  }
+}

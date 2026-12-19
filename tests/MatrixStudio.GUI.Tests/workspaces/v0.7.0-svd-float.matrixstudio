@@ -1,0 +1,41 @@
+{
+  "Version": 1,
+  "A": [
+    [
+      "1",
+      "2"
+    ],
+    [
+      "3",
+      "4"
+    ]
+  ],
+  "B": [
+    [
+      "1",
+      "0"
+    ],
+    [
+      "0",
+      "1"
+    ]
+  ],
+  "Mode": "float",
+  "Operation": "svd",
+  "Options": {
+    "Scalar": "1",
+    "Exponent": "2",
+    "Rows": "3",
+    "Columns": "3",
+    "Minimum": "0",
+    "Maximum": "1",
+    "Seed": "",
+    "Tolerance": "1e-12",
+    "ShowSteps": false,
+    "MinorRow": "1",
+    "MinorColumn": "1",
+    "ExpandAlongColumn": false,
+    "ExpansionIndex": "1",
+    "IntegerBasis": false
+  }
+}

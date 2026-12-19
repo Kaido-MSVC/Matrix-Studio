@@ -17,6 +17,7 @@
     <Compile Include="../../src/MatrixStudio.GUI/PlotCamera.cs" Link="PlotCamera.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ResultSummary.cs" Link="ResultSummary.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/LatexExport.cs" Link="LatexExport.cs" />
+    <None Include="workspaces/*.matrixstudio" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
   </ItemGroup>
 </Project>
