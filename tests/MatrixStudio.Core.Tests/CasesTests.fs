@@ -167,6 +167,57 @@ type CasesTests() =
                     | _ -> Assert.Fail shown
             expected.Length, points.Length
 
+    /// What does not fit at \scriptsize: a matrix in blocks of columns, a formula in lines, nothing scaled or lost.
+    [<TestMethod>]
+    member _.WideResultsAreBrokenInLatex() =
+        let options = LatexOptions()
+        let document operation (a: string) =
+            let result = run operation a
+            result, LatexFormat.Document(result, operation, ArithmeticMode.Exact, options)
+        let count (part: string) (text: string) = text.Split(part).Length - 1
+        let unscaled (text: string) =
+            Assert.DoesNotContain("\\resizebox", text)
+            Assert.DoesNotContain("{graphicx}", text)
+        let result, text = document "inverse" "k 1 0 2 0;1 k 1 0 1;0 1 k 1 0;2 0 1 k 1;0 1 0 1 k+1"
+        unscaled text
+        // The blocks of A⁻¹ follow one another from column 1 to 5.
+        let inverse = result.Cases |> Array.tryHead |> Option.map (fun item -> item.Outputs[0]) |> Option.defaultWith (fun () -> result.Outputs[0])
+        Assert.AreEqual(5, inverse.Cells[0].Length)
+        let ranges =
+            Text.RegularExpressions.Regex.Matches(text, @"\\noindent Columns? (\d)(?:--(\d))?")
+            |> Seq.map (fun m -> int m.Groups[1].Value, int (if m.Groups[2].Success then m.Groups[2].Value else m.Groups[1].Value)) |> Array.ofSeq
+        Assert.IsGreaterThan(1, ranges.Length)
+        let first = ranges |> Array.takeWhile (fun (a, _) -> a = 1) |> Array.length
+        Assert.AreEqual(1, first)
+        let blocks = ranges |> Array.takeWhile (fun (_, b) -> b < 5) |> Array.length |> fun n -> ranges[.. n]
+        for (_, b), (a, _) in Array.pairwise blocks do Assert.AreEqual(b + 1, a)
+        Assert.AreEqual(5, snd blocks[blocks.Length - 1])
+        // A long determinant in lines that start with a sign, and the same terms as in the snippet.
+        let result, text = document "determinant" "k 1 0 0 0 0 0 1;1 k 1 0 0 0 0 0;0 1 k 1 0 0 0 0;0 0 1 k 1 0 0 0;0 0 0 1 k 1 0 0;0 0 0 0 1 k 1 0;0 0 0 0 0 1 k 1;1 0 0 0 0 0 1 k+1"
+        unscaled text
+        Assert.Contains("\\begin{aligned}", text)
+        let terms (text: string) = count "k^{" text
+        Assert.IsGreaterThan(3, terms (LatexFormat.Result(result, "determinant", ArithmeticMode.Exact, options)))
+        let squeeze (text: string) = text.Replace("{} ", "").Replace("\\quad ", "").Replace(" \\\\\n", " ").Replace("&", "").Replace(" ", "")
+        for length in [ 12; 40; 90 ] do
+            let formula = String.Join(" - ", [ for i in length .. -1 .. 2 -> $"{i}k^{{{i}}}" ])
+            let lines = LatexFit.wrap 340.0 formula
+            Assert.IsTrue(lines |> List.forall (fun line -> LatexFit.width line <= 345.0), $"{length}")
+            Assert.AreEqual(squeeze formula, squeeze (String.Join(" ", lines)))
+        // The bar of an augmented matrix stays between its blocks, and a table repeats its first column.
+        let wide = String('9', 30)
+        let body spec = $"\\left[\\begin{{array}}{{{spec}}}\n" + String.Join(" & ", Array.create 6 wide) + "\n\\end{array}\\right]"
+        let bar, scaled = LatexFit.displayParameter (body "ccccc|c")
+        Assert.IsFalse scaled
+        Assert.AreEqual(1, count "|" (bar.Replace("{@{}", "")), bar)
+        let table, _ = LatexFit.displayParameter ("\\begin{array}{c|ccccc}\n" + String.Join(" & ", Array.append [| "k" |] (Array.create 5 wide)) + "\n\\end{array}")
+        let pieces = count "\\noindent" table
+        Assert.IsGreaterThan(1, pieces)
+        Assert.AreEqual(pieces, count "\nk & " table)
+        // What fits is the same as before v0.9.0.
+        let small = "\\begin{bmatrix}\n1 & 2\n\\end{bmatrix}"
+        Assert.AreEqual(LatexFit.display small, LatexFit.displayParameter small)
+
     [<TestMethod>]
     member _.AgreesWithAllMinorsAndSubstitution() =
         let rnd = Random 20261219

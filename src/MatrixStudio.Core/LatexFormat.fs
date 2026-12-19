@@ -771,9 +771,11 @@ type LatexFormat private () =
         not (isNull cells) && cells |> Array.exists (Array.exists (fun cell -> (Expression.tryResult cell).IsSome))
 
     /// A display, and whether it needs graphicx. fit: whether a wide matrix shrinks. named: what to write instead when the body is too wide even for the
-    /// smallest font size, and the text below it (see namedJordan).
-    static let displayed fit (body: string) (named: (string * string) option) =
-        if fit then
+    /// smallest font size, and the text below it (see namedJordan). parameter: the result has one, so a matrix that is
+    /// too wide is written in blocks of columns and a long formula in lines (v0.9.0).
+    static let displayed fit parameter (body: string) (named: (string * string) option) =
+        if parameter then LatexFit.displayParameter body
+        elif fit then
             match LatexFit.display body, named with
             | (_, true), Some (body, note) ->
                 let text, scaled = LatexFit.display body
@@ -922,11 +924,11 @@ type LatexFormat private () =
 
     /// A complete document. stretch adds \renewcommand{\arraystretch}{1.4} (as in reports), so \frac and \sqrt in
     /// adjacent matrix rows do not touch; only the v0.6.0 outputs ask for it, older documents stay as they were.
-    static let document fit (head: string) (stretch: bool) (parts: (string * string) list) (named: (string * string) option) =
+    static let document fit parameter (head: string) (stretch: bool) (parts: (string * string) list) (named: (string * string) option) =
         let shown =
             parts |> List.map (fun (comment, body) ->
                 if isNull body then comment, ("", false) else
-                comment, displayed fit body (if body.StartsWith("J = ", StringComparison.Ordinal) then named else None))
+                comment, displayed fit parameter body (if body.StartsWith("J = ", StringComparison.Ordinal) then named else None))
         let sb = StringBuilder()
         sb.Append(head).Append('\n').Append("\\documentclass{article}\n\\usepackage{amsmath}\n") |> ignore
         if shown |> List.exists (fun (_, (_, scaled)) -> scaled) then sb.Append graphicx |> ignore
@@ -1716,9 +1718,9 @@ type LatexFormat private () =
         let line (text: string) = sb.Append(text).Append('\n') |> ignore
         let mutable scaled = false
         let parameters = parametersOf result
-        let fit = isFitted operation request.Mode || parameters.Length > 0
+        let fit = isFitted operation request.Mode
         let displayNamed named (body: string) =
-            let text, needsGraphicx = displayed fit body named
+            let text, needsGraphicx = displayed fit (parameters.Length > 0) body named
             if needsGraphicx then scaled <- true
             line text
         let display body = displayNamed None body
@@ -1934,7 +1936,7 @@ type LatexFormat private () =
             result.Outputs |> Array.tryFind (fun output -> output.Name = "J")
             |> Option.bind (fun output -> namedOutput output (multiplicities result) options false "above")
         let parameter = result.Parameters |> isNull |> not
-        let text = document (isFitted operation mode || parameter) (header operation mode (headText result)) (stretches operation mode parameter parts) parts named
+        let text = document (isFitted operation mode) parameter (header operation mode (headText result)) (stretches operation mode parameter parts) parts named
         let notes =
             let summary = summaryLines result options.RepeatingDecimals
             Array.append (result.Warnings |> Array.choose noRealRoot) (if summary.Length = 0 then [||] else [| String.Join("\\\\\n", summary) |])
@@ -1951,7 +1953,7 @@ type LatexFormat private () =
         match outputLines operation output options with
         | [ comment; body ] ->
             let parameter = holdsParameter output.Display
-            document (isFitted operation mode || parameter) (header operation mode detail) (stretches operation mode parameter [ comment, body ]) [ comment, body ]
+            document (isFitted operation mode) parameter (header operation mode detail) (stretches operation mode parameter [ comment, body ]) [ comment, body ]
                 (namedOutput output null options false null)
         | _ -> failwith "unreachable"
 
@@ -1961,4 +1963,4 @@ type LatexFormat private () =
         let head = lines[0]
         let body = String.Join("\n", lines[1..])
         let parameter = holdsParameter cells
-        document parameter head false [ "% " + operand + ": " + dimensions cells options, body ] None
+        document false parameter head false [ "% " + operand + ": " + dimensions cells options, body ] None
