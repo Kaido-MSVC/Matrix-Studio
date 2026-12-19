@@ -179,6 +179,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
 
     private static long CellCount(CalculationResult result) =>
         result.Outputs.Sum(item => item.Cells.Sum(row => (long)row.Length)) +
+        (result.Cases ?? []).Sum(item => item.Outputs.Sum(output => output.Cells.Sum(row => (long)row.Length))) +
         result.Steps.Sum(item => item.Snapshot.Cells.Sum(row => (long)row.Length));
 
     public void Cancel() => active?.Cancel();
@@ -191,7 +192,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public static WorkspaceFile ReadWorkspace(string path)
     {
         var data = JsonSerializer.Deserialize<WorkspaceFile>(MatrixFiles.ReadText(path), settings);
-        if (data is null || data.Version is not (1 or 2 or 3 or 4 or 5 or 6) || data.Mode is not ("float" or "exact") ||
+        if (data is null || data.Version is not (1 or 2 or 3 or 4 or 5 or 6 or 7) || data.Mode is not ("float" or "exact") ||
             !MatrixEngine.Operations.Contains(data.Operation))
             throw new InvalidDataException("Unsupported workspace data.");
         static void Check(string[][] cells)
@@ -220,7 +221,9 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     public static int VersionFor(string[][] a, string[][] b, string? scalar, ArithmeticMode mode) => VersionFor("", a, b, scalar, mode);
 
     /// <summary>
-    /// Workspace format version with the operation: 6 for what only v0.8.0 calculates (its new operations, and the new
+    /// Workspace format version with the operation: 7 for what only v0.9.0 reads (a parameter in A, B or the scalar, in
+    /// either mode, and substitute; v0.8.0 refuses version 7 when opening it, decision D13; its fields are those of
+    /// version 6), 6 for what only v0.8.0 calculates (its new operations, and the new
     /// exact modes of older ones; v0.7.0 refuses version 6 when opening it, decision D13), 5 for a v0.7.0 operation in either mode (v0.6.0 refuses version 5
     /// when opening it, decision D15), 4 for what only v0.6.0 and later calculate (char-poly, exact eigen; v0.5.0
     /// refuses version 4 when opening it, decision D9), 3 for a v0.5.0 operation (v0.4.0 refuses it by name
@@ -229,6 +232,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged
     /// </summary>
     public static int VersionFor(string operation, string[][] a, string[][] b, string? scalar, ArithmeticMode mode)
     {
+        if (OperationText.NeedsV090(operation, a, b, scalar)) return 7;
         if (OperationText.NeedsV080(operation, mode)) return 6;
         if (OperationText.NeedsV070(operation)) return 5;
         if (OperationText.NeedsV060(operation, mode)) return 4;

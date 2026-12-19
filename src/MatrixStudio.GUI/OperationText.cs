@@ -44,10 +44,11 @@ internal static partial class OperationText
     /// <summary>
     /// Why an output of exact eigen, jordan, a matrix function or a v0.8.0 operation cannot be used as A or B, or null:
     /// A and B take rational numbers only, so matrices with square roots or complex entries, approximations (λ≈, σ²≈, J
-    /// with ≈ on its diagonal) and formulas are not offered (report 2.4, D7).
+    /// with ≈ on its diagonal) and formulas are not offered (report 2.4, D7). parameter: that of the result (v0.9.0).
     /// </summary>
-    public static string? ReuseNote(string operation, ResultMatrix item, LocalText text)
+    public static string? ReuseNote(string operation, ResultMatrix item, LocalText text, string? parameter = null)
     {
+        if (parameter is not null) return ParameterReuseNote(item, parameter, text);
         if (item.CanReuse || operation is not ("eigen" or "jordan" or "power-formula" or "matrix-exp") &&
             !OrthogonalOperations.Contains(operation) && !NewExactOperations.Contains(operation)) return null;
         if (MatrixFiles.IsFormulaOutput(item)) return FormulaNote(text);
@@ -155,7 +156,7 @@ internal static partial class OperationText
             "在 ℂ 上可對角化（有非實數特徵值，在 ℝ 上不可對角化）", "ℂ 上で対角化可能（実数でない固有値があり、ℝ 上では対角化できない）"),
         "not-diagonalizable" => text.Get("Not diagonalizable: a geometric multiplicity is less than the algebraic one",
             "不可對角化：有特徵值的幾何重數小於代數重數", "対角化できない：幾何的重複度が代数的重複度より小さい固有値がある"),
-        _ => ExtensionStatus(status, text) ?? status
+        _ => ExtensionStatus(status, text) ?? ParameterStatus(status, text) ?? status
     };
 
     /// <summary>
@@ -194,7 +195,7 @@ internal static partial class OperationText
             "det(A)" => T("Determinant det(A)", "行列式 det(A)", "行列式 det(A)"),
             "det(A_i)" => T("det(A₁), …, det(Aₙ)", "det(A₁), …, det(Aₙ)", "det(A₁), …, det(Aₙ)"),
             "terms" => T("Terms aᵢⱼCᵢⱼ", "展開項 aᵢⱼCᵢⱼ", "展開の項 aᵢⱼCᵢⱼ"),
-            _ => name
+            _ => ParameterName(name, text) ?? name
         };
     }
 
@@ -271,6 +272,7 @@ internal static partial class OperationText
         StepKind.SymmetricFactor => SymmetricFactor(step, text),
         StepKind.OrthogonalDiagonal => OrthogonalDiagonal(step, text),
         StepKind.SingularValue => SingularValue(step, text),
+        StepKind.Substitution or StepKind.ParameterCase => ParameterStep(step, text),
         StepKind.Text => StepLabel(step.Description, operation, text),
         _ => step.Description
     };
@@ -414,11 +416,20 @@ internal static partial class OperationText
     /// <summary>An entry of λI − A ("λ-2", "-3", "λ+1/2") as a factor: (λ − 2), (−3), (λ + 1/2), 5.</summary>
     private static string Factor(string cell)
     {
+        // v0.9.0: with a parameter, "λ-k-1", "k+1", "-2k".
+        if (cell.Any(c => c is >= 'a' and <= 'z'))
+        {
+            string styled = Styled(cell);
+            return styled.Contains(' ') || styled.StartsWith('−') ? $"({styled})" : styled;
+        }
         string shown = cell.Length > 1 && cell[0] == 'λ' && cell[1] is '+' or '-'
             ? $"λ {(cell[1] == '-' ? '−' : '+')} {cell[2..]}"
             : cell.StartsWith('-') ? "−" + cell[1..] : cell;
         return shown.Contains(' ') || shown.StartsWith('−') ? $"({shown})" : shown;
     }
+
+    /// <summary>A value as its step writes it; one with a parameter as in a sentence.</summary>
+    private static string Number(string? value) => value is not null && value.Any(c => c is >= 'a' and <= 'z') ? Styled(value) : value ?? "";
 
     private static string Power(int value) =>
         string.Concat(value.ToString(CultureInfo.InvariantCulture).Select(digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0']));
@@ -452,10 +463,13 @@ internal static partial class OperationText
                 return T($"Sum of the terms: p(λ) = {Polynomial(step.Value)}", $"各項相加：p(λ) = {Polynomial(step.Value)}",
                     $"項の和：p(λ) = {Polynomial(step.Value)}");
             case "trace":
-                return T($"Check: tr(A) = {step.Value} = −c₁", $"驗算：tr(A) = {step.Value} = −c₁", $"検算：tr(A) = {step.Value} = −c₁");
+            {
+                string trace = Number(step.Value);
+                return T($"Check: tr(A) = {trace} = −c₁", $"驗算：tr(A) = {trace} = −c₁", $"検算：tr(A) = {trace} = −c₁");
+            }
             case "determinant":
             {
-                string formula = $"det(A) = {step.Value} = (−1){Power(step.Column)}c{Subscript(step.Column)}";
+                string formula = $"det(A) = {Number(step.Value)} = (−1){Power(step.Column)}c{Subscript(step.Column)}";
                 return T($"Check: {formula}", $"驗算：{formula}", $"検算：{formula}");
             }
             case "factored":
@@ -517,6 +531,7 @@ internal static partial class OperationText
     {
         if (ExtensionMessage(message, text) is { } extension) return extension;
         if (OrthogonalMessage(message, text) is { } orthogonal) return orthogonal;
+        if (ParameterMessage(message, text) is { } parameter) return parameter;
         var (zh, ja) = message switch
         {
             "A square matrix is required." => ("需要方陣。", "正方行列が必要です。"),
@@ -552,7 +567,7 @@ internal static partial class OperationText
                 ("尺寸超過上限（每軸 1,000、共 1,000,000 格）。", "サイズが上限（各軸 1,000、合計 1,000,000 要素）を超えています。"),
             "Step limit reached (256 cells per snapshot, 150 snapshots)." =>
                 ("已達步驟上限（每個快照 256 格、最多 150 個快照），部分步驟未顯示。", "途中式の上限（1 つあたり 256 要素、150 個まで）に達したため、一部を省略しました。"),
-            // Workspaces: v0.8.0 opens versions 1 to 6; a later file is refused as v0.7.0 refuses version 6.
+            // Workspaces: v0.9.0 opens versions 1 to 7; a later file is refused as v0.8.0 refuses version 7.
             "Unsupported workspace data." => ("不支援的工作區資料（可能是較新版本建立的檔案）。", "対応していないワークスペースのデータです（新しいバージョンで作成されたファイルの可能性があります）。"),
             "Invalid workspace matrix dimensions or cell size." => ("工作區中的矩陣尺寸或儲存格長度無效。", "ワークスペースの行列のサイズまたはセルの長さが無効です。"),
             "Invalid workspace settings." => ("工作區的設定值無效。", "ワークスペースの設定が無効です。"),
@@ -588,8 +603,8 @@ internal static partial class OperationText
                 ("含參數時，二次型最多 6 列、6 行：可能需要檢查全部 2ⁿ − 1 個主子式。",
                  "パラメーターを含む場合、二次形式は 6 行 6 列までです。2ⁿ − 1 個の主小行列式すべてを調べることがあるためです。"),
             _ when InexactRoots().Match(message) is { Success: true } match =>
-                ($"不支援：主子式 {match.Groups[1].Value} 的因式 {match.Groups[2].Value} 有實根，但不是有理數，也不是 a+b√d 的形式，因此區間沒有精確的端點。請改為代入參數的值。",
-                 $"未対応：主小行列式 {match.Groups[1].Value} の因数 {match.Groups[2].Value} の実根は有理数でも a+b√d の形でもないため、区間の端点を厳密に表せません。パラメーターに値を代入してください。"),
+                ($"不支援：主子式 {MinorName(match.Groups[1].Value)} 的因式 {Styled(match.Groups[2].Value)} 有實根，但不是有理數，也不是 a+b√d 的形式，因此區間沒有精確的端點。請改為代入參數的值。",
+                 $"未対応：主小行列式 {MinorName(match.Groups[1].Value)} の因数 {Styled(match.Groups[2].Value)} の実根は有理数でも a+b√d の形でもないため、区間の端点を厳密に表せません。パラメーターに値を代入してください。"),
             "The result exceeds degree 64 in the parameter." =>
                 ("結果中參數的次數超過 64。", "結果に含まれるパラメーターの次数が 64 を超えています。"),
             "Where the vectors have more than one independent relation, the coefficients show only one of them; null-space gives a basis of all." =>

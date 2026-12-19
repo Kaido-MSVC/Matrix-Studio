@@ -218,7 +218,7 @@ public sealed class OperationTextTests
                 (previous.Options!.MinorRow, previous.Options.MinorColumn, previous.Options.ExpandAlongColumn, previous.Options.ExpansionIndex, previous.Options.IntegerBasis));
             Assert.AreEqual("1e-9", previous.Options.Tolerance);
             // Versions outside 1–5 are refused (4 is v0.6.0's, see V060Tests; 5 is v0.7.0's, see V070Tests).
-            File.WriteAllText(old, File.ReadAllText(old).Replace("\"Version\":2", "\"Version\":7"));
+            File.WriteAllText(old, File.ReadAllText(old).Replace("\"Version\":2", "\"Version\":8"));
             Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(old));
         }
         finally { folder.Delete(true); }

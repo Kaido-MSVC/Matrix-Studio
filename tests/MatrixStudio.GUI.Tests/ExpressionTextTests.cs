@@ -53,7 +53,8 @@ public sealed class ExpressionTextTests
             Assert.AreNotEqual(OperationText.Message(message, Chinese), OperationText.Message(message, Japanese), message);
         }
         // The interpretation line: the polynomial once, never a repeating decimal.
-        Assert.AreEqual("k/3 → read as k/3 = (1/3)k", ExpressionText.Interpretation("", "k/3", ArithmeticMode.Exact, 10, English, Same)!.Value.Text);
+        Assert.AreEqual("k/3 → read as k/3 = (1/3)k, parameter k", ExpressionText.Interpretation("", "k/3", ArithmeticMode.Exact, 10, English, Same)!.Value.Text);
+        Assert.AreEqual("k → parameter k", ExpressionText.Interpretation("", "k", ArithmeticMode.Exact, 10, English, Same)!.Value.Text);
     }
 
     [TestMethod]
@@ -216,7 +217,7 @@ public sealed class ExpressionTextTests
             CollectionAssert.AreEqual(new[] { "1/2pi", " sqrt(2) " }, loaded.A[0]);   // the text exactly as typed
             Assert.AreEqual("2pi", loaded.Options!.Scalar);
             // Version 3 is v0.5.0's (OperationTextTests), 4 v0.6.0's (V060Tests), 5 v0.7.0's (V070Tests), 6 v0.8.0's (V080Tests); a later version is refused.
-            WorkspaceViewModel.SaveWorkspace(path, loaded with { Version = 7 });
+            WorkspaceViewModel.SaveWorkspace(path, loaded with { Version = 8 });
             Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path));
         }
         finally { folder.Delete(true); }

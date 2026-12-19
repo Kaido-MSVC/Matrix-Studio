@@ -113,6 +113,12 @@
             <Style x:Key="StudioErrorIconStyle" TargetType="FontIcon">
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
             </Style>
+            <!-- A case of a result with a parameter (v0.9.0), below a thin rule. -->
+            <Style x:Key="StudioCaseStyle" TargetType="Border">
+                <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="0,1,0,0" />
+                <Setter Property="Padding" Value="0,12,0,4" />
+            </Style>
             <!-- An output of a multi-output result; the selected one (exported by Ctrl+E) is framed. -->
             <Style x:Key="StudioOutputStyle" TargetType="Border">
                 <Setter Property="BorderBrush" Value="Transparent" />

@@ -8,6 +8,7 @@
     <Compile Include="../../src/MatrixStudio.GUI/OperationText.cs" Link="OperationText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/EigenExtensionText.cs" Link="EigenExtensionText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/OrthogonalText.cs" Link="OrthogonalText.cs" />
+    <Compile Include="../../src/MatrixStudio.GUI/ParameterText.cs" Link="ParameterText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ExpressionText.cs" Link="ExpressionText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/ExactText.cs" Link="ExactText.cs" />
     <Compile Include="../../src/MatrixStudio.GUI/CalculationStatistics.cs" Link="CalculationStatistics.cs" />

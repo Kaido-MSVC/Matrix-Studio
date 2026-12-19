@@ -108,7 +108,15 @@ public static class LatexExport
         bool Large(string[][]? cells) => cells is { Length: > 0 } && cells[0] is { } first && cells.Length * first.Length > 256
             && (cells.Length > options.MaxRows || first.Length > options.MaxColumns);
         bool shortened = Large(request.A) || Large(request.B) || result.Outputs.Any(output => Large(output.Display));
-        return new(latex, shortened, LongestEntry(latex) > LongEntry);
+        // v0.9.0: the document of a result with a parameter breaks what is too wide.
+        return new(latex, shortened, result.Parameters is null && LongestEntry(latex) > LongEntry);
+    }
+
+    /// <summary>Every case of a result with a parameter, each with its condition, as one snippet (v0.9.0).</summary>
+    public static LatexText Cases(CalculationResult result, string operation, LatexOptions options)
+    {
+        string latex = LatexFormat.Result(result, operation, ArithmeticMode.Exact, options);
+        return new(latex, false, LongestEntry(latex) > LongEntry);
     }
 
     private static LatexText Measure(string latex, string[][] cells, LatexOptions options)

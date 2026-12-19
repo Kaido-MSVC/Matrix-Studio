@@ -110,6 +110,11 @@ internal sealed class HeatmapPage : UserControl
         outputPicker.Visibility = state.Source == HeatmapSource.Result && result is { Outputs.Length: > 1 } ? Visibility.Visible : Visibility.Collapsed;
         if (state.Source == HeatmapSource.Result)
         {
+            if (result is { Cases: not null, Outputs.Length: 0 })
+            {
+                ShowParameter(result.Parameters[0]);
+                return;
+            }
             if (result is null || result.Outputs.Length == 0)
             {
                 view.Clear();
@@ -172,6 +177,15 @@ internal sealed class HeatmapPage : UserControl
             return;
         }
         if (version != loadVersion) return;   // a newer selection replaced this one
+        // v0.9.0: a color needs a number, so a matrix with a parameter is not drawn at all.
+        string? parameter = missing == 0 ? null
+            : fromEditor ? OperationText.FirstParameter(cells)
+            : result!.Parameters is [var name, ..] && cells.Any(row => row.Any(cell => cell.Contains(name, StringComparison.Ordinal))) ? name : null;
+        if (parameter is not null)
+        {
+            ShowParameter(parameter);
+            return;
+        }
         view.SetData(data, labels);
         shown = drawing;
         if (missing == data.Length)
@@ -181,6 +195,14 @@ internal sealed class HeatmapPage : UserControl
             Show(InfoBarSeverity.Warning, T("Non-numeric cells", "含非數值的格子", "数値以外のセル"),
                 T($"{missing} cell(s) are empty or cannot be evaluated and are shown in gray.", $"有 {missing} 格是空白或無法求值，以灰色顯示。", $"{missing} 個のセルが空欄または値を求められないため、灰色で表示しています。"));
         else notice.IsOpen = false;
+    }
+
+    private void ShowParameter(string name)
+    {
+        view.Clear();
+        Show(InfoBarSeverity.Informational, T($"The matrix has the parameter {name}", $"矩陣含有參數 {name}", $"行列にパラメーター {name} があります"),
+            T("The heatmap draws numbers only. Give the parameter a value with Substitute a value first.", "熱力圖只能繪製數值，請先用「代入參數值」將參數換成數值。",
+                "ヒートマップで描けるのは数値だけです。先に「パラメーターへの代入」で値を指定してください。"));
     }
 
     private void Show(InfoBarSeverity severity, string title, string message)

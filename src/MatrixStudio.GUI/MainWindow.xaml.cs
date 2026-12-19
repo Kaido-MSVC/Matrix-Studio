@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
     private string resultCode = "";
     private ArithmeticMode resultMode;
     private TextBlock? hint;
+    private string estimate = "";   // after "Calculating…": how long a slow calculation with a parameter may take
     private string page = "matrix", operation = "add";
     private bool waitingForCancelled;   // the status bar says a cancelled calculation is still finishing
     private readonly Dictionary<string, string> remembered = new();
@@ -491,7 +492,7 @@ public sealed partial class MainWindow : Window
         scalarField = null;
         if (OperationText.UsesScalar(operation))
         {
-            scalarField = Field(T("Scalar", "純量", "スカラー"), scalar, v => { scalar = v; UpdateControls(); });
+            scalarField = Field(operation == "substitute" ? T("Value", "代入值", "代入する値") : T("Scalar", "純量", "スカラー"), scalar, v => { scalar = v; UpdateControls(); });
             AutomationProperties.SetAutomationId(scalarField, "scalar");
             ToolTipService.SetToolTip(scalarField, T("A number or an expression such as 2pi or 1/3", "數值或運算式，例如 2pi、1/3", "数値または式（例：2pi、1/3）"));
             parameters.Children.Add(scalarField);
@@ -596,7 +597,13 @@ public sealed partial class MainWindow : Window
                 "det(A) ≠ 0 の正方行列のみ。学習用です。一般には「AX = B を解く」を使ってください。"),
             _ => OperationText.Hint(operation, text) ?? ""
         };
-        hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…")
+        // v0.9.0: the parameter found in the inputs, or why it stops the calculation.
+        if (invalid is null && OperationText.ParameterHint(operation, mode, a.Cells, b.Cells, scalar, text) is { } parameter)
+        {
+            if (parameter.Stops) invalid = parameter.Text;
+            else explanation = explanation.Length == 0 ? parameter.Text : explanation + Environment.NewLine + parameter.Text;
+        }
+        hint.Text = model.IsBusy ? T("Calculating…", "運算中…", "計算中…") + estimate
             : model.IsFinishingCancelled ? FinishingText()
             : invalid ?? explanation;
         hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -646,7 +653,9 @@ public sealed partial class MainWindow : Window
         Status.IsOpen = false;
         try
         {
-            await model.CalculateAsync(request);
+            var calculation = model.CalculateAsync(request);
+            _ = EstimateAsync(request, calculation);
+            await calculation;
             if (!closed)
             {
                 if (page == "history") Render();
@@ -661,6 +670,27 @@ public sealed partial class MainWindow : Window
                 ? T("Calculation cancelled. ", "運算已取消。", "計算をキャンセルしました。") + FinishingText()
                 : T("Calculation cancelled.", "運算已取消。", "計算をキャンセルしました。"), InfoBarSeverity.Informational);
         }
+        catch (ArgumentException error) when (OperationText.IsNotice(error))
+        {
+            Message(LocalizeMessage(error.Message), InfoBarSeverity.Informational);
+        }
+    }
+
+    /// <summary>
+    /// Says how long a calculation with a parameter may take, as the CLI does: only when it is not done after two seconds
+    /// and the estimate is three seconds or more.
+    /// </summary>
+    private async Task EstimateAsync(CalculationRequest request, Task calculation)
+    {
+        await Task.WhenAny(calculation, Task.Delay(2000));
+        if (calculation.IsCompleted) return;
+        double? seconds = await Task.Run(() => MatrixEngine.EstimateParameterSeconds(request));
+        if (calculation.IsCompleted || closed || seconds is not >= 3) return;
+        long rounded = (long)Math.Round(seconds.Value);
+        estimate = T($" (estimated: about {rounded} s)", $"（預估約 {rounded} 秒）", $"（推定 約 {rounded} 秒）");
+        UpdateControls();
+        await Task.WhenAny(calculation);   // ends without throwing; Calculate reports the outcome
+        estimate = "";
     }
 
     private string FinishingText() => T(
@@ -731,22 +761,74 @@ public sealed partial class MainWindow : Window
         foreach (string note in OperationText.EmptyBases(resultOperation, result, text)) panel.Children.Add(Label(note));
         if (statistics is null && result.RelativeResidual is double residual)
             panel.Children.Add(Label($"{T("Relative residual", "相對殘差", "相対残差")} = {residual:G4}"));
-        foreach (string warning in result.Warnings) panel.Children.Add(new InfoBar { IsOpen = true, Severity = InfoBarSeverity.Warning, Message = LocalizeMessage(warning) });
-        var outputs = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
-        panel.Children.Add(outputs);
-        bool reuseShortcuts = false;
-        var outputMode = statistics?.Mode ?? mode;
+        string? parameter = result.Parameters is [var found, ..] ? found : null;
+        // The heading of the cases names the parameter too.
+        if (parameter is not null && result.Cases is null && resultOperation != "substitute")
+        {
+            var note = StudioVisuals.Caption(T($"Parameter: {parameter}", $"參數：{parameter}", $"パラメーター：{parameter}"));
+            AutomationProperties.SetAutomationId(note, "result-parameter");
+            panel.Children.Add(note);
+        }
+        foreach (string warning in result.Warnings)
+            panel.Children.Add(new InfoBar
+            {
+                IsOpen = true, Severity = OperationText.IsRemark(warning) ? InfoBarSeverity.Informational : InfoBarSeverity.Warning,
+                Message = LocalizeMessage(warning)
+            });
         if (workspace)
         {
             outputViews.Clear();
             selectedOutput = 0;
             resultCode = resultOperation;
-            resultMode = outputMode;
+            resultMode = statistics?.Mode ?? mode;
         }
+        AddOutputs(panel, result.Outputs, 0, result, resultOperation, statistics, workspace, request);
+        // v0.9.0: the outputs of the cases follow those that hold for every value, numbered on.
+        if (OperationText.CaseTable(result, resultOperation, text) is { } cases) AddCaseTable(panel, cases, result, resultOperation, request);
+        else if (result.Cases is not null)
+        {
+            panel.Children.Add(CasesHeading(result, resultOperation, request));
+            int nextOutput = result.Outputs.Length;
+            for (int index = 0; index < result.Cases.Length; index++)
+            {
+                var item = result.Cases[index];
+                var block = CaseHeading(parameter!, item, index + 1);
+                panel.Children.Add(new Border { Child = block, Style = StudioVisuals.Style("StudioCaseStyle") });
+                AddOutputs(block, item.Outputs, nextOutput, result, resultOperation, statistics, workspace, request);
+                nextOutput += item.Outputs.Length;
+            }
+        }
+        if (workspace && outputViews.Count > 0) SelectOutput(0);
+        AddSteps(panel, result, resultOperation);
+        if (result.Outputs.Length == 0 && result.Cases is null)
+            panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result, request)));
+    }
+
+    /// <summary>The first output that can be used as A or B (Alt+A, Alt+B); v0.9.0: also one of a case, unless the cases are a table.</summary>
+    private ResultMatrix? FirstReusable(CalculationResult result, string code)
+    {
+        var cases = OperationText.CaseTable(result, code, text) is null ? result.Cases ?? [] : [];
+        return result.Outputs.Concat(cases.SelectMany(item => item.Outputs)).FirstOrDefault(output => output.CanReuse);
+    }
+
+    /// <summary>
+    /// Some outputs of a result, side by side where they fit: all of them, or those of one case (v0.9.0).
+    /// nextOutput is the number of outputs of the result shown before them.
+    /// </summary>
+    private void AddOutputs(StackPanel parent, ResultMatrix[] group, int nextOutput, CalculationResult result, string resultOperation,
+        CalculationStatistics? statistics, bool workspace, CalculationRequest request)
+    {
+        if (group.Length == 0) return;
+        var outputMode = statistics?.Mode ?? mode;
+        string? parameter = result.Parameters?.FirstOrDefault();
+        var firstReusable = FirstReusable(result, resultOperation);
         // v0.7.0: jordan shows λ, alg, geo and blocks as one table; a quadratic form its standard form before Δ. These
         // and the formulas of Aᵏ and eᴬ take the full width.
         ResultMatrix[] table = resultOperation == "jordan" ? OperationText.EigenvalueColumns(result) : [];
         var standardForm = OperationText.StandardFormSource(result);
+        int outputCount = result.Outputs.Length + (result.Cases?.Sum(item => item.Outputs.Length) ?? 0);
+        var outputs = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
+        parent.Children.Add(outputs);
         var wide = new HashSet<UIElement>();
         void AddOutput(FrameworkElement view, bool fullWidth)
         {
@@ -754,9 +836,9 @@ public sealed partial class MainWindow : Window
             outputs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             StudioVisuals.Place(outputs, view, outputs.Children.Count, 0);
         }
-        for (int outputIndex = 0; outputIndex < result.Outputs.Length; outputIndex++)
+        foreach (var item in group)
         {
-            var item = result.Outputs[outputIndex];
+            int outputIndex = nextOutput++;
             bool eigenvalues = table.Contains(item);
             if (eigenvalues && item != table[0]) continue;   // a column of the table already shown
             if (standardForm is not null && item.Name == "Δ") AddOutput(StandardFormBlock(standardForm, outputMode), true);
@@ -766,7 +848,7 @@ public sealed partial class MainWindow : Window
             // With several workspace outputs, the one last clicked or focused is the selected output (Ctrl+E exports
             // it); a frame marks it.
             Border? frame = null;
-            if (workspace && result.Outputs.Length > Math.Max(1, table.Length))
+            if (workspace && outputCount > Math.Max(1, table.Length))
             {
                 frame = new Border { Child = block, Style = StudioVisuals.Style("StudioOutputStyle") };
                 int index = outputViews.Count;
@@ -818,8 +900,7 @@ public sealed partial class MainWindow : Window
             if (workspace) outputViews.Add((items, frame, export, latex, toolbar));
             if (workspace && item.CanReuse)
             {
-                bool first = !reuseShortcuts;
-                reuseShortcuts = true;
+                bool first = ReferenceEquals(item, firstReusable);
                 var useA = Tool(T("Use as A", "送回 A", "A に設定"), Symbol.Add, () => { Use(model.A, item); return Task.CompletedTask; }, $"result-use-a-{outputIndex + 1}");
                 var useB = Tool(T("Use as B", "送回 B", "B に設定"), Symbol.Add, () => { Use(model.B, item); return Task.CompletedTask; }, $"result-use-b-{outputIndex + 1}");
                 if (first)
@@ -831,7 +912,7 @@ public sealed partial class MainWindow : Window
                 toolbar.SecondaryCommands.Add(useB);
             }
             // Exact eigen: E, P and D with square roots, and λ≈, are shown but not offered, with the reason.
-            string? reuseNote = workspace ? OperationText.ReuseNote(resultOperation, item, text) : null;
+            string? reuseNote = workspace ? OperationText.ReuseNote(resultOperation, item, text, parameter) : null;
             if (reuseNote is not null)
             {
                 foreach (var (label, target) in new[] { (T("Use as A", "送回 A", "A に設定"), "a"), (T("Use as B", "送回 B", "B に設定"), "b") })
@@ -842,18 +923,28 @@ public sealed partial class MainWindow : Window
                     toolbar.SecondaryCommands.Add(unavailable);
                 }
             }
-            if (outputIndex == 0)
+            if (outputIndex == 0 && result.Outputs.Length > 0)
                 toolbar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result, request)));
             block.Children.Add(toolbar);
             string valuesId = outputIndex == 0 ? "result-values" : $"result-values-{outputIndex + 1}";
             if (scalarResult)
             {
                 var shown = ExactText.Cell(item.Display[0][0], RepeatingDecimals, text);
-                var number = NumericLabel(shown.Text);
-                number.FontSize = 36;
+                string? factored = OperationText.FactoredDeterminant(item);
+                bool holdsParameter = parameter is not null && shown.Text.Contains(parameter, StringComparison.Ordinal);
+                var number = NumericLabel(holdsParameter ? OperationText.Styled(shown.Text) : shown.Text);
+                number.FontSize = holdsParameter ? 24 : 36;
                 number.TextWrapping = TextWrapping.Wrap;
                 AutomationProperties.SetAutomationId(number, valuesId);
                 block.Children.Add(number);
+                // v0.9.0: a determinant with a parameter also as a product.
+                if (factored is not null)
+                {
+                    var product = NumericLabel(factored);
+                    product.TextWrapping = TextWrapping.Wrap;
+                    AutomationProperties.SetAutomationId(product, valuesId + "-factored");
+                    block.Children.Add(product);
+                }
                 // The other form below; the too-long note only when decimals were asked for (fractions are the norm).
                 if (shown.Detail is not null && (shown.Detail.StartsWith('=') || RepeatingDecimals))
                 {
@@ -873,8 +964,8 @@ public sealed partial class MainWindow : Window
                 shown.TextWrapping = TextWrapping.Wrap;
                 AutomationProperties.SetAutomationId(shown, valuesId);
                 block.Children.Add(shown);
-                // v0.7.0: m(λ) also as a product of its factors.
-                if (item.Name == "m(λ)" && item.Factors is { } factors)
+                // v0.7.0: m(λ) also as a product of its factors; v0.9.0: so is p(λ) with a parameter.
+                if ((item.Name == "m(λ)" || item.Name == "p(λ)") && item.Factors is { } factors)
                 {
                     var product = NumericLabel("= " + ExactFormat.Factored(factors, true, RepeatingDecimals));
                     product.TextWrapping = TextWrapping.Wrap;
@@ -904,7 +995,6 @@ public sealed partial class MainWindow : Window
                 block.Children.Add(note);
             }
         }
-        if (workspace && outputViews.Count > 0) SelectOutput(0);
         if (outputs.Children.Count > 1)
         {
             outputs.ColumnDefinitions.Add(new ColumnDefinition());
@@ -931,6 +1021,10 @@ public sealed partial class MainWindow : Window
                 }
             };
         }
+    }
+
+    private void AddSteps(StackPanel panel, CalculationResult result, string resultOperation)
+    {
         if (result.Steps.Length != 0)
         {
             var expander = new Expander
@@ -972,7 +1066,8 @@ public sealed partial class MainWindow : Window
                     AutomationProperties.SetAutomationId(caption, "step-snapshot-name");
                     snapshot.Children.Add(caption);
                 }
-                AddPreview(snapshot, item.Snapshot.Display, "step-values", OperationText.RowLabels(item, text));
+                if (OperationText.SignTable(item, text) is { } signs) AddPreview(snapshot, signs.Cells, "step-values", signs.Labels);
+                else AddPreview(snapshot, item.Snapshot.Display, "step-values", OperationText.RowLabels(item, text));
             }
             stepList.ValueChanged += (_, a) => ShowStep((int)a.NewValue - 1);
             details.Children.Add(stepHeading);
@@ -982,8 +1077,98 @@ public sealed partial class MainWindow : Window
             expander.Content = details;
             panel.Children.Add(expander);
         }
+    }
+
+    /// <summary>The bar above the cases of a result with a parameter: all of them as LaTeX, and the report.</summary>
+    private CommandBar CasesHeading(CalculationResult result, string code, CalculationRequest request)
+    {
+        var bar = StudioVisuals.Toolbar();
+        AutomationProperties.SetAutomationId(bar, "cases-tools");
+        string parameter = result.Parameters[0];
+        var title = StudioVisuals.Section(T($"Cases by the value of {parameter}", $"依 {parameter} 的值分情況", $"{parameter} の値による場合分け"));
+        title.VerticalAlignment = VerticalAlignment.Center;
+        bar.Content = title;
+        bar.SecondaryCommands.Add(Tool(T("Copy all cases as LaTeX", "將所有情況複製為 LaTeX", "すべての場合を LaTeX としてコピー"), Symbol.Copy,
+            () => CopyCases(result, code), "cases-latex"));
         if (result.Outputs.Length == 0)
-            panel.Children.Add(AsyncCommand(T("Export report", "匯出報告", "レポートを保存"), () => SaveReport(result, request)));
+            bar.SecondaryCommands.Add(Tool(T("Export report", "匯出報告", "レポートを保存"), Symbol.Document, () => SaveReport(result, request), "cases-report"));
+        return bar;
+    }
+
+    private async Task CopyCases(CalculationResult result, string code)
+    {
+        var options = LatexExport.Options(preferences, ArithmeticMode.Exact);
+        CopyText(await Task.Run(() => LatexExport.Cases(result, code, options)));
+    }
+
+    /// <summary>When a case applies and what holds then; its outputs are added below.</summary>
+    private StackPanel CaseHeading(string parameter, ParameterCase item, int number)
+    {
+        var block = Column();
+        var condition = NumericLabel(OperationText.Condition(parameter, item, text));
+        condition.FontSize = 18;
+        condition.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        condition.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetAutomationId(condition, $"case-{number}-condition");
+        AutomationProperties.SetHeadingLevel(condition, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3);
+        block.Children.Add(condition);
+        if (OperationText.CaseStatus(item, text) is { Length: > 0 } status)
+        {
+            var label = Label(status);
+            AutomationProperties.SetAutomationId(label, $"case-{number}-status");
+            block.Children.Add(label);
+        }
+        return block;
+    }
+
+    /// <summary>The cases with a number or a class each, one row a case; for quadratic-form also where it is definite.</summary>
+    private void AddCaseTable(StackPanel panel, (string[] Header, string[][] Rows) cases, CalculationResult result, string code, CalculationRequest request)
+    {
+        var bar = CasesHeading(result, code, request);
+        bar.PrimaryCommands.Add(Tool(T("Copy", "複製", "コピー"), Symbol.Copy, () =>
+        {
+            CopyPlain(string.Join(Environment.NewLine, cases.Rows.Select(row => string.Join('\t', row))));
+            return Task.CompletedTask;
+        }, "cases-copy"));
+        panel.Children.Add(bar);
+        var grid = new Grid { ColumnSpacing = 28, RowSpacing = 7, Margin = new Thickness(8, 6, 8, 6) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int column = 0; column < cases.Header.Length; column++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var header = StudioVisuals.Caption(cases.Header[column]);
+            header.TextWrapping = TextWrapping.NoWrap;
+            StudioVisuals.Place(grid, header, 0, column);
+        }
+        for (int row = 0; row < cases.Rows.Length; row++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int column = 0; column < cases.Header.Length; column++)
+            {
+                string cell = cases.Rows[row][column];
+                // Conditions and ranks are numbers; what holds then is a word.
+                var value = column == 0 || cell.All(char.IsAsciiDigit) ? NumericLabel(cell) : new TextBlock { Text = cell, IsTextSelectionEnabled = true };
+                value.VerticalAlignment = VerticalAlignment.Center;
+                AutomationProperties.SetAutomationId(value, $"case-{row + 1}-{column switch { 0 => "condition", _ when column == cases.Header.Length - 1 && code != "rank" => "status", 1 => "rank", _ => "status" }}");
+                StudioVisuals.Place(grid, value, row + 1, column);
+            }
+        }
+        var scroll = new ScrollViewer
+        {
+            Content = grid, HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        AutomationProperties.SetAutomationId(scroll, "cases-table");
+        AutomationProperties.SetName(scroll, T("Cases", "各種情況", "場合分け"));
+        panel.Children.Add(scroll);
+        var summary = OperationText.DefiniteSummary(result, text);
+        for (int line = 0; line < summary.Count; line++)
+        {
+            var label = Label(summary[line]);
+            label.IsTextSelectionEnabled = true;
+            AutomationProperties.SetAutomationId(label, $"definite-{line + 1}");
+            panel.Children.Add(label);
+        }
     }
 
     /// <summary>An output's name on the heatmap page; the operations and exact modes since v0.7.0 name theirs as the workspace does.</summary>
@@ -1279,7 +1464,9 @@ public sealed partial class MainWindow : Window
     private Task CopyResultLatex()
     {
         if (resultPanel is null) return Task.CompletedTask;   // not a calculation page
-        if (model.Result?.Outputs is not { Length: > 0 } || selectedOutput >= outputViews.Count)
+        // v0.9.0: the rank by cases is a table without outputs, copied as a whole.
+        if (outputViews.Count == 0 && model.Result is { Cases: not null } byCases) return CopyCases(byCases, resultCode);
+        if (model.Result is null || selectedOutput >= outputViews.Count)
         {
             Message(T("There is no result output to copy.", "沒有可複製的運算結果。", "コピーできる計算結果がありません。"), InfoBarSeverity.Informational);
             return Task.CompletedTask;
@@ -1333,7 +1520,7 @@ public sealed partial class MainWindow : Window
     private void ExportResult()
     {
         if (resultPanel is null) return;   // not a calculation page
-        if (model.Result is not { Outputs.Length: > 0 } result || selectedOutput >= outputViews.Count)
+        if (model.Result is not { } result || selectedOutput >= outputViews.Count)
         {
             Message(T("There is no result output to export.", "沒有可匯出的運算結果。", "エクスポートできる計算結果がありません。"), InfoBarSeverity.Informational);
             return;
@@ -1344,7 +1531,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Alt+A / Alt+B: the first reusable output of the workspace result into A or B.</summary>
     private void UseResult(MatrixEditorModel destination)
     {
-        if (resultPanel is null || model.Result?.Outputs.FirstOrDefault(output => output.CanReuse) is not { } item) return;
+        if (resultPanel is null || model.Result is not { } result || FirstReusable(result, resultCode) is not { } item) return;
         Use(destination, item);
     }
 
@@ -1658,7 +1845,7 @@ public sealed partial class MainWindow : Window
             mode == ArithmeticMode.Exact ? "exact" : "float", operation,
             new(scalar, exponent, rows, columns, minimum, maximum, seed, tolerance, steps,
                 entryRow, entryColumn, expandAlongColumn, expansionIndex, integerBasis));
-        // Version 6 for a v0.8.0 operation or exact mode, 5 for a v0.7.0 operation, 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
+        // Version 7 with a parameter or substitute (v0.9.0), 6 for a v0.8.0 operation or exact mode, 5 for a v0.7.0 operation, 4 for char-poly and exact eigen (v0.6.0), 3 for a v0.5.0 operation; otherwise 1 only when v0.2.0
         // could calculate the content in this mode, so such workspaces still open there, and 2 when v0.3.0 is needed.
         var savedMode = mode;
         await Task.Run(() => WorkspaceViewModel.SaveWorkspace(path,

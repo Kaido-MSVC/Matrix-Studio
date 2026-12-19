@@ -293,8 +293,8 @@ public sealed class V070Tests
         foreach (string operation in New)
             foreach (var mode in new[] { ArithmeticMode.Exact, ArithmeticMode.Float })
                 Assert.AreEqual(5, WorkspaceViewModel.VersionFor(operation, a, a, "1", mode), operation);
-        // Every other operation keeps 1 to 4, or has 6 (V080Tests).
-        foreach (string operation in MatrixEngine.Operations.Except(New))
+        // Every other operation keeps 1 to 4, or has 6 (V080Tests); substitute has 7 (V090Tests).
+        foreach (string operation in MatrixEngine.Operations.Except([.. New, "substitute"]))
             foreach (var mode in new[] { ArithmeticMode.Exact, ArithmeticMode.Float })
             {
                 int expected = OperationText.NeedsV080(operation, mode) ? 6 : operation == "char-poly" || operation == "eigen" && mode == ArithmeticMode.Exact ? 4 : OperationText.IsNew(operation) ? 3 : 1;
@@ -335,7 +335,7 @@ public sealed class V070Tests
                 }
                 catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { }
             }
-            File.WriteAllText(path, saved.Replace("\"Version\": 5", "\"Version\": 7"));
+            File.WriteAllText(path, saved.Replace("\"Version\": 5", "\"Version\": 8"));
             Assert.AreEqual("Unsupported workspace data.", Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path)).Message);
         }
         finally { folder.Delete(true); }

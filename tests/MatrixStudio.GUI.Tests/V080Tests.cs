@@ -224,7 +224,7 @@ public sealed class V080Tests
                 File.WriteAllText(path, saved.Replace("\"Version\": 6", $"\"Version\": {version}"));
                 Assert.AreEqual(version, WorkspaceViewModel.ReadWorkspace(path).Version);
             }
-            foreach (int version in new[] { 0, 7 })
+            foreach (int version in new[] { 0, 8 })
             {
                 File.WriteAllText(path, saved.Replace("\"Version\": 6", $"\"Version\": {version}"));
                 Assert.AreEqual("Unsupported workspace data.", Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceViewModel.ReadWorkspace(path)).Message);

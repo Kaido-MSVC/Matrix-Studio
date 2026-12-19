@@ -124,6 +124,15 @@ internal static class ExpressionText
         string head = location.Length == 0 ? shown : $"{location}  {shown}";
         if (!info.IsValid)
             return ($"{head}{text.Get(": ", "：", "：")}{Describe(info.Error, text, localize)}", true);
+        // v0.9.0: "k → parameter k", "2(k+1) → read as 2 * (k + 1) = 2k+2, parameter k".
+        if (info.Parameter is { } name)
+        {
+            string parameter = text.Get($"parameter {name}", $"參數 {name}", $"パラメーター {name}");
+            if (shown == name) return ($"{head} → {parameter}", false);
+            string written = Shorten(info.Normalized, 120), simplified = Shorten(info.Value, 120);
+            string equals = written.Replace(" ", "") == simplified ? "" : " = " + simplified;
+            return ($"{head} → {text.Get($"read as {written}{equals}, ", $"解讀為 {written}{equals}，", $"{written}{equals} と解釈、")}{parameter}", false);
+        }
         // Exact: "= 7/3 = 2.(3)"; the decimal is left out when it is the same text or longer than the limit.
         string decimals = mode == ArithmeticMode.Exact ? ExactFormat.ToRepeating(info.Value, ExactFormat.DefaultMaxDigits) : "";
         string value = mode == ArithmeticMode.Exact

@@ -85,7 +85,7 @@ internal sealed class MatrixEditor : StackPanel
         debounce = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
         debounce.Interval = TimeSpan.FromMilliseconds(150);
         debounce.IsRepeating = false;
-        debounce.Tick += (_, _) => Reinterpret();
+        debounce.Tick += (_, _) => Edited();
         Unloaded += (_, _) => debounce.Stop();
         Spacing = 10;
         Identify(this, "editor");
@@ -299,7 +299,7 @@ internal sealed class MatrixEditor : StackPanel
                     if (!extending) (anchorRow, anchorColumn) = (row, column);
                     PaintSelection();
                     debounce.Stop();
-                    Reinterpret();
+                    Edited();
                 };
                 box.Paste += async (_, args) => { args.Handled = true; await PasteAsync(); };
                 box.PreviewKeyDown += (_, args) => OnKey(box, args, row, column);
@@ -310,6 +310,13 @@ internal sealed class MatrixEditor : StackPanel
         UpdateScrollBarClearance();
         PaintSelection();
         Reinterpret();
+    }
+
+    /// <summary>After typing, or on the way to another cell: the cells are read again, and the window looks for a parameter (v0.9.0).</summary>
+    private void Edited()
+    {
+        Reinterpret();
+        changed();
     }
 
     /// <summary>
