@@ -58,7 +58,9 @@ internal static class TaskbarIcon
         finally { Marshal.FreeCoTaskMem(value.Text); }
     }
 
+    // Only from System32, never from the application folder (CA5392).
     [DllImport("shell32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int SHGetPropertyStoreForWindow(nint hwnd, in Guid iid, out IPropertyStore store);
 
     [StructLayout(LayoutKind.Sequential)]
