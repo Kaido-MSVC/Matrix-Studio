@@ -33,6 +33,8 @@ foreach ($project in 'GUI','CLI') {
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'licenses') -Destination $payload -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination (Join-Path $payload 'GUI') -Force
+# Notices that do not match what was published stop the release here, before any ZIP is made.
+& (Join-Path $PSScriptRoot 'Test-Notices.ps1') -PayloadDirectory $payload
 $zip = Join-Path $output "MatrixStudio-v$version-win-x64-Portable.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 $cliZip = Join-Path $output "MatrixStudio-CLI-v$version-win-x64-Portable.zip"

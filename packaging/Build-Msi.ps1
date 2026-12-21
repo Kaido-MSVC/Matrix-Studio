@@ -23,13 +23,16 @@ try {
     $windowsSdkTerms = $reader.Text
 }
 finally { $reader.Dispose() }
+# The .NET Library License of the shipped runtime; Test-Notices.ps1 (run by Build-Release.ps1) checks its version.
+$libraryLicense = @(Get-ChildItem -LiteralPath (Join-Path $root 'licenses') -Filter 'DotNet-*-Library-License.txt')
+if ($libraryLicense.Count -ne 1) { throw "Expected one licenses/DotNet-*-Library-License.txt, found $($libraryLicense.Count)." }
 $sections = @(
     "Matrix Studio v$productVersion",
     'The project license covers Matrix Studio source. By selecting the acceptance checkbox, you agree to the separate Microsoft terms shown below for the bundled components.',
     (Get-Content -Raw -LiteralPath (Join-Path $root 'LICENSE')),
     (Get-Content -Raw -LiteralPath (Join-Path $root 'licenses/WindowsAppSDK-winui-LICENSE.txt')),
     $windowsSdkTerms,
-    (Get-Content -Raw -LiteralPath (Join-Path $root 'licenses/DotNet-11.0.0-Library-License.txt'))
+    (Get-Content -Raw -LiteralPath $libraryLicense[0].FullName)
 )
 $doc = [System.Text.StringBuilder]::new()
 [void]$doc.Append('{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Segoe UI;}}\fs18 ')
