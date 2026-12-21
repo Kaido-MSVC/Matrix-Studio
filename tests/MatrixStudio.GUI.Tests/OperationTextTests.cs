@@ -127,7 +127,8 @@ public sealed class OperationTextTests
             "RREF(Aᵀ)",
             "自由變數 y₃：y₃ = 1 → N(Aᵀ) 的第 1 個基底向量"
         }, Explained(subspaces, "subspaces", Zh));
-        Assert.AreEqual("ピボット列 1、3 → C(A) は A の第 1、3 列", OperationText.Step(subspaces.Steps[6], "subspaces", Ja));
+        // Index 4 since v1.0 (6 before): the RREF no longer lists R1 ÷ (1) and R2 ÷ (1).
+        Assert.AreEqual("ピボット列 1、3 → C(A) は A の第 1、3 列", OperationText.Step(subspaces.Steps[4], "subspaces", Ja));
         var adjugate = Steps("adjugate", "2,1,1\n1,3,2\n1,0,0");
         Assert.AreEqual("Minor M[1,2] = -2; cofactor C[1,2] = (−1)^(1+2) · M[1,2] = 2", OperationText.Step(adjugate.Steps[2], "adjugate", En));
         Assert.AreEqual("adj(A) = Cᵀ", OperationText.Step(adjugate.Steps[^1], "adjugate", En));
