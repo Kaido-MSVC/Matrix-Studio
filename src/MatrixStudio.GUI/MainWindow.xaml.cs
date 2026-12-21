@@ -1708,9 +1708,19 @@ public sealed partial class MainWindow : Window
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
+    /// <summary>
+    /// The save dialog. formats: what this save can write, the remembered one first. With more than one, the first
+    /// choice lists them all (v1.0, R5): a typed "x.csv" is then kept as it is, where a TEX choice made it "x.csv.tex";
+    /// a name without one of these extensions gets the first. The single types follow as before.
+    /// </summary>
     private async Task<string?> SavePath(string suggested, params string[] formats)
     {
         var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = suggested };
+        if (formats.Length > 1)
+        {
+            picker.DefaultFileExtension = "." + formats[0];
+            picker.FileTypeChoices.Add(T("All supported formats", "所有支援的格式", "対応しているすべての形式"), [.. formats.Select(format => "." + format)]);
+        }
         foreach (var format in formats) picker.FileTypeChoices.Add(format.ToUpperInvariant(), ["." + format]);
         return (await picker.PickSaveFileAsync())?.Path;
     }

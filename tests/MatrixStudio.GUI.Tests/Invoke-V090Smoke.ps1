@@ -1,7 +1,8 @@
 [CmdletBinding(DefaultParameterSetName = 'App')]
 param(
-    # The app to test: started with "csv" as the export type (the save dialog lists the type used last first, so a person's
-    # own "tex" would save case-output.csv.tex), then stopped, and the preferences put back byte for byte.
+    # The app to test: started with "csv" as the export type (up to v0.9.0 the save dialog's first type was the one used
+    # last, so a person's own "tex" saved case-output.csv.tex; from v1.0 the first choice lists every format and the name
+    # is kept, but the run starts the same way), then stopped, and the preferences put back byte for byte.
     [Parameter(Mandatory, ParameterSetName = 'App')][string]$App,
     # Or the window of an app that runs already; its export type must be csv, and its preferences are left as they are.
     [Parameter(Mandatory, ParameterSetName = 'Window')][long]$Hwnd,

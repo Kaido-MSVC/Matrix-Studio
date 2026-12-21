@@ -40,6 +40,7 @@
   - `cramer`：「det(A) = 0: Cramer's rule does not apply…」→「At the selected tolerance, A is treated as singular, so Cramer's rule does not apply…」。例如 diag(1E200, 1E200, 1E-300) 的 det(A) 是 1E100，舊訊息說它是 0。
   - `inverse`、`power`（負次方）：「The matrix is singular at the selected tolerance.」→「At the selected tolerance, the matrix is treated as singular, so it cannot be inverted.」；GUI 的中文、日文原本沒有「在指定容差下」，現在有。
   - 浮點消去法步驟找不到主元時的訊息改寫，並補上中文、日文翻譯（原本只有英文）。
+- GUI 匯出（結果、A／B、報告）時，在檔名打上另一種支援格式的副檔名，不再存成 `case-output.csv.tex` 這種重複的副檔名。存檔對話方塊的類型清單第一項改為「所有支援的格式」，只列這次匯出能寫的格式（公式輸出不含 CSV、TSV），各個單一類型照舊列在後面。檔名沒有支援格式的副檔名時，補上上次用過的格式（例如 `x` → `x.tex`、`x.xyz` → `x.xyz.tex`）。刻意取的 `x.csv.tex` 照原樣保留。檔案已存在時，由 Windows 針對實際的檔名詢問是否取代。如果在清單中明確選了單一類型，Windows 仍照該類型補上副檔名。
 - GUI 浮點模式的最小平方法，結果標題由「特解」改為「最小平方解 x̂」，與精確模式相同（英文 Least-squares solution x̂、日文 最小二乗解 x̂）。CLI 與匯出檔不受影響。
 
 ## v0.9.0（2026-12-20）
