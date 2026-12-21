@@ -1,0 +1,3 @@
+# Golden outputs and their inputs are compared byte for byte (line ends, BOM): never converted. -text rather than
+# binary, so git diff still shows a change of a golden file as text when it is reviewed.
+* -text

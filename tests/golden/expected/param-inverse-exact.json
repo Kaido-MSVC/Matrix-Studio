@@ -1,0 +1,72 @@
+{
+  "Outputs": [],
+  "Steps": [],
+  "Status": "depends-on-parameter",
+  "RelativeResidual": null,
+  "Warnings": [],
+  "Parameters": [
+    "k"
+  ],
+  "Cases": [
+    {
+      "Kind": "general",
+      "Excluded": [
+        "1",
+        "-2"
+      ],
+      "Status": "invertible",
+      "Outputs": [
+        {
+          "Name": "inverse",
+          "Cells": [
+            [
+              "(k\u002B1)/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))"
+            ],
+            [
+              "-1/((k-1)(k\u002B2))",
+              "(k\u002B1)/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))"
+            ],
+            [
+              "-1/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))",
+              "(k\u002B1)/((k-1)(k\u002B2))"
+            ]
+          ],
+          "Display": [
+            [
+              "(k\u002B1)/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))"
+            ],
+            [
+              "-1/((k-1)(k\u002B2))",
+              "(k\u002B1)/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))"
+            ],
+            [
+              "-1/((k-1)(k\u002B2))",
+              "-1/((k-1)(k\u002B2))",
+              "(k\u002B1)/((k-1)(k\u002B2))"
+            ]
+          ],
+          "CanReuse": false
+        }
+      ]
+    },
+    {
+      "Kind": "value",
+      "Value": "1",
+      "Status": "singular",
+      "Outputs": []
+    },
+    {
+      "Kind": "value",
+      "Value": "-2",
+      "Status": "singular",
+      "Outputs": []
+    }
+  ]
+}

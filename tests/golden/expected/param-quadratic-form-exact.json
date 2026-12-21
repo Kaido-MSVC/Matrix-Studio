@@ -1,0 +1,78 @@
+{
+  "Outputs": [
+    {
+      "Name": "\u0394",
+      "Cells": [
+        [
+          "1"
+        ],
+        [
+          "-k^2\u002B4"
+        ]
+      ],
+      "Display": [
+        [
+          "1"
+        ],
+        [
+          "-k^2\u002B4"
+        ]
+      ],
+      "CanReuse": true
+    }
+  ],
+  "Steps": [],
+  "Status": "depends-on-parameter",
+  "RelativeResidual": null,
+  "Warnings": [],
+  "Parameters": [
+    "k"
+  ],
+  "Cases": [
+    {
+      "Kind": "interval",
+      "Interval": {
+        "Lower": "-\u221E",
+        "Upper": "-2",
+        "LowerClosed": false,
+        "UpperClosed": false
+      },
+      "Status": "indefinite",
+      "Outputs": []
+    },
+    {
+      "Kind": "value",
+      "Value": "-2",
+      "Status": "positive-semidefinite",
+      "Outputs": []
+    },
+    {
+      "Kind": "interval",
+      "Interval": {
+        "Lower": "-2",
+        "Upper": "2",
+        "LowerClosed": false,
+        "UpperClosed": false
+      },
+      "Status": "positive-definite",
+      "Outputs": []
+    },
+    {
+      "Kind": "value",
+      "Value": "2",
+      "Status": "positive-semidefinite",
+      "Outputs": []
+    },
+    {
+      "Kind": "interval",
+      "Interval": {
+        "Lower": "2",
+        "Upper": "\u221E",
+        "LowerClosed": false,
+        "UpperClosed": false
+      },
+      "Status": "indefinite",
+      "Outputs": []
+    }
+  ]
+}

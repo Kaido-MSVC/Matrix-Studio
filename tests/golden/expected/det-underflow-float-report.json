@@ -1,0 +1,24 @@
+{
+  "Outputs": [
+    {
+      "Name": "result",
+      "Cells": [
+        [
+          "0"
+        ]
+      ],
+      "Display": [
+        [
+          "0"
+        ]
+      ],
+      "CanReuse": true
+    }
+  ],
+  "Steps": [],
+  "Status": "",
+  "RelativeResidual": null,
+  "Warnings": [
+    "The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value."
+  ]
+}

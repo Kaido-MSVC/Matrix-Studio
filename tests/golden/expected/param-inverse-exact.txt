@@ -1,0 +1,12 @@
+depends-on-parameter
+parameter k
+
+k ≠ 1, k ≠ -2: invertible
+inverse
+(k+1)/((k-1)(k+2)) -1/((k-1)(k+2)) -1/((k-1)(k+2))
+-1/((k-1)(k+2)) (k+1)/((k-1)(k+2)) -1/((k-1)(k+2))
+-1/((k-1)(k+2)) -1/((k-1)(k+2)) (k+1)/((k-1)(k+2))
+
+k = 1: singular
+
+k = -2: singular

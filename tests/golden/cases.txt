@@ -1,0 +1,72 @@
+# Golden outputs of matrixstudio-cli, frozen in v1.0 (docs/COMPATIBILITY.md, section 9).
+# Each line: the expected file in expected/, the exit code, then the arguments. {in} is the inputs folder. The test adds
+# --output <file> --force, as tests/Compare-Baseline.ps1 does. With an exit code other than 0 no file is written and
+# none is expected. A case is exact when its arguments hold "--mode exact"; otherwise floating point.
+# Update only with tests/golden/Update-Golden.ps1 and a CHANGELOG entry (section 4 of COMPATIBILITY).
+
+# From the v1.0 regression baseline (artifacts\v1.0.0-dev\stage3-final), byte for byte.
+# Results, steps and reports; repeating decimals; step numbering without "÷ (1)" (v1.0).
+result-inverse3-exact.txt 0 inverse --a {in}/inv3.csv --mode exact --format txt
+result-inverse3-exact.tex 0 inverse --a {in}/inv3.csv --mode exact --format latex
+result-inverse3-float.txt 0 inverse --a {in}/inv3.csv --mode float --format txt
+steps-inverse3-exact-repeating.txt 0 inverse --a {in}/inv3.csv --mode exact --steps --exact-format repeating
+steps-swap3-exact.txt 0 rref --a {in}/swap3.csv --mode exact --steps --format txt
+steps-swap3-exact.json 0 rref --a {in}/swap3.csv --mode exact --steps --format json
+steps-swap3-exact.tex 0 rref --a {in}/swap3.csv --mode exact --steps --format latex
+steps-solve-none-exact.json 0 solve --a {in}/solveA_rank2.csv --mode exact --b {in}/solveB_none.csv --steps --format json
+steps-solve-infinite-exact.txt 0 solve --a {in}/solveA_rank2.csv --mode exact --b {in}/solveB_infinite.csv --steps --format txt
+v050-cramer-unique-exact-steps.txt 0 cramer --a {in}/solveA_unique.csv --mode exact --b {in}/solveB_unique.csv --steps --format txt
+v050-cramer-unique-exact.tex 0 cramer --a {in}/solveA_unique.csv --mode exact --b {in}/solveB_unique.csv --format latex
+v050-subspaces-sub34-exact-steps.json 0 subspaces --a {in}/sub34.csv --mode exact --steps --format json
+v060-char-poly-complex-exact.txt 0 char-poly --a {in}/eig-rot2.csv --mode exact --format txt
+v060-char-poly-complex-float.json 0 char-poly --a {in}/eig-rot2.csv --mode float --format json
+v070-jordan-repeated-exact.txt 0 jordan --a {in}/jordan4.csv --mode exact --format txt
+v080-svd-tall-exact.json 0 svd --a {in}/ind32.csv --mode exact --format json
+v080-orth-diag-radical-exact-steps.txt 0 orth-diag --a {in}/eig-sym3.csv --mode exact --steps --format txt
+lu-float-lu3.json 0 lu --a {in}/lu3.csv --mode float --format json
+lu-float-lu3-document.tex 0 lu --a {in}/lu3.csv --mode float --format latex --latex-document
+lu-float-lu3-report.txt 0 lu --a {in}/lu3.csv --mode float --report --format txt
+# Floating-point noise written as 0 (section 6).
+eigen-float-eig-sym3.txt 0 eigen --a {in}/eig-sym3.csv --mode float --format txt
+eigen-float-eig-sym3.json 0 eigen --a {in}/eig-sym3.csv --mode float --format json
+eigen-float-eig-sym3.tex 0 eigen --a {in}/eig-sym3.csv --mode float --format latex
+v070-qr-dependent-float.json 0 qr --a {in}/dep3.csv --mode float --format json
+v070-svd-tall-float.txt 0 svd --a {in}/ind32.csv --mode float --format txt
+# -0 written as 0 (section 6).
+steps-inverse3-float.txt 0 inverse --a {in}/inv3.csv --mode float --steps --format txt
+steps-inverse3-float.json 0 inverse --a {in}/inv3.csv --mode float --steps --format json
+steps-inverse3-float.tex 0 inverse --a {in}/inv3.csv --mode float --steps --format latex
+v070-project-float.csv 0 project --a {in}/vecA3.csv --mode float --b {in}/vecB3.csv --format csv
+v070-project-float.json 0 project --a {in}/vecA3.csv --mode float --b {in}/vecB3.csv --format json
+# CSV, and matrix files read back (section 1.4).
+exact-fraction-8-inverse.csv 0 inverse --mode exact --a {in}/fraction-8.csv --format csv
+exact-hilbert-8-determinant.csv 0 determinant --mode exact --a {in}/hilbert-8.csv --format csv
+exact-int-8-rref.csv 0 rref --mode exact --a {in}/int-8.csv --format csv
+read-complex2.json 0 scale --scalar 1 --a {in}/complex2.csv --mode exact --format json
+import-fractions.csv-exact.json 0 scale --scalar 1 --a {in}/import-fractions.csv --mode exact --precision 17 --format json
+import-bom.csv-float.json 0 scale --scalar 1 --a {in}/import-bom.csv --mode float --precision 17 --format json
+import-numbers.json-exact.json 0 scale --scalar 1 --a {in}/import-numbers.json --mode exact --precision 17 --format json
+import-commas.txt-exact.json 0 scale --scalar 1 --a {in}/import-commas.txt --mode exact --precision 17 --format json
+import-plain.csv-float.json 0 scale --scalar 1 --a {in}/import-plain.csv --mode float --precision 17 --format json
+import-blank-lines.csv-exact.json 0 scale --scalar 1 --a {in}/import-blank-lines.csv --mode exact --precision 17 --format json
+
+# Written by v1.0 for this set: the baseline has no TSV, no determinant near the double range, no parameter.
+# TSV (the exact ones and the floating-point inverse as v0.9.0 writes them; the projection has -0 written as 0).
+tsv-inverse3-exact.tsv 0 inverse --a {in}/inv3.csv --mode exact --format tsv
+tsv-rref-swap3-exact.tsv 0 rref --a {in}/swap3.csv --mode exact --format tsv
+tsv-inverse3-float.tsv 0 inverse --a {in}/inv3.csv --mode float --format tsv
+tsv-project-float.tsv 0 project --a {in}/vecA3.csv --mode float --b {in}/vecB3.csv --format tsv
+# Determinant range (section 7): in range though the pivots' product overflows, underflow with a warning, overflow.
+det-in-range-float.txt 0 determinant --a {in}/det-in-range.csv --mode float --format txt
+det-in-range-float.json 0 determinant --a {in}/det-in-range.csv --mode float --format json
+det-underflow-float-report.json 0 determinant --a {in}/det-underflow.csv --mode float --report --format json
+det-overflow-float.txt 4 determinant --a {in}/det-overflow.csv --mode float --format txt
+# One parameter (section 5, as v0.9.0 writes them).
+param-inverse-exact.json 0 inverse --a {in}/param-inverse.csv --mode exact --format json
+param-inverse-exact.txt 0 inverse --a {in}/param-inverse.csv --mode exact --format txt
+param-quadratic-form-exact.json 0 quadratic-form --a {in}/param-form.csv --mode exact --format json
+param-substitute-exact.json 0 substitute --a {in}/param-substitute.csv --mode exact --scalar -2 --format json
+param-determinant-exact.json 0 determinant --a {in}/param-inverse.csv --mode exact --format json
+# Formula of A^k (as v0.9.0 writes it).
+formula-fib2-exact.json 0 power-formula --a {in}/fib2.csv --mode exact --format json
+formula-fib2-exact.txt 0 power-formula --a {in}/fib2.csv --mode exact --format txt

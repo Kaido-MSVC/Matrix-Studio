@@ -1,0 +1,104 @@
+% Matrix Studio 0.9.0: rref, exact, report
+\documentclass{article}
+\usepackage{amsmath}
+\renewcommand{\arraystretch}{1.4}
+\begin{document}
+\section*{Matrix Studio report}
+\noindent Operation: rref\\
+Mode: exact\\
+Size: $A$: $3 \times 3$
+
+\subsection*{Input}
+% A: 3 x 3
+\[
+A = \begin{bmatrix}
+0 & 1 & 2 \\
+1 & 2 & 3 \\
+3 & 1 & 1
+\end{bmatrix}
+\]
+
+\subsection*{Steps}
+
+\paragraph{Step 1} \(\text{Start}\)
+\[
+\begin{bmatrix}
+0 & 1 & 2 \\
+1 & 2 & 3 \\
+3 & 1 & 1
+\end{bmatrix}
+\]
+
+\paragraph{Step 2} \(R_1 \leftrightarrow R_2\)
+\[
+\begin{bmatrix}
+1 & 2 & 3 \\
+0 & 1 & 2 \\
+3 & 1 & 1
+\end{bmatrix}
+\]
+
+\paragraph{Step 3} \(R_3 \leftarrow R_3 - 3R_1\)
+\[
+\begin{bmatrix}
+1 & 2 & 3 \\
+0 & 1 & 2 \\
+0 & -5 & -8
+\end{bmatrix}
+\]
+
+\paragraph{Step 4} \(R_1 \leftarrow R_1 - 2R_2\)
+\[
+\begin{bmatrix}
+1 & 0 & -1 \\
+0 & 1 & 2 \\
+0 & -5 & -8
+\end{bmatrix}
+\]
+
+\paragraph{Step 5} \(R_3 \leftarrow R_3 + 5R_2\)
+\[
+\begin{bmatrix}
+1 & 0 & -1 \\
+0 & 1 & 2 \\
+0 & 0 & 2
+\end{bmatrix}
+\]
+
+\paragraph{Step 6} \(R_3 \div 2\)
+\[
+\begin{bmatrix}
+1 & 0 & -1 \\
+0 & 1 & 2 \\
+0 & 0 & 1
+\end{bmatrix}
+\]
+
+\paragraph{Step 7} \(R_1 \leftarrow R_1 + R_3\)
+\[
+\begin{bmatrix}
+1 & 0 & 0 \\
+0 & 1 & 2 \\
+0 & 0 & 1
+\end{bmatrix}
+\]
+
+\paragraph{Step 8} \(R_2 \leftarrow R_2 - 2R_3\)
+\[
+\begin{bmatrix}
+1 & 0 & 0 \\
+0 & 1 & 0 \\
+0 & 0 & 1
+\end{bmatrix}
+\]
+
+\subsection*{Result}
+% result: 3 x 3
+\[
+\begin{bmatrix}
+1 & 0 & 0 \\
+0 & 1 & 0 \\
+0 & 0 & 1
+\end{bmatrix}
+\]
+\end{document}
