@@ -97,18 +97,27 @@ module internal Numeric =
     let determinantUnderflowWarning =
         "The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value."
 
-    /// det(A) from the LU factors, and whether it underflowed (v1.0). When every partial product of the pivots is a
-    /// normal double, this is the LU determinant as before, bit for bit. Otherwise mantissas and exponents are
-    /// multiplied apart and scaled back once at the end, so the result overflows (∞) or underflows (0, subnormal)
-    /// only when det(A) itself is out of range, whatever the order and size of the pivots. A pivot of 0 keeps the old
-    /// product (det(A) = 0, the matrix is singular, no warning).
-    let determinant (a: Matrix<double>) =
+    /// The warning of an operation with several values (cofactors, Cramer's rule) when one or more of them is below
+    /// the range of normal doubles (v1.0): at most one per calculation.
+    let valuesUnderflowWarning =
+        "Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values."
+
+    /// det(A) from the LU factors (v1.0): the double, and when the pivots' partial products left the normal range,
+    /// det(A) = mantissa · 2^exponent as well (mantissa ±[1, 2)), which holds the value even out of range.
+    /// When every partial product of the pivots is a normal double, the double is the LU determinant as before, bit
+    /// for bit, and there is no scaled form. Otherwise mantissas and exponents are multiplied apart and scaled back once
+    /// at the end, so the double overflows (∞) or underflows (0, subnormal) only when det(A) itself is out of range,
+    /// whatever the order and size of the pivots. A pivot of 0 keeps the old product (0: the matrix is singular),
+    /// unless an earlier partial product overflowed and ∞ · 0 made it NaN: then 0 (v0.9.0 refused such a matrix).
+    let determinantParts (a: Matrix<double>) =
         let lu = a.LU()
         let pivots = lu.U.Diagonal().ToArray()
-        let plain =
-            pivots |> Array.exists (fun p -> p = 0.0 || not (Double.IsFinite p))
-            || (pivots |> Array.scan (*) 1.0 |> Array.forall Double.IsNormal)
-        if plain then lu.Determinant, false
+        if pivots |> Array.exists (fun p -> p = 0.0) then
+            let product = lu.Determinant
+            (if Double.IsNaN product then 0.0 else product), ValueNone
+        elif pivots |> Array.exists (fun p -> not (Double.IsFinite p))
+             || (pivots |> Array.scan (*) 1.0 |> Array.forall Double.IsNormal) then
+            lu.Determinant, ValueNone
         else
             // The sign of the row permutation: (−1)^(n − number of cycles).
             let permutation = lu.P
@@ -130,8 +139,16 @@ module internal Numeric =
                 let k = Math.ILogB mantissa
                 mantissa <- Math.ScaleB(mantissa, -k)
                 exponent <- exponent + e + k
-            let value = Math.ScaleB(mantissa, exponent)
-            value, Double.IsFinite value && not (Double.IsNormal value)
+            Math.ScaleB(mantissa, exponent), ValueSome(mantissa, exponent)
+
+    /// Whether the double of determinantParts underflowed: not singular, but 0 or subnormal.
+    let underflowed (value: double, scaled: (double * int) voption) =
+        scaled.IsSome && Double.IsFinite value && not (Double.IsNormal value)
+
+    /// det(A) and whether it underflowed (v1.0; see determinantParts).
+    let determinant (a: Matrix<double>) =
+        let parts = determinantParts a
+        fst parts, underflowed parts
 
     /// The warning of floating-point least-squares (v0.8.0, decision D10).
     let normalEquationWarning = "The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance."

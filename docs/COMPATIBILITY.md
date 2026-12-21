@@ -91,11 +91,11 @@
 | 絕對值大於 double 上限（約 1.8E308） | 拒絕：`Arithmetic produced an out-of-range result.` | 4 |
 | 在 double 正規數範圍內 | 數值 | 0 |
 | 不是 0，但絕對值小於 double 最小正規數（約 2.2E-308） | 0 或次正規數，並加上警告：`The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value.` | 0 |
-| 有主元為 0（奇異矩陣） | 0，沒有警告 | 0 |
+| 有主元為 0（奇異矩陣） | 0，沒有警告（主元 0 之前的部分乘積溢位時也是 0） | 0 |
 
 - 主元的部分乘積都在正規數範圍內時（一般的矩陣），結果與 v0.9.0 逐位元相同。
 - 部分乘積超出範圍時，尾數與指數分開累乘，最後才換回 double。v0.9.0 依序相乘，例如 diag(1E-200, 1E-200, 1E300) 得到 0、diag(1E200, 1E200, 1E-300) 被拒絕（結束代碼 4），兩者的真值 1E-100、1E100 都在範圍內；v1.0 起輸出正確值。
-- 只適用於 `determinant` 這個運算。
+- 適用於 `determinant`，以及 `minor`、`cofactor-matrix`、`adjugate`、`cofactor-expansion` 的子行列式。有值下溢時，整個運算只加一則警告：`minor` 用上表的警告；其他運算用 `Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values.`
 - 真值超出 double 範圍的矩陣，v1.1 預計以新運算（log|det|）處理，不改變上表。
 
 ## 8. 如何檢查

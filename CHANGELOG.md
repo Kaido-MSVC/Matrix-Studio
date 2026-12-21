@@ -22,7 +22,11 @@
   - diag(1E200, 1E200, 1E-300)：拒絕、**結束代碼 4** → `1E+100`、**結束代碼 0**。真值在範圍內的矩陣，結束代碼從 4 變成 0。
   - 真值大於 double 上限的矩陣照舊拒絕，結束代碼 4，例如 diag(1E200, 1E200)。
   - 真值不是 0、但小於 double 最小正規數（約 2.2E-308）時，輸出 0 或次正規數，並加上警告「The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value.」（GUI 有中文與日文翻譯），結束代碼 0。例如 diag(1E-200, 1E-200)：`0`，v0.9.0 沒有警告；diag(1E-160, 1E-160)：數值仍是 `9.999888672E-321`（最接近 1E-320 的次正規數，只有約 4 位有效數字），v1.0 加上警告。
-  - 奇異矩陣（有主元為 0）仍是 0，沒有警告。
+  - 奇異矩陣（有主元為 0）仍是 0，沒有警告。v0.9.0 中，主元 0 之前的部分乘積若已溢位，會得到 ∞ · 0 而被拒絕（結束代碼 4），例如 diag(1E200, 1E200, 0)；現在輸出 `0`，結束代碼 0。
+- **`minor`、`cofactor-matrix`、`adjugate`、`cofactor-expansion` 的浮點子行列式採用同樣的規則**：只有值本身超出範圍才溢位或下溢；一般矩陣的結果與 v0.9.0 逐位元相同。
+  - diag(1E200, 1E200, 1E-300, 1E-100) 的 `cofactor-matrix`、`adjugate`：拒絕、**結束代碼 4** → 輸出（C₄₄ = `1E+100`、C₃₃ = `1E+300`），**結束代碼 0**；沿第 4 列的 `cofactor-expansion`：det(A) = `1`。
+  - 有值大於 double 上限時照舊拒絕，結束代碼 4。
+  - 有值下溢時，整個運算只加一則警告：`minor` 用 `determinant` 的警告文字；其他三個運算用「Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values.」（GUI 有中文與日文翻譯）。
 
 ### 修正
 

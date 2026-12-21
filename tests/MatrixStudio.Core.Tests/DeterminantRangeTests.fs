@@ -65,7 +65,8 @@ type DeterminantRangeTests() =
 
     [<TestMethod>]
     member _.SingularHasNoWarning() =
-        for text in [ "1 2;2 4"; "1E-200 1E-200;1E-200 1E-200"; "1E200 1E200 0;1E200 1E200 0;0 0 1E-300" ] do
+        // The last: 1E200 · 1E200 overflows before the pivot 0, and ∞ · 0 is NaN; v0.9.0 refused it (exit code 4).
+        for text in [ "1 2;2 4"; "1E-200 1E-200;1E-200 1E-200"; "1E200 1E200 0;1E200 1E200 0;0 0 1E-300"; "1E200 0 0;0 1E200 0;0 0 0" ] do
             let result = run text
             Assert.AreEqual(0.0, value result, text)
             Assert.IsEmpty(result.Warnings, text)

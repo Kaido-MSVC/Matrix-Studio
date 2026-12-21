@@ -339,7 +339,18 @@ module internal Cofactors =
                 if s[n - 1] < s[0] * sqrt request.Tolerance then trace.Warn("The matrix is ill-conditioned at the selected tolerance.")
                 s |> Seq.filter (fun value -> value > s[0] * request.Tolerance) |> Seq.length
         token.ThrowIfCancellationRequested()
-        let det (m: Matrix<double>) = if m.RowCount = 0 then 1.0 else m.LU().Determinant
+        // v1.0: minors and cofactors overflow or underflow only when the value itself is out of range (the
+        // determinant of Numeric, bit for bit the old LU product otherwise); an underflow gives one warning per
+        // calculation, not one per value.
+        let mutable underflow = false
+        let det (m: Matrix<double>) =
+            if m.RowCount = 0 then 1.0
+            else
+                let value, under = Numeric.determinant m
+                if under then underflow <- true
+                value
+        // Cramer's rule keeps the plain LU product until its own change.
+        let plainDet (m: Matrix<double>) = if m.RowCount = 0 then 1.0 else m.LU().Determinant
         let minor i j = DenseMatrix.OfArray(submatrix (x.ToArray()) i j) :> Matrix<double>
         // + 0.0 turns a negative zero into 0, so a zero cofactor is not shown as "-0".
         let cofactor i j = float (sign i j) * det (minor i j) + 0.0
@@ -350,6 +361,9 @@ module internal Cofactors =
                 | _ -> Nullable()
             if residual |> Option.exists (fun v -> not (Double.IsFinite v) || v > 100.0 * request.Tolerance) then
                 trace.Warn("Relative residual exceeds the requested tolerance.")
+            if underflow then
+                // minor has one value (M and C differ only in sign): the determinant's own warning.
+                trace.Warn(if request.Operation = "minor" then Numeric.determinantUnderflowWarning else Numeric.valuesUnderflowWarning)
             CalculationResult(outputs, trace.Steps, "", reported, trace.Warnings)
         let cofactors () =
             if n = 1 then Array2D.create 1 1 1.0
@@ -397,14 +411,14 @@ module internal Cofactors =
             singleColumn (b.ToArray())
             if b.RowCount <> n then Limits.fail "A and B must have the same number of rows."
             if rank < n then singularCramer ()
-            let detA = det x
+            let detA = plainDet x
             // Cramer's rule as taught: det(A_i), A with column i replaced by b, one LU each.
             let dets =
                 Array.init n (fun i ->
                     token.ThrowIfCancellationRequested()
                     let replaced = x.Clone()
                     replaced.SetColumn(i, b.Column(0))
-                    det replaced)
+                    plainDet replaced)
             let solution = DenseMatrix.Create(n, 1, Func<int,int,double>(fun r _ -> dets[r] / detA)) :> Matrix<double>
             if request.ShowSteps then
                 if n > cramerStepLimit then trace.Warn("Cramer steps are available for matrices up to 16 × 16.")

@@ -1891,6 +1891,10 @@ public sealed partial class MainWindow : Window
         "The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value." =>
             T(message, "行列式的值小於浮點數可表示的範圍，因此顯示為 0 或已失去有效位數。精確模式可得到精確值。",
                 "行列式の値が浮動小数点で表せる範囲より小さいため、0 または有効桁数を失った値で表示されています。厳密モードで正確な値を求められます。"),
+        // v1.0: cofactors and Cramer's rule, one warning per calculation.
+        "Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values." =>
+            T(message, "結果中有部分數值小於浮點數可表示的範圍，因此顯示為 0 或已失去有效位數。精確模式可得到精確值。",
+                "結果の一部の値が浮動小数点で表せる範囲より小さいため、0 または有効桁数を失った値で表示されています。厳密モードで正確な値を求められます。"),
         "The matrix is ill-conditioned at the selected tolerance." =>
             T(message, "在指定容差下，矩陣的條件數偏高。", "選択した許容誤差に対して、行列の条件数が大きくなっています。"),
         "The matrix is singular at the selected tolerance." or "The matrix is singular." =>
