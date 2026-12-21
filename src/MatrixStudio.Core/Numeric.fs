@@ -62,6 +62,37 @@ module internal Numeric =
     let maxAbs (a: Matrix<double>) =
         a.Enumerate() |> Seq.fold (fun current value -> max current (abs value)) 0.0
 
+    /// Decision D8 (v1.0): a floating-point decomposition writes an entry of one of its vectors as 0 when it is within
+    /// vectorNoise of that vector's largest entry, as orth-diag has done with Q since v0.8.0. Only what is written
+    /// changes: residuals and later calculations use the computed values.
+    let vectorNoise = 1e-8
+
+    /// m with the rule above for each group of columns that makes one vector: one column, or the real and the
+    /// imaginary part of a complex vector.
+    let private cleanVectors (m: Matrix<double>) (groups: int list seq) =
+        let shown = m.Clone()
+        for group in groups do
+            let largest = group |> List.fold (fun current c -> max current (m.Column(c).AbsoluteMaximum())) 0.0
+            for c in group do
+                for r in 0 .. m.RowCount - 1 do
+                    if m[r,c] <> 0.0 && abs m[r,c] <= vectorNoise * largest then shown[r,c] <- 0.0
+        shown
+
+    /// Each column of m is one vector (U, V, Q, R, a null-space basis).
+    let cleanColumns (m: Matrix<double>) = cleanVectors m (seq { for c in 0 .. m.ColumnCount - 1 -> [ c ] })
+
+    /// Each row of m is one vector (Vᵀ).
+    let cleanRows (m: Matrix<double>) = (cleanColumns (m.Transpose())).Transpose()
+
+    /// The eigenvectors of Evd: a real eigenvalue has its column; a complex pair a ± bi shares the columns c (real
+    /// part) and c + 1 (imaginary part) of the eigenvalue with b > 0.
+    let cleanEigenvectors (vectors: Matrix<double>) (values: Complex[]) =
+        cleanVectors vectors (seq {
+            for c in 0 .. values.Length - 1 do
+                let imaginary = values[c].Imaginary
+                if imaginary > 0.0 && c + 1 < values.Length then yield [ c; c + 1 ]
+                elif imaginary = 0.0 || c = 0 || values[c - 1].Imaginary <= 0.0 then yield [ c ] })
+
     /// The warning of floating-point least-squares (v0.8.0, decision D10).
     let normalEquationWarning = "The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance."
 
@@ -246,7 +277,7 @@ module internal Numeric =
                         Math.ScaleB(Math.ScaleB(value, -valueExponent) * ratio, valueExponent + exponent))
                 let outputs =
                     if rank = n || leastSquares then [| output "solution" answer |]
-                    else [| output "solution" answer; output "null-space" (v.SubMatrix(0,n,rank,n-rank)) |]
+                    else [| output "solution" answer; output "null-space" (cleanColumns (v.SubMatrix(0,n,rank,n-rank))) |]
                 let status = if leastSquares then "least-squares" elif rank = n then "unique" else "infinite"
                 if leastSquares then
                     // Decision D10: an inconsistent system leaves a residual by definition, so the warning follows
@@ -315,8 +346,9 @@ module internal Numeric =
         | "ref" | "gaussian" | "rref" | "gauss-jordan" ->
             let x = a.Value
             let reduced = request.Operation = "rref" || request.Operation = "gauss-jordan"
-            let answer, _, _ = Elimination.reduce field trace reduced (request.Tolerance * maxAbs x) x.ColumnCount (x.ToArray())
-            simple [| outputArray "result" answer |]
+            let cutoff = request.Tolerance * maxAbs x
+            let answer, _, _ = Elimination.reduce field trace reduced cutoff x.ColumnCount (x.ToArray())
+            simple [| outputArray "result" (Elimination.shown field cutoff answer) |]
         | "solve" when request.ShowSteps && a.Value.RowCount * (a.Value.ColumnCount + b.Value.ColumnCount) <= 256 ->
             let x, y = a.Value, b.Value
             let xs = maxAbs x
@@ -342,7 +374,7 @@ module internal Numeric =
         | "qr" ->
             let x = a.Value
             let q, r = fullQr x
-            result "" (Some (relative (q * r) x)) [| output "Q" q; output "R" r |]
+            result "" (Some (relative (q * r) x)) [| output "Q" (cleanColumns q); output "R" (cleanColumns r) |]
         | "cholesky" ->
             let x = a.Value
             square x
@@ -353,7 +385,7 @@ module internal Numeric =
             let x = a.Value
             sizeOfSvd x
             let f = x.Svd(true)
-            result "" (Some (relative (f.U * f.W * f.VT) x)) [| output "U" f.U; output "Σ" f.W; output "Vᵀ" f.VT |]
+            result "" (Some (relative (f.U * f.W * f.VT) x)) [| output "U" (cleanColumns f.U); output "Σ" f.W; output "Vᵀ" (cleanRows f.VT) |]
         | "eigen" ->
             let x = a.Value
             square x
@@ -361,6 +393,7 @@ module internal Numeric =
             let n = x.RowCount
             let vectors = f.EigenVectors
             let error = relative (x * vectors) (vectors * f.D)
+            let vectors = cleanEigenvectors vectors (f.EigenValues.ToArray())
             let complex formatter (value: Complex) =
                 if value.Imaginary = 0.0 then formatter value.Real
                 else
@@ -376,7 +409,7 @@ module internal Numeric =
         | "orthogonalize" ->
             let x = a.Value
             let q, _ = fullQr x
-            matrix (q.SubMatrix(0, q.RowCount, 0, min x.RowCount x.ColumnCount))
+            matrix (cleanColumns (q.SubMatrix(0, q.RowCount, 0, min x.RowCount x.ColumnCount)))
         | operation ->
             let x = vector a.Value
             let y = lazy (vector b.Value)

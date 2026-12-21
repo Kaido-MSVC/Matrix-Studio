@@ -30,8 +30,17 @@ module internal Elimination =
         record.Rows[i] <- record.Rows[j]
         record.Rows[j] <- held
 
+    /// What floating-point elimination writes of a matrix (decision D8, v1.0): a nonzero entry within cutoff, the test
+    /// that already decides that it is no pivot, as 0. Exact arithmetic passes cutoff 0 and gets the matrix unchanged.
+    let shown (field: Field<'T>) (cutoff: float) (a: 'T[,]) =
+        if cutoff > 0.0 then
+            a |> Array2D.map (fun v -> let score = field.Score v in if score > 0.0 && score <= cutoff then field.Zero else v)
+        else a
+
     /// Textbook elimination; with lu (forward elimination only) it also records the multiples and row swaps.
     /// onPivot (v0.9.0) is told each pivot before the first division by it.
+    /// A positive cutoff (floating point) also takes an entry within it below or above a pivot as 0, without a row
+    /// operation, and the snapshots show such entries as 0 (decision D8, v1.0). Exact arithmetic passes cutoff 0.
     let private reduceNoting (onPivot: 'T -> unit) (field: Field<'T>) (trace: Trace<'T>) reduced cutoff coefficientColumns (lu: LuRecord<'T> option) (input: 'T[,]) =
         let a = Array2D.copy input
         let rows, columns = a.GetLength 0, a.GetLength 1
@@ -40,7 +49,9 @@ module internal Elimination =
         let mutable swaps = 0
         // An augmented matrix [A | B] (inverse, solve) is drawn with a bar after the coefficient columns.
         let split = if coefficientColumns < columns then coefficientColumns else 0
-        trace.Record("Start", a, StepKind.Text, 0, 0, 0, null, split)
+        // The snapshot to record; the copy is made only when the trace keeps it.
+        let snapshot () = if trace.CanRecord then shown field cutoff a else a
+        trace.Record("Start", snapshot (), StepKind.Text, 0, 0, 0, null, split)
         for c in 0 .. coefficientColumns - 1 do
             trace.Token.ThrowIfCancellationRequested()
             if pivotRow < rows then
@@ -55,7 +66,7 @@ module internal Elimination =
                             a[candidate,j] <- previous
                         swaps <- swaps + 1
                         lu |> Option.iter (fun record -> swapRecord record pivotRow candidate pivotRow)
-                        trace.Record($"R{pivotRow+1} ↔ R{candidate+1}", a, StepKind.SwapRows, pivotRow + 1, candidate + 1, 0, null, split)
+                        trace.Record($"R{pivotRow+1} ↔ R{candidate+1}", snapshot (), StepKind.SwapRows, pivotRow + 1, candidate + 1, 0, null, split)
                     let pivot = a[pivotRow,c]
                     if reduced || seq { pivotRow + 1 .. rows - 1 } |> Seq.exists (fun r -> field.Score a[r,c] > 0.0) then onPivot pivot
                     if reduced then
@@ -63,10 +74,12 @@ module internal Elimination =
                             a[pivotRow,j] <- field.Divide a[pivotRow,j] pivot
                         if trace.CanRecord then
                             let divisor = field.Format pivot
-                            trace.Record($"R{pivotRow+1} ÷ ({divisor})", a, StepKind.DivideRow, pivotRow + 1, 0, 0, divisor, split)
+                            trace.Record($"R{pivotRow+1} ÷ ({divisor})", snapshot (), StepKind.DivideRow, pivotRow + 1, 0, 0, divisor, split)
                     let start = if reduced then 0 else pivotRow + 1
                     for r in start .. rows - 1 do
-                        if r <> pivotRow && field.Score a[r,c] > 0.0 then
+                        if r <> pivotRow && field.Score a[r,c] > 0.0 && field.Score a[r,c] <= cutoff then
+                            a[r,c] <- field.Zero
+                        elif r <> pivotRow && field.Score a[r,c] > 0.0 then
                             let factor = if reduced then a[r,c] else field.Divide a[r,c] pivot
                             for j in 0 .. columns - 1 do
                                 a[r,j] <- field.Subtract a[r,j] (field.Multiply factor a[pivotRow,j])
@@ -74,7 +87,7 @@ module internal Elimination =
                             lu |> Option.iter (fun record -> record.Lower[r,pivotRow] <- factor)
                             if trace.CanRecord then
                                 let multiple = field.Format factor
-                                trace.Record($"R{r+1} ← R{r+1} − ({multiple}) × R{pivotRow+1}", a,
+                                trace.Record($"R{r+1} ← R{r+1} − ({multiple}) × R{pivotRow+1}", snapshot (),
                                              StepKind.SubtractRowMultiple, r + 1, pivotRow + 1, 0, multiple, split)
                     pivots.Add(c)
                     pivotRow <- pivotRow + 1
