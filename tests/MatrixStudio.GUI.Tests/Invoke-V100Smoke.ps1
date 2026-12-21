@@ -114,7 +114,9 @@ function Save-Output([string]$Name) {
     $first = ((& winapp ui get-value FileTypeControlHost -w $dialog --json) -join "`n" | ConvertFrom-Json).text
     & winapp ui invoke FileTypeControlHost --action expand -w $dialog | Out-Null
     Start-Sleep -Milliseconds 500
-    $items = @(& winapp ui search '*.' --type ListItem -w $dialog 2>&1 | ForEach-Object { "$_" -replace "`e\[[0-9;]*m", '' } | Where-Object { $_ -match '\*\.' })
+    # From the JSON: the text output wraps long names at the console width, which split the first type in two.
+    $items = @(((& winapp ui search --type ListItem --max 50 -w $dialog --json) -join "`n" | ConvertFrom-Json).matches |
+        ForEach-Object { "$($_.name)" } | Where-Object { $_ -match '\*\.' })
     & winapp ui invoke FileTypeControlHost --action collapse -w $dialog | Out-Null
     & winapp ui set-value 1001 $path -w $dialog | Out-Null
     & winapp ui send-keys enter --via send-input -w $dialog | Out-Null

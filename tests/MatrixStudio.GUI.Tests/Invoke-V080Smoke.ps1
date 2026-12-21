@@ -95,8 +95,8 @@ function Set-Matrix([string]$Text, [string]$Mark = 'A') {
 $script:Modes = @{ exact = 'Exact fractions'; float = 'Floating point' }
 function Set-Mode([string]$Mode) { Select-Option arithmetic $script:Modes[$Mode] }
 function Set-Check([string]$Selector, [bool]$On) {
-    $state = (Invoke-Ui @('get-property', $Selector, '-p', 'ToggleState')) -join ' '
-    if (($state -match 'ToggleState:\s*On') -ne $On) { Invoke-Ui @('invoke', $Selector, '--action', 'toggle') | Out-Null }
+    $state = ((Invoke-Ui @('get-property', $Selector, '-p', 'ToggleState', '--json')) -join "`n" | ConvertFrom-Json).properties.ToggleState
+    if (($state -eq 'On') -ne $On) { Invoke-Ui @('invoke', $Selector, '--action', 'toggle') | Out-Null }
 }
 function Calculate {
     Expect-Enabled calculate $true
@@ -125,9 +125,11 @@ function Show-Steps([string]$Name) {
     Shot $Name
 }
 function Get-Dialog {
-    $line = & winapp ui list-windows -a MatrixStudio 2>&1 | ForEach-Object { "$_" -replace "`e\[[0-9;]*m", '' } |
-        Where-Object { $_ -match '\(dialog,' } | Select-Object -First 1
-    if ($line -match 'HWND (\d+)') { [long]$Matches[1] }
+    # From the JSON, not the text lines, which wrap at the console width. The file dialogs are #32770 windows.
+    $windows = (& winapp ui list-windows -a MatrixStudio --json 2>$null) -join "`n"
+    if (-not $windows.Trim()) { return }
+    $dialog = @($windows | ConvertFrom-Json) | Where-Object { $_.label -eq 'dialog' -or $_.className -eq '#32770' } | Select-Object -First 1
+    if ($dialog) { [long]$dialog.hwnd }
 }
 function Wait-Dialog([bool]$Open) {
     $deadline = (Get-Date).AddSeconds(8)
