@@ -14,6 +14,9 @@ type FloatNoiseTests() =
     let floating operation a = calculate operation ArithmeticMode.Float false a
     let cells name (result: CalculationResult) = (result.Outputs |> Array.find (fun o -> o.Name = name)).Cells
     let rows name result = cells name result |> Array.map (String.concat " ") |> String.concat ";"
+    let cell name row column result =
+        let grid = cells name result
+        grid[row][column]
     /// A written number in scientific notation with an exponent of -11 or less: rounding noise.
     let noisy (text: string) = text.Contains "E-1" || text.Contains "E-2" || text.Contains "E-3"
     let anyNoise (grid: string array array) = grid |> Array.exists (Array.exists noisy)
@@ -33,11 +36,11 @@ type FloatNoiseTests() =
     [<TestMethod>]
     member _.SvdAndQrFactorsShowZeroWhereTheyWereNoise() =
         let tall = floating "svd" "1 0;2 1;0 1"
-        Assert.AreEqual("0", (cells "U" tall)[1][1])
+        Assert.AreEqual("0", cell "U" 1 1 tall)
         Assert.IsFalse(anyNoise (cells "Vᵀ" (floating "svd" "1 2 0;0 1 1")))
         Assert.IsFalse(anyNoise (cells "Vᵀ" (floating "svd" "1 2 3;2 4 1;3 6 0")))
         let qr = floating "qr" "1 2 3;2 4 1;3 6 0"
-        Assert.AreEqual("0", (cells "R" qr)[1][1])
+        Assert.AreEqual("0", cell "R" 1 1 qr)
         Assert.IsFalse(anyNoise (cells "Q" qr))
         Assert.IsFalse(anyNoise (cells "result" (floating "orthogonalize" "1 2 3;2 4 1;3 6 0")))
 
@@ -47,7 +50,7 @@ type FloatNoiseTests() =
         let v = cells "V" (floating "eigen" "1 0.000001;0.000001 2")
         Assert.IsTrue(v |> Array.exists (Array.exists (fun cell -> cell.Contains "E-")))
         // -5e-7 is far above the pivot test (1e-12 · 4.000001): the second row of ref keeps it.
-        let kept = (cells "result" (floating "ref" "1 2;2 4.000001"))[1][1]
+        let kept = cell "result" 1 1 (floating "ref" "1 2;2 4.000001")
         Assert.AreEqual(-5e-7, Double.Parse(kept, Globalization.CultureInfo.InvariantCulture), 1e-12)
 
     [<TestMethod>]
