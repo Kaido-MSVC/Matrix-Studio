@@ -27,6 +27,11 @@
   - diag(1E200, 1E200, 1E-300, 1E-100) 的 `cofactor-matrix`、`adjugate`：拒絕、**結束代碼 4** → 輸出（C₄₄ = `1E+100`、C₃₃ = `1E+300`），**結束代碼 0**；沿第 4 列的 `cofactor-expansion`：det(A) = `1`。
   - 有值大於 double 上限時照舊拒絕，結束代碼 4。
   - 有值下溢時，整個運算只加一則警告：`minor` 用 `determinant` 的警告文字；其他三個運算用「Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values.」（GUI 有中文與日文翻譯）。
+- **浮點 `cramer`**：det(A)、det(Aᵢ) 用同樣的規則；xᵢ 在 det(A) 或 det(Aᵢ) 下溢時改由尾數與指數相除。
+  - det(A)、det(Aᵢ)、xᵢ 任一個大於 double 上限時照舊拒絕，結束代碼 4。例如 A = diag(1E200, 1E200)、b = [1E200; 1E200]：解 [1; 1] 在範圍內，但 det(A) = 1E400，仍拒絕。
+  - det 下溢、解在範圍內：A = diag(1E-200, 1E-200)、b = [1E-200; 2E-200]，v0.9.0 拒絕（**結束代碼 4**）；現在 det(A)、det(Aᵢ) 顯示 `0`，解 `1`、`2`，加上通用警告，**結束代碼 0**。
+  - xᵢ 本身下溢：輸出 0 或次正規數，加上通用警告。例如 A = diag(1E150, 1E150)、b = [1E-160; 1E-160]：解 `1E-310`，數值與 v0.9.0 相同，v1.0 加上警告。
+  - 奇異判斷照舊（以容差判斷秩），不會因為 det(A) 下溢成 0 就當成奇異。一般的方程組結果與 v0.9.0 逐位元相同。
 
 ### 修正
 

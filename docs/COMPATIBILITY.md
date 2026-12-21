@@ -95,7 +95,8 @@
 
 - 主元的部分乘積都在正規數範圍內時（一般的矩陣），結果與 v0.9.0 逐位元相同。
 - 部分乘積超出範圍時，尾數與指數分開累乘，最後才換回 double。v0.9.0 依序相乘，例如 diag(1E-200, 1E-200, 1E300) 得到 0、diag(1E200, 1E200, 1E-300) 被拒絕（結束代碼 4），兩者的真值 1E-100、1E100 都在範圍內；v1.0 起輸出正確值。
-- 適用於 `determinant`，以及 `minor`、`cofactor-matrix`、`adjugate`、`cofactor-expansion` 的子行列式。有值下溢時，整個運算只加一則警告：`minor` 用上表的警告；其他運算用 `Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values.`
+- 適用於 `determinant`，以及 `minor`、`cofactor-matrix`、`adjugate`、`cofactor-expansion` 的子行列式和 `cramer` 的 det(A)、det(Aᵢ)。有值下溢時，整個運算只加一則警告：`minor` 用上表的警告；其他運算用 `Some values in this result are smaller than the floating-point range and are shown as 0 or with lost digits. Exact mode gives the exact values.`
+- `cramer`：det(A)、det(Aᵢ)、xᵢ 任一個大於 double 上限就拒絕（結束代碼 4），即使解在範圍內。det(A) 或 det(Aᵢ) 下溢時，xᵢ 由兩者的尾數與指數相除，只要 xᵢ 在範圍內就是正確值；有值下溢時加一則上述通用警告。奇異與否以容差判斷秩，與 det(A) 換回 double 後是否為 0 無關。
 - 真值超出 double 範圍的矩陣，v1.1 預計以新運算（log|det|）處理，不改變上表。
 
 ## 8. 如何檢查

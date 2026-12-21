@@ -349,8 +349,6 @@ module internal Cofactors =
                 let value, under = Numeric.determinant m
                 if under then underflow <- true
                 value
-        // Cramer's rule keeps the plain LU product until its own change.
-        let plainDet (m: Matrix<double>) = if m.RowCount = 0 then 1.0 else m.LU().Determinant
         let minor i j = DenseMatrix.OfArray(submatrix (x.ToArray()) i j) :> Matrix<double>
         // + 0.0 turns a negative zero into 0, so a zero cofactor is not shown as "-0".
         let cofactor i j = float (sign i j) * det (minor i j) + 0.0
@@ -411,15 +409,45 @@ module internal Cofactors =
             singleColumn (b.ToArray())
             if b.RowCount <> n then Limits.fail "A and B must have the same number of rows."
             if rank < n then singularCramer ()
-            let detA = plainDet x
+            // v1.0: the determinants of Numeric. One of them above the range of doubles is refused, as in v0.9.0
+            // (exit code 4, when it is written). One below it is 0 or subnormal; xᵢ then comes from the scaled forms
+            // (mantissa · 2^exponent), so it is right whenever it is itself in range. Singularity is still the rank
+            // above (pivots), never a determinant that became 0.
+            let partsA = Numeric.determinantParts x
             // Cramer's rule as taught: det(A_i), A with column i replaced by b, one LU each.
-            let dets =
+            let parts =
                 Array.init n (fun i ->
                     token.ThrowIfCancellationRequested()
                     let replaced = x.Clone()
                     replaced.SetColumn(i, b.Column(0))
-                    plainDet replaced)
-            let solution = DenseMatrix.Create(n, 1, Func<int,int,double>(fun r _ -> dets[r] / detA)) :> Matrix<double>
+                    Numeric.determinantParts replaced)
+            let detA = fst partsA
+            let dets = parts |> Array.map fst
+            if Numeric.underflowed partsA || parts |> Array.exists Numeric.underflowed then underflow <- true
+            // det = mantissa · 2^exponent: the scaled form, or the double split exactly (normal or subnormal).
+            let scaled (value: double, form: (double * int) voption) =
+                match form with
+                | ValueSome form -> form
+                | ValueNone -> let e = Math.ILogB value in Math.ScaleB(value, -e), e
+            // A pivot of 0: the determinant is exactly 0, not an underflow.
+            let exactZero (value: double, form: (double * int) voption) = value = 0.0 && form.IsNone
+            let quotient i =
+                let di = dets[i]
+                // det(A) normal, det(Aᵢ) normal or exactly 0 (every matrix whose pivots stay in range): the division of
+                // v0.9.0, bit for bit.
+                if Double.IsNormal detA && (Double.IsNormal di || exactZero parts[i]) then di / detA
+                elif exactZero parts[i] then 0.0
+                // det(A) exactly 0 with full rank: as v0.9.0 (∞ or NaN, refused when written).
+                elif exactZero partsA then di / detA
+                else
+                    let mi, ei = scaled parts[i]
+                    let ma, ea = scaled partsA
+                    Math.ScaleB(mi / ma, ei - ea)
+            let xs = Array.init n quotient
+            // xᵢ below the normal range while det(Aᵢ) is not exactly 0: xᵢ itself underflowed.
+            for i in 0 .. n - 1 do
+                if Double.IsFinite xs[i] && not (Double.IsNormal xs[i]) && not (exactZero parts[i]) then underflow <- true
+            let solution = DenseMatrix.Create(n, 1, Func<int,int,double>(fun r _ -> xs[r])) :> Matrix<double>
             if request.ShowSteps then
                 if n > cramerStepLimit then trace.Warn("Cramer steps are available for matrices up to 16 × 16.")
                 else cramerSteps trace field (x.ToArray()) (b.ToArray()) detA dets (solution.ToArray())
