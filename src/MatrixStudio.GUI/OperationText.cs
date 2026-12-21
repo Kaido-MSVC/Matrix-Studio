@@ -177,6 +177,8 @@ internal static partial class OperationText
         {
             "result" => T("Result matrix", "結果矩陣", "結果行列"),
             "solution" when operation == "cramer" => T("Solution x", "解 x", "解 x"),
+            // v1.0: floating-point least squares has the exact mode's title (OrthogonalText), not "particular solution".
+            "solution" when operation == "least-squares" => T("Least-squares solution x̂", "最小平方解 x̂", "最小二乗解 x̂"),
             "solution" => T("Particular solution", "特解", "特解"),
             "null-space" => T("Null-space basis", "零空間基底", "零空間の基底"),
             "rank" => T("Rank", "秩", "階数"),

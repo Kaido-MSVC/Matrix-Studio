@@ -110,7 +110,12 @@ public sealed class V080Tests
         Assert.AreEqual("長度平方 ‖vₖ‖²", OperationText.OutputName("‖v‖²", "qr", Zh, null, ArithmeticMode.Exact));
         // Floating-point results keep the titles of v0.7.0; the new operations have theirs in both modes.
         Assert.AreEqual("Q", OperationText.OutputName("Q", "qr", Zh));
-        Assert.AreEqual("特解", OperationText.OutputName("solution", "least-squares", Zh));
+        // v1.0 (ROADMAP item 2): floating-point least squares has the exact mode's title instead of 「特解」.
+        Assert.AreEqual("最小平方解 x̂", OperationText.OutputName("solution", "least-squares", Zh));
+        Assert.AreEqual(OperationText.OutputName("solution", "least-squares", Ja, null, ArithmeticMode.Exact),
+            OperationText.OutputName("solution", "least-squares", Ja));
+        Assert.AreEqual(OperationText.OutputName("solution", "least-squares", En, null, ArithmeticMode.Exact),
+            OperationText.OutputName("solution", "least-squares", En));
         Assert.AreEqual("Q（單位正交的特徵向量）", OperationText.OutputName("Q", "orth-diag", Zh));
     }
 
