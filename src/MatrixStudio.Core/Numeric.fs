@@ -269,13 +269,13 @@ module internal Numeric =
             square x
             let norm, scale = normalizeScale x
             let svd = norm.Svd(false)
-            if rankOf svd <> x.RowCount then Limits.fail "The matrix is singular at the selected tolerance."
+            if rankOf svd <> x.RowCount then Limits.fail "At the selected tolerance, the matrix is treated as singular, so it cannot be inverted."
             if svd.S[svd.S.Count-1] < svd.S[0] * sqrt request.Tolerance then
                 trace.Warn("The matrix is ill-conditioned at the selected tolerance.")
             if showSteps && x.RowCount <= 11 then
                 let one = Elimination.identity field x.RowCount
                 let reduced, pivots, _ = Elimination.reduce field trace true (request.Tolerance * scale) x.ColumnCount (Elimination.augment (x.ToArray()) one)
-                if pivots.Length <> x.RowCount then Limits.fail "Elimination found a singular pivot at the selected tolerance."
+                if pivots.Length <> x.RowCount then Limits.fail "At the selected tolerance, elimination found no usable pivot in a column, so the matrix is treated as singular."
                 Elimination.slice x.RowCount x.ColumnCount x.ColumnCount reduced |> DenseMatrix.OfArray :> Matrix<double>
             else
                 if showSteps then trace.Warn("Inverse steps are available for matrices up to 11 × 11.")

@@ -55,7 +55,7 @@ type CramerRangeTests() =
     [<TestMethod>]
     member _.SingularIsStillRefused() =
         let failure = Assert.ThrowsExactly<ArgumentException>(fun () -> run "1 2;2 4" "1;2" |> ignore)
-        StringAssert.StartsWith(failure.Message, "det(A) = 0")
+        StringAssert.StartsWith(failure.Message, "At the selected tolerance, A is treated as singular")
 
     [<TestMethod>]
     member _.OrdinarySystemsAreBitForBitAsBefore() =

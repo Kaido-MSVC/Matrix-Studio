@@ -176,7 +176,11 @@ type CofactorsTests() =
         fails "The right-hand side must be a single column." (fun () -> exact "cramer" e2 (parse "1,2\n3,4\n5,6"))
         let singular = "det(A) = 0: Cramer's rule does not apply. Use Solve AX = B to classify the system."
         fails singular (fun () -> exact "cramer" e3 (column [ "1"; "2"; "3" ]))
-        fails singular (fun () -> calculate ignore "cramer" ArithmeticMode.Float e3 (column [ "1"; "2"; "3" ]))
+        // Floating point (v1.0): singular at the tolerance, not "det(A) = 0" (det(A) need not be 0 there).
+        let tolerance = "At the selected tolerance, A is treated as singular, so Cramer's rule does not apply. Use Solve AX = B to classify the system."
+        fails tolerance (fun () -> calculate ignore "cramer" ArithmeticMode.Float e3 (column [ "1"; "2"; "3" ]))
+        // diag(1E200, 1E200, 1E-300): det(A) = 1E100, yet rank 2 at the tolerance.
+        fails tolerance (fun () -> calculate ignore "cramer" ArithmeticMode.Float (parse "1E200,0,0\n0,1E200,0\n0,0,1E-300") (column [ "1"; "1"; "1" ]))
 
     [<TestMethod>]
     member _.FloatingPoint() =

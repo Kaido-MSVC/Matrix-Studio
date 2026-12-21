@@ -542,6 +542,10 @@ internal static partial class OperationText
             "det(A) = 0: Cramer's rule does not apply. Use Solve AX = B to classify the system." =>
                 ("det(A) = 0：不適用 Cramer 法則。請改用「求解 AX = B」判斷方程組的解。",
                  "det(A) = 0 のため、クラメルの公式は使えません。「AX = B を解く」で解の種類を確認してください。"),
+            // v1.0: floating point, where det(A) itself need not be 0.
+            "At the selected tolerance, A is treated as singular, so Cramer's rule does not apply. Use Solve AX = B to classify the system." =>
+                ("在指定容差下，A 視為奇異矩陣，因此不適用 Cramer 法則。請改用「求解 AX = B」判斷方程組的解。",
+                 "指定された許容誤差では A を特異行列とみなすため、クラメルの公式は使えません。「AX = B を解く」で解の種類を確認してください。"),
             "The right-hand side must be a single column." => ("右側必須是單一行。", "右辺は 1 列にしてください。"),
             "The vectors must be linearly independent." => ("向量必須線性獨立。", "ベクトルは一次独立である必要があります。"),
             "The vector is not in the span of the basis." => ("向量不在基底所張的空間內。", "ベクトルが基底の張る空間に含まれていません。"),

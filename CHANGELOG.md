@@ -36,6 +36,10 @@
 
 ### 修正
 
+- 浮點模式「在容差下視為奇異」的拒絕訊息，不再直接說矩陣是奇異的（三語一起改；精確模式不變）：
+  - `cramer`：「det(A) = 0: Cramer's rule does not apply…」→「At the selected tolerance, A is treated as singular, so Cramer's rule does not apply…」。例如 diag(1E200, 1E200, 1E-300) 的 det(A) 是 1E100，舊訊息說它是 0。
+  - `inverse`、`power`（負次方）：「The matrix is singular at the selected tolerance.」→「At the selected tolerance, the matrix is treated as singular, so it cannot be inverted.」；GUI 的中文、日文原本沒有「在指定容差下」，現在有。
+  - 浮點消去法步驟找不到主元時的訊息改寫，並補上中文、日文翻譯（原本只有英文）。
 - GUI 浮點模式的最小平方法，結果標題由「特解」改為「最小平方解 x̂」，與精確模式相同（英文 Least-squares solution x̂、日文 最小二乗解 x̂）。CLI 與匯出檔不受影響。
 
 ## v0.9.0（2026-12-20）

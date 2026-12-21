@@ -170,6 +170,7 @@ public sealed class OperationTextTests
         [
             "A square matrix is required.", "A matrix of at least 2 × 2 is required.", "The row and column must be within the matrix.",
             "det(A) = 0: Cramer's rule does not apply. Use Solve AX = B to classify the system.",
+            "At the selected tolerance, A is treated as singular, so Cramer's rule does not apply. Use Solve AX = B to classify the system.",
             "The right-hand side must be a single column.", "The vectors must be linearly independent.",
             "The vector is not in the span of the basis.", "Both bases must be n × n and invertible.",
             "Elimination and SVD disagree on the rank at this tolerance; the matrix is nearly rank deficient.",

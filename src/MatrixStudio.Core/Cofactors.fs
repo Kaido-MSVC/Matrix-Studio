@@ -16,6 +16,10 @@ module internal Cofactors =
     let private singularCramer () =
         Limits.fail "det(A) = 0: Cramer's rule does not apply. Use Solve AX = B to classify the system."
 
+    /// Floating point (v1.0): the rank at the tolerance is below n; det(A) itself need not be 0.
+    let private toleranceSingularCramer () =
+        Limits.fail "At the selected tolerance, A is treated as singular, so Cramer's rule does not apply. Use Solve AX = B to classify the system."
+
     let private atLeastTwo n = if n < 2 then Limits.fail "A matrix of at least 2 × 2 is required."
 
     let private within n (row: int) (column: int) =
@@ -408,7 +412,7 @@ module internal Cofactors =
             let b = Expression.readFloat request.Limits "B" token request.B |> DenseMatrix.OfArray :> Matrix<double>
             singleColumn (b.ToArray())
             if b.RowCount <> n then Limits.fail "A and B must have the same number of rows."
-            if rank < n then singularCramer ()
+            if rank < n then toleranceSingularCramer ()
             // v1.0: the determinants of Numeric. One of them above the range of doubles is refused, as in v0.9.0
             // (exit code 4, when it is written). One below it is 0 or subnormal; xᵢ then comes from the scaled forms
             // (mantissa · 2^exponent), so it is right whenever it is itself in range. Singularity is still the rank

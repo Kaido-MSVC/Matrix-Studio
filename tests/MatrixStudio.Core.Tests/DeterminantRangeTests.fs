@@ -72,6 +72,14 @@ type DeterminantRangeTests() =
             Assert.IsEmpty(result.Warnings, text)
 
     [<TestMethod>]
+    member _.SingularAtTheToleranceIsWordedSo() =
+        // det = 1E100, but rank 2 at the tolerance: "treated as singular", not "singular" (v1.0).
+        for operation in [ "inverse"; "power" ] do
+            let request = CalculationRequest(Operation = operation, Mode = ArithmeticMode.Float, A = parse "1E200 0 0;0 1E200 0;0 0 1E-300", Exponent = -1)
+            let failure = Assert.ThrowsExactly<ArgumentException>(fun () -> MatrixEngine.Calculate request |> ignore)
+            Assert.AreEqual("At the selected tolerance, the matrix is treated as singular, so it cannot be inverted.", failure.Message, operation)
+
+    [<TestMethod>]
     member _.OrdinaryMatricesAreBitForBitAsBefore() =
         // No partial product of the pivots leaves the normal range: the result is MathNet's Determinant(), as in
         // v0.9.0, to the last bit.

@@ -1897,7 +1897,13 @@ public sealed partial class MainWindow : Window
                 "結果の一部の値が浮動小数点で表せる範囲より小さいため、0 または有効桁数を失った値で表示されています。厳密モードで正確な値を求められます。"),
         "The matrix is ill-conditioned at the selected tolerance." =>
             T(message, "在指定容差下，矩陣的條件數偏高。", "選択した許容誤差に対して、行列の条件数が大きくなっています。"),
-        "The matrix is singular at the selected tolerance." or "The matrix is singular." =>
+        // v1.0: floating point says "treated as singular at the tolerance"; exact mode, where it is a fact, keeps its text.
+        "At the selected tolerance, the matrix is treated as singular, so it cannot be inverted." =>
+            T(message, "在指定容差下，矩陣視為奇異矩陣，無法求反矩陣。", "指定された許容誤差では行列を特異行列とみなすため、逆行列を求められません。"),
+        "At the selected tolerance, elimination found no usable pivot in a column, so the matrix is treated as singular." =>
+            T(message, "在指定容差下，消去法在某一行找不到可用的主元，矩陣視為奇異矩陣。",
+                "指定された許容誤差では、消去法である列に使えるピボットが見つからないため、行列を特異行列とみなします。"),
+        "The matrix is singular." =>
             T(message, "矩陣為奇異矩陣，無法求反矩陣。", "行列が特異なため、逆行列を求められません。"),
         "The matrix is numerically rank deficient. Its condition number is unbounded at this tolerance." =>
             T(message, "矩陣在指定容差下秩不足，條件數視為無窮大。", "指定された許容誤差で行列の階数が不足しており、条件数は無限大です。"),
