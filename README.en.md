@@ -1,10 +1,10 @@
-# Matrix Studio v0.9.0
+# Matrix Studio v1.0.0
 
 [繁體中文](README.md)
 
 Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 x64. Its native WinUI 3 app and CLI share the same F# calculation core.
 
-[Download v0.9.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v0.9.0)
+[Download v1.0.0](https://github.com/Kaido-MSVC/Matrix-Studio/releases/tag/v1.0.0)
 
 ![The redesigned WinUI 3 matrix workspace showing an addition result](docs/images/matrix-studio-en-US.png)
 
@@ -12,7 +12,7 @@ Matrix Studio is an offline matrix and linear algebra calculator for Windows 11 
 
 - The GUI targets Windows 11 x64, build 22000 or later. The final portable packages were tested on build 26200. Both ZIPs bundle the .NET 11 runtime. The combined package also bundles Windows App SDK components.
 - Extract the full combined ZIP to one directory, then open `GUI/MatrixStudio.exe` or run `CLI/matrixstudio-cli.exe`. The CLI-only ZIP puts `matrixstudio-cli.exe` at its root. The GUI saves language, theme, and window preferences under `%LOCALAPPDATA%\Matrix Studio`.
-- `MatrixStudio-v0.9.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade from v0.8.0 or earlier, run the v0.9.0 MSI over the existing installation: it keeps the installation folder, and preferences and workspace files are not touched. See the [validation report](docs/VALIDATION.md) for the installation results.
+- `MatrixStudio-v1.0.0-win-x64.msi` provides an English setup wizard and installs for all users. The wizard includes a license acceptance page, a custom folder option, a Start menu shortcut, and an optional desktop shortcut. The default folder is `%ProgramFiles%\Matrix Studio`. To upgrade an MSI installation of v0.9.0 or earlier, run the v1.0.0 MSI: it removes the old version first and keeps the installation folder, and preferences (including the remembered export format) and workspace files are not touched. Going back from v1.0.0 to a 0.x version is refused; uninstall first if you need to. See the [validation report](docs/VALIDATION.md) for the installation results.
 - The application supports Traditional Chinese, English, and Japanese. It follows the Windows display language by default. You can also choose a language in the app settings.
 
 ## GUI and supported operations
@@ -252,7 +252,7 @@ An expression combines numbers, `+ - * / ^`, parentheses, constants, and functio
 - **Constants and functions** (case-insensitive): constants `pi` (`π`), `e`, and `deg` (π/180). Functions `sin cos tan asin acos atan sinh cosh tanh sqrt cbrt exp ln log abs`. Trigonometric functions use radians; `sin(30deg)` takes degrees. `log` is the base-10 logarithm and `ln` the natural logarithm.
 - **Exact mode** allows rational arithmetic only: `+ - * /`, integer powers, parentheses, `abs`, and integers, fractions, terminating decimals, scientific notation (exponent magnitude up to 5,000), and repeating decimals. Constants and other functions are rejected with a hint to use floating-point mode. A power needs an integer exponent, so `2^(1/2)` is an error. `0^0 = 1`. Numerators and denominators are limited to 16,384 bits, and a power is estimated before it is computed, so an oversized one fails at once. Exact mode also takes [one parameter](#matrices-with-one-parameter).
 - **Unicode aliases**: `π` for `pi`, `×` and `·` for `*`, `÷` for `/`, and `−` (U+2212) for `-`. Full-width characters and commas get a hint to use half-width characters and a period.
-- **Limits**: an expression has at most 1,000 characters and 64 levels of nesting. A plain number without operators keeps the v0.2.0 parser and limits, with bit-identical values. Settings such as tolerance, exponent, rows, columns, random range, and seed still take plain numbers only.
+- **Limits**: an expression has at most 1,000 characters and at most 63 nested parentheses (64 levels with the outermost one; each sign and function is a level too). A plain number without operators keeps the v0.2.0 parser and limits, with bit-identical values. Settings such as tolerance, exponent, rows, columns, random range, and seed still take plain numbers only.
 
 **Interpretation line**: below each matrix editor, a line describes the expression in the current cell, for example `A[1,2]  1/2pi → read as (1/2)·π ≈ 1.570796327`. Exact mode shows `= 7/3 = 2.(3)`. Plain numbers show nothing. Errors appear in red with the reason and character position, and cells the current mode cannot evaluate get a red frame. When Calculate fails, the app moves to the cell or scalar field at fault and selects the characters involved.
 
@@ -331,47 +331,60 @@ Subspace and basis operations take each column of A as one vector; for `span` an
 
 `min-poly`, `jordan`, and `power-formula` need exact mode; in floating point they are refused with exit code 4 before any file is read. Most results of the five new operations have several outputs, so use TXT, JSON, or LaTeX; a floating-point `matrix-exp`, and an exact one of a nilpotent matrix, is a single matrix and can be CSV or TSV too.
 
-Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success, 2 for usage (or a large calculation that was not confirmed), 3 for I/O, 4 when the calculation is not possible (including not supported and past a limit), and 130 for cancellation. An inconsistent system is a valid mathematical result.
+Matrices can be imported from CSV, TSV, JSON array rows such as `[[1,"2/3"],[3,4]]`, or delimited plain text. Batch files contain up to 100 jobs, for example `[{"a":"A.csv","output":"A-transposed.tsv"}]`. Jobs share the operation and command-line settings. Relative paths are resolved from the batch file directory. Review paths before running manifests from other people. Output files are preserved by default and can be replaced using `--force`. Exit codes are 0 for success; 2 when the command line itself is wrong, such as an unknown option or `--precision abc` (or a large calculation that was not confirmed); 3 for I/O; 4 when the arguments are well formed but the calculation does not accept them, such as `--precision 99`, `--scalar abc`, not supported, or past a limit; and 130 for cancellation. They are defined in section 1.1 of the [compatibility policy](docs/COMPATIBILITY.md). A script that only wants to know whether the input was wrong should treat both 2 and 4 as failure. An inconsistent system is a valid mathematical result.
 
-## Changes from v0.8.0
+## Upgrading from 0.x
+
+From v1.0 on, file formats, output, and the command line follow the [compatibility policy](docs/COMPATIBILITY.md): 1.x only adds and does not change what exists, and incompatible changes come only in 2.0. For what comes next, see the [roadmap](docs/ROADMAP.md). Both are in Traditional Chinese. Every change of every version is in the [changelog](CHANGELOG.md).
+
+### Changes from v0.9.0
+
+v1.0 adds no features. It corrects the outputs below; all other results, steps, and reports are unchanged.
+- **Floating-point rounding noise is written as 0**: results of `eigen`, `svd`, `qr`, `orthogonalize`, and `ref`/`rref`, and the steps of floating-point elimination, no longer show values such as 1E-17 where the entry is 0. The rule and its threshold are in section 6 of the compatibility policy. A floating-point `-0` is always written as `0`.
+- **Elimination steps leave out "÷ (1)"**: when the pivot is already 1, this step is no longer listed, so the steps after it have smaller numbers than in v0.9.0.
+- **Range of floating-point determinants**: they overflow or underflow only when the true value is outside the range of doubles, and an underflow adds a warning. For example, diag(1E200, 1E200, 1E-300) gives `1E+100` (exit code 0) instead of a refusal (exit code 4). The cofactor operations and `cramer` follow the same rule; see section 7 of the compatibility policy.
+- **Refusals for a matrix treated as singular at the tolerance** are reworded; they no longer say outright that the matrix is singular.
+- **GUI export**: the first file type in the save dialog is "All supported formats"; a file name that already has a supported extension is used as typed, instead of becoming `x.csv.tex`.
+- **GUI floating-point least squares** titles its result "Least-squares solution x̂", as exact mode does.
+- The workspace format is unchanged: the same content is saved with the same version number as in v0.9.0, so v0.9.0 opens workspaces saved by v1.0.
+
+### Changes from v0.8.0
 
 - Workspaces that contain a parameter or use "Substitute a value" are saved as version 7, which v0.8.0 and earlier cannot open (they show "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.8.0 open in v0.9.0.
 - Importing a matrix from a CSV, TSV, JSON, or plain-text file also takes expressions, and in exact mode one parameter. Files that v0.8.0 could import give the same matrix. In a text file separated by white space, an expression cannot contain spaces: `k + 1` would be three cells. Write `k+1`, or use CSV, TSV, or JSON.
 - Importing CSV and TSV always removes the apostrophe that exporting puts in front of a cell; v0.8.0 did so for fractions only.
 - Results, steps, and reports without a parameter are unchanged, except that a wrong sign in LaTeX step headings is fixed; see the [changelog](CHANGELOG.md).
 
-From v1.0 on, file formats, output, and the command line follow the [compatibility policy](docs/COMPATIBILITY.md). For what comes next, see the [roadmap](docs/ROADMAP.md). Both are in Traditional Chinese.
-
-## Changes from v0.7.0
+### Changes from v0.7.0
 
 - Workspaces with one of the three new operations (orthogonal diagonalization, LDLᵀ, projection matrix) or a new exact mode are saved as version 6, which v0.7.0 cannot open (it shows "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.7.0 open in v0.8.0.
 - Floating-point least squares no longer warns that the relative residual exceeds the tolerance just because the system has no solution; it checks Aᵀ(b − Ax) = 0 within the tolerance instead. The solution is the same.
 - Results, steps, and reports of the other existing operations are unchanged.
 
-## Changes from v0.6.0
+### Changes from v0.6.0
 
 - Workspaces with a quadratic form, minimal polynomial, Jordan form, formula of Aᵏ, or matrix exponential are saved as version 5, which v0.6.0 cannot open (it shows "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.6.0 open in v0.7.0.
 - The CLI's default limit in floating point rises from 1,000,000 cells to 2,000 × 2,000. Past 1,000,000 cells it asks first when the estimated time or memory is large; sizes v0.6.0 accepted never ask.
 - Results, steps, and reports of the existing operations are unchanged.
 
-## Changes from v0.5.0
+### Changes from v0.5.0
 
 - Eigendecomposition works in exact mode (v0.5.0 had floating point only); for its outputs, see [Characteristic polynomial and exact eigenvalues](#characteristic-polynomial-and-exact-eigenvalues). Floating-point output is the same as in v0.5.0.
 - Workspaces with the characteristic polynomial or exact eigendecomposition are saved as version 4, which v0.5.0 cannot open (it shows "Unsupported workspace data."); other workspaces keep their earlier versions. Workspaces from v0.2.0 to v0.5.0 open in v0.6.0.
 
-## Changes from v0.4.0
+### Changes from v0.4.0
 
 - The vector page is now "Vectors and vector spaces"; the page order and Ctrl+1 to Ctrl+9, Ctrl+0 are unchanged.
 - Exact-mode LU no longer requires a square matrix; see [Conventions and caveats](#conventions-and-caveats) for its row swaps. Floating-point LU is unchanged.
 - A workspace that uses a new operation is saved as version 3, which v0.4.0 cannot open; workspaces of the other operations are still saved as version 1 or 2. Workspaces from v0.2.0 to v0.4.0 all open in v0.5.0.
 
-## Changes from v0.3.0
+### Changes from v0.3.0
 
 - The 3D transform page comes right after the 2D transform page, so the page shortcuts from Ctrl+6 move up by one: Ctrl+6 is 3D transform, and Ctrl+7 to Ctrl+9 are heatmap, history, and settings.
 - About & licenses is now Ctrl+0. On the 2D transform plot and the heatmap, Ctrl+0 also opens About instead of resetting the view; 0 or Home alone still resets it.
-- Exports list the file type used last first in the save dialog (matrices and reports share it).
+- Exports list the file type used last first in the save dialog (matrices and reports share it). From v1.0 the first entry is "All supported formats", and the format used last is the default extension; see [Changes from v0.9.0](#changes-from-v090).
 
-## Changes from v0.2.0
+### Changes from v0.2.0
 
 - Floating-point mode accepts fractions such as `1/3`. Exact mode also accepts scientific notation, and `1/2/3` is now 1/6 instead of an error. Every plain number v0.2.0 read keeps its value.
 - Fill takes a single value only; `1,5` is rejected. Paste and fill accept expressions. Space-separated text splits `2 pi` into two cells; copies from Excel or from this app (tab-separated) are not affected.
@@ -382,7 +395,7 @@ From v1.0 on, file formats, output, and the command line follow the [compatibili
 ## Numerical limits
 
 - Floating-point matrices are limited to 2,000 entries per axis and 1,000,000 cells (2,000 × 2,000 by default in the CLI, adjustable with `--max-dim`; see [CLI examples](#cli-examples)). Algorithms that allocate intermediate square matrices such as full SVD have smaller practical axis bounds. Exact matrices are limited to 64 × 64 (32 × 32 for exact eigendecomposition, the minimal polynomial, the Jordan form, Aᵏ, eᴬ, QR, orthogonalization, Cholesky, SVD, and orthogonal diagonalization; 8 × 8 with a parameter, 6 × 6 for quadratic forms) and 16,384 bits per numerator or denominator.
-- A cell holds at most 10,000 characters. An expression has at most 1,000 characters and 64 levels of nesting, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
+- A cell holds at most 10,000 characters. An expression has at most 1,000 characters and at most 63 nested parentheses, and an exact-mode scientific exponent has a magnitude of at most 5,000. Repeating decimals are shown up to 100 digits.
 - Floating-point LU and eigendecomposition require square matrices; exact LU takes m × n matrices. QR and SVD support rectangular matrices. Cholesky requires a symmetric positive-definite matrix. Eigenvalues and eigenvectors can be complex.
 - Floating-point rank, pseudoinverse and solving use relative tolerance. Traced solves use elimination, so results near the tolerance boundary can depend on the method. Least squares returns the minimum-norm solution in both modes.
 - Trace capture stops at 150 snapshots with up to 256 cells each. Cancel discards the result at once, but a library call already in progress finishes in the background, and a new calculation cannot start until it does.
@@ -398,7 +411,7 @@ dotnet test MatrixStudio.sln -c Release -p:Platform=x64
 .\packaging\Build-Msi.ps1 -OutputDirectory artifacts/local-rebuild
 ```
 
-Use .NET SDK 11.0.100 with C# 15, F#, Windows App SDK 2.7.2, Math.NET Numerics 5.0.0 and MSTest. MSI builds require WiX 7.0.1 and the matching UI extension. The candidate output contains `SHA256SUMS.txt`.
+Use .NET SDK 11.0.101 (`global.json` names 11.0.100 and allows later patches) with C# 15, F#, Windows App SDK 2.7.2, Math.NET Numerics 5.0.0 and MSTest. MSI builds require WiX 7.0.1 and the matching UI extension. `dotnet test` includes the format freeze tests and the comparison with the outputs in `tests/golden` (section 9 of the compatibility policy). Before it makes the ZIPs, `Build-Release.ps1` runs `packaging/Test-Notices.ps1`, which checks the third-party notices against the shipped .NET runtime, the SDK, and the NuGet packages, and stops on any difference. The candidate output contains `SHA256SUMS.txt`.
 
 [Validation and known limits](docs/VALIDATION.md) · [Security review](docs/SECURITY-AUDIT.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt) · [Changelog](CHANGELOG.md)
 
