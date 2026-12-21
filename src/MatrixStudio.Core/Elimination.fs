@@ -72,9 +72,11 @@ module internal Elimination =
                     if reduced then
                         for j in 0 .. columns - 1 do
                             a[pivotRow,j] <- field.Divide a[pivotRow,j] pivot
+                        // A pivot that is exactly 1 changes nothing: no "R1 ÷ (1)" step (v1.0). Every other step stays.
                         if trace.CanRecord then
                             let divisor = field.Format pivot
-                            trace.Record($"R{pivotRow+1} ÷ ({divisor})", snapshot (), StepKind.DivideRow, pivotRow + 1, 0, 0, divisor, split)
+                            if divisor <> field.Format field.One then
+                                trace.Record($"R{pivotRow+1} ÷ ({divisor})", snapshot (), StepKind.DivideRow, pivotRow + 1, 0, 0, divisor, split)
                     let start = if reduced then 0 else pivotRow + 1
                     for r in start .. rows - 1 do
                         if r <> pivotRow && field.Score a[r,c] > 0.0 && field.Score a[r,c] <= cutoff then

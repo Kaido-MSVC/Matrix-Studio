@@ -31,9 +31,8 @@ type LatexStepsTests() =
         CollectionAssert.AreEqual(
             [| StepKind.Text, "\\text{Start}"
                StepKind.SwapRows, "R_1 \\leftrightarrow R_2"
-               StepKind.DivideRow, "R_1 \\div 1"
+               // v1.0: R_1 \div 1 and R_2 \div 1 are left out (the pivots are already 1).
                StepKind.SubtractRowMultiple, "R_3 \\leftarrow R_3 - 3R_1"
-               StepKind.DivideRow, "R_2 \\div 1"
                StepKind.SubtractRowMultiple, "R_1 \\leftarrow R_1 - 2R_2"
                StepKind.SubtractRowMultiple, "R_3 \\leftarrow R_3 + 5R_2"      // − (−5) reads as + 5
                StepKind.DivideRow, "R_3 \\div 2"

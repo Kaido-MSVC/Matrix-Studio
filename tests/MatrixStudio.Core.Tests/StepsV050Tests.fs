@@ -80,7 +80,8 @@ type StepsV050Tests() =
         Assert.AreEqual("\\text{Pivot columns } 1, 3 \\Rightarrow C(A) = \\text{ columns } 1, 3 \\text{ of } A", LatexFormat.Step(read[0], false))
         // The TXT report lists each description; the JSON report gains no fields.
         let text = MatrixFiles.FormatReport(result, "txt")
-        Assert.Contains("13. Free variable y3: y3 = 1 gives N(Aᵀ) basis vector 1", text)
+        // 11 since v1.0 (13 before): the two "R ÷ (1)" steps of the RREF are left out.
+        Assert.Contains("11. Free variable y3: y3 = 1 gives N(Aᵀ) basis vector 1", text)
         let json = MatrixFiles.FormatReport(result, "json")
         Assert.Contains("Pivot columns 1, 3: C(A) is columns 1, 3 of A", json)
         for name in [ "Kind"; "Reading"; "Space"; "Pivots"; "FreeColumns"; "FreeIndex"; "Count"; "Element"; "Minor"; "Value"; "Depth"; "Terminal" ] do
