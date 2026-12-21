@@ -154,6 +154,17 @@ type ImportSyntaxFreezeTests() =
         Assert.ThrowsExactly<ArgumentException>(fun () -> transpose 65 |> ignore) |> ignore
 
     [<TestMethod>]
+    member _.ParenthesesNestUpTo63() =
+        // 63 parentheses, 64 levels with the expression itself (since v0.3.0). 64 parentheses are refused now; 1.x may
+        // allow more, and then this second check moves up.
+        let nested n = String('(', n) + "1" + String(')', n)
+        for mode in [ ArithmeticMode.Exact; ArithmeticMode.Float ] do
+            let deepest = MatrixExpression.Interpret(nested 63, mode)
+            Assert.IsTrue(deepest.IsValid, $"63 parentheses ({mode})")
+            Assert.AreEqual("1", deepest.Value)
+            Assert.IsFalse(MatrixExpression.Interpret(nested 64, mode).IsValid, $"64 parentheses ({mode})")
+
+    [<TestMethod>]
     member _.FileLimitsHoldAtTheirBoundary() =
         // Small limits instead of large files: 4 rows or columns, 12 cells, 200 bytes.
         let limits = SizeLimits(4, 12, 4, 200L)
