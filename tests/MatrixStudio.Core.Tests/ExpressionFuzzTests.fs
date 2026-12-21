@@ -27,7 +27,12 @@ open Microsoft.VisualStudio.TestTools.UnitTesting
 type ExpressionFuzzTests() =
     static let Count = 20_000
     static let Seed = 20261204
-    static let TimeLimit = TimeSpan.FromMilliseconds 250.0
+    /// One Interpret call. It catches a parser that hangs or blows up in complexity, not millisecond differences:
+    /// the slowest input takes about 32 ms alone, but up to 8 times as long while the other test projects run in
+    /// parallel (255 ms once, against the earlier 250 ms limit; v1.0). Raised to 2 s, about 60 times the slowest.
+    static let TimeLimit = TimeSpan.FromSeconds 2.0
+    /// One file of FixedSeedFuzzFiles, parsed and calculated: 1 s as before v1.0.
+    static let FileTimeLimit = TimeSpan.FromSeconds 1.0
 
     static let numbers =
         [| "0"; "1"; "2"; "7"; "10"; "123"; "1.5"; ".5"; "1."; "0.25"; "2e3"; "1E-5"; "1.e3"; "2e+3"; "3e"; "0.(3)"
@@ -252,7 +257,7 @@ type ExpressionFuzzTests() =
             with
             | :? ArgumentException -> ()
             | ex -> failures.Add $"{format} {show text}: {ex.GetType().Name}: {ex.Message}"
-            if watch.Elapsed > TimeLimit * 4.0 then failures.Add $"{format} {show text}: {watch.Elapsed.TotalMilliseconds:F0} ms"
+            if watch.Elapsed > FileTimeLimit then failures.Add $"{format} {show text}: {watch.Elapsed.TotalMilliseconds:F0} ms"
         Assert.IsGreaterThan(500, read)
         Assert.AreEqual(0, failures.Count, String.Join(Environment.NewLine, failures))
 
