@@ -788,12 +788,12 @@ type MatrixExpression private () =
         try
             let trimmed = Limits.token text
             if Expression.isPlain exact trimmed then
-                let value = if exact then string (Rational.Parse text) else Limits.roundTrip (Limits.parseFloat text)
+                let value = if exact then string (Rational.Parse text) else Limits.roundTripInput (Limits.parseFloat text)
                 ExpressionInfo(true, trimmed, value, null)
             else
                 let tree = Expression.parse text
                 if not exact then
-                    ExpressionInfo(false, Expression.normalize tree, Limits.roundTrip (Expression.evaluateFloat tree), null)
+                    ExpressionInfo(false, Expression.normalize tree, Limits.roundTripInput (Expression.evaluateFloat tree), null)
                 else
                     match Expression.parameterOf tree with
                     | null -> ExpressionInfo(false, Expression.normalize tree, string (Expression.evaluateExact tree), null)

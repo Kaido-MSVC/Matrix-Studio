@@ -187,7 +187,7 @@ type MatrixFiles private () =
             row |> Array.mapi (fun c cell ->
                 let value =
                     if exact then Expression.locate operand (r + 1) (c + 1) Expression.exactText cell
-                    else Limits.roundTrip (Expression.locate operand (r + 1) (c + 1) Expression.parseFloat cell)
+                    else Limits.roundTripInput (Expression.locate operand (r + 1) (c + 1) Expression.parseFloat cell)
                 let trimmed = cell.Trim()
                 if numeric.IsMatch(trimmed) then trimmed else value))
 

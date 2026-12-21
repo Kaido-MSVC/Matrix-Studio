@@ -366,8 +366,12 @@ module internal Limits =
         | true, result when Double.IsFinite result -> result
         | _ -> fail "Expected a finite number in invariant format."
 
-    let display precision (value: double) = value.ToString($"G{precision}", invariant)
-    let roundTrip (value: double) = value.ToString("R", invariant)
+    // Outputs (v1.0): a negative zero is written 0 (+ 0.0 turns −0 into 0 and changes nothing else); every
+    // floating-point result, step, report and export goes through these two.
+    let display precision (value: double) = (value + 0.0).ToString($"G{precision}", invariant)
+    let roundTrip (value: double) = (value + 0.0).ToString("R", invariant)
+    /// An input value read back as text (a cell's expression): −0 stays −0, so the calculation sees what was typed.
+    let roundTripInput (value: double) = value.ToString("R", invariant)
 
     let jagged (data: 'T[,]) =
         Array.init (data.GetLength 0) (fun row -> Array.init (data.GetLength 1) (fun col -> data[row,col]))

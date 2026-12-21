@@ -306,7 +306,8 @@ internal sealed class HeatmapView : UserControl
         }
     }
 
-    private static string FormatValue(double value) => value.ToString("G3", CultureInfo.InvariantCulture);
+    // + 0.0: a negative zero is shown as 0 (v1.0, as every floating-point output).
+    private static string FormatValue(double value) => (value + 0.0).ToString("G3", CultureInfo.InvariantCulture);
 
     private void Pan(double dx, double dy)
     {
@@ -330,7 +331,7 @@ internal sealed class HeatmapView : UserControl
             hover.Visibility = Visibility.Collapsed;
             return;
         }
-        string value = labels?[row][column] ?? values[row, column].ToString("G10", CultureInfo.InvariantCulture);
+        string value = labels?[row][column] ?? (values[row, column] + 0.0).ToString("G10", CultureInfo.InvariantCulture);
         if (string.IsNullOrWhiteSpace(value)) value = text.Get("(empty)", "（空白）", "（空欄）");
         else if (double.IsNaN(values[row, column])) value += text.Get(" (not a number)", "（非數值）", "（数値ではありません）");
         hoverText.Text = text.Get($"Row {row + 1}, column {column + 1}: {value}",
