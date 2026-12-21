@@ -93,6 +93,46 @@ module internal Numeric =
                 if imaginary > 0.0 && c + 1 < values.Length then yield [ c; c + 1 ]
                 elif imaginary = 0.0 || c = 0 || values[c - 1].Imaginary <= 0.0 then yield [ c ] })
 
+    /// The warning of a floating-point determinant below the range of normal doubles (v1.0).
+    let determinantUnderflowWarning =
+        "The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value."
+
+    /// det(A) from the LU factors, and whether it underflowed (v1.0). When every partial product of the pivots is a
+    /// normal double, this is the LU determinant as before, bit for bit. Otherwise mantissas and exponents are
+    /// multiplied apart and scaled back once at the end, so the result overflows (∞) or underflows (0, subnormal)
+    /// only when det(A) itself is out of range, whatever the order and size of the pivots. A pivot of 0 keeps the old
+    /// product (det(A) = 0, the matrix is singular, no warning).
+    let determinant (a: Matrix<double>) =
+        let lu = a.LU()
+        let pivots = lu.U.Diagonal().ToArray()
+        let plain =
+            pivots |> Array.exists (fun p -> p = 0.0 || not (Double.IsFinite p))
+            || (pivots |> Array.scan (*) 1.0 |> Array.forall Double.IsNormal)
+        if plain then lu.Determinant, false
+        else
+            // The sign of the row permutation: (−1)^(n − number of cycles).
+            let permutation = lu.P
+            let seen = Array.zeroCreate pivots.Length
+            let mutable cycles = 0
+            for start in 0 .. pivots.Length - 1 do
+                if not seen[start] then
+                    cycles <- cycles + 1
+                    let mutable i = start
+                    while not seen[i] do
+                        seen[i] <- true
+                        i <- permutation[i]
+            let mutable mantissa = if (pivots.Length - cycles) % 2 = 0 then 1.0 else -1.0
+            let mutable exponent = 0
+            for p in pivots do
+                // Scaling by a power of two is exact; each product of mantissas in [1, 2) rounds once, as before.
+                let e = Math.ILogB p
+                mantissa <- mantissa * Math.ScaleB(p, -e)
+                let k = Math.ILogB mantissa
+                mantissa <- Math.ScaleB(mantissa, -k)
+                exponent <- exponent + e + k
+            let value = Math.ScaleB(mantissa, exponent)
+            value, Double.IsFinite value && not (Double.IsNormal value)
+
     /// The warning of floating-point least-squares (v0.8.0, decision D10).
     let normalEquationWarning = "The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance."
 
@@ -321,7 +361,11 @@ module internal Numeric =
             let start = if request.Exponent < 0 then invert x false else x
             power start (abs (int64 request.Exponent)) (DenseMatrix.CreateIdentity(x.RowCount)) |> matrix
         | "trace" -> square a.Value; a.Value.Trace() |> scalar
-        | "determinant" -> square a.Value; a.Value.Determinant() |> scalar
+        | "determinant" ->
+            square a.Value
+            let value, underflow = determinant a.Value
+            if underflow then trace.Warn determinantUnderflowWarning
+            scalar value
         | "rank" -> let x, _ = normalizeScale a.Value in x.Svd(false) |> rankOf |> double |> scalar
         | "condition" ->
             let x, _ = normalizeScale a.Value

@@ -37,6 +37,7 @@
     <Compile Include="ParametricQuadraticTests.fs" />
     <Compile Include="FloatNoiseTests.fs" />
     <Compile Include="DivideByOneTests.fs" />
+    <Compile Include="DeterminantRangeTests.fs" />
     <PackageReference Include="MSTest" Version="4.5.3" />
     <PackageReference Update="FSharp.Core" Version="11.0.102" />
     <ProjectReference Include="../../src/MatrixStudio.Core/MatrixStudio.Core.fsproj" />

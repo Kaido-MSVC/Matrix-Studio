@@ -1887,6 +1887,10 @@ public sealed partial class MainWindow : Window
         // v0.8.0 (D10): the least-squares warning follows the normal equations.
         "The least-squares solution does not satisfy Aᵀ(b − Ax) = 0 within the requested tolerance." =>
             T(message, "最小平方解在指定容差內不滿足 Aᵀ(b − Ax) = 0。", "最小二乗解が指定された許容誤差の範囲で Aᵀ(b − Ax) = 0 を満たしていません。"),
+        // v1.0: a floating-point determinant below the range of normal doubles.
+        "The determinant is smaller than the floating-point range and is shown as 0 or with lost digits. Exact mode gives the exact value." =>
+            T(message, "行列式的值小於浮點數可表示的範圍，因此顯示為 0 或已失去有效位數。精確模式可得到精確值。",
+                "行列式の値が浮動小数点で表せる範囲より小さいため、0 または有効桁数を失った値で表示されています。厳密モードで正確な値を求められます。"),
         "The matrix is ill-conditioned at the selected tolerance." =>
             T(message, "在指定容差下，矩陣的條件數偏高。", "選択した許容誤差に対して、行列の条件数が大きくなっています。"),
         "The matrix is singular at the selected tolerance." or "The matrix is singular." =>
