@@ -7,7 +7,17 @@ Windows 11 x64 上的 Release 建置為 0 警告、0 錯誤。446 項測試（Co
 - 相容性：`tests/Compare-Baseline.ps1` 以 v0.9.0 發布版 CLI 產生的 3,187 個輸出作為基準。去掉 LaTeX 的版本註解後，3,058 個相同；其餘 129 個是 v1.0 有意改變的輸出（捨入雜訊寫成 0、-0、省略 ÷ (1)、行列式與餘因子的範圍、奇異的訊息等），逐一列在 CHANGELOG。
 - 第三方聲明：`packaging/Test-Notices.ps1` 核對 .NET 執行階段、SDK、NuGet 套件與授權檔；`Build-Release.ps1` 在產生 ZIP 前執行，不符即失敗。
 - 安全審查：見 [SECURITY-AUDIT.md](SECURITY-AUDIT.md) 的〈v1.0 發布前審查〉。
-- GUI：`tests/MatrixStudio.GUI.Tests/Invoke-V100Smoke.ps1` 涵蓋 v1.0 的 GUI 變更；與 MSI 升級驗收一起在發布時執行，結果補在這裡。
+- GUI：以組合 Portable 的 GUI 實機執行。
+  - `tests/MatrixStudio.GUI.Tests/Invoke-V100Smoke.ps1` 全部通過：存檔類型清單（三語）與副檔名、雜訊與 -0、省略 ÷ (1)、最小平方解標題、行列式與餘因子的範圍、兩則下溢警告、容差下奇異的訊息、第 8 版工作區被拒絕。
+  - `Invoke-V090Smoke.ps1` 全部通過，22 個舊版工作區都能開啟並計算，檔案不變。執行時腳本修正過兩處：讀取 `winapp ui` 的 JSON 輸出，以及語言段開啟「顯示步驟」；之後以 `-From language-zh` 從失敗的段落接著執行，前面的段落已在上一次通過。
+  - 這兩支腳本執行時用的是 commit `dbf9381` 的建置。發布版與它相比，只有內嵌 commit 的 6 個程式檔不同，其餘 708 個檔案逐位元組相同。
+  - 另由人工以 MSI 覆蓋已安裝的 v0.8.0 試用，沒有問題。
+- 封裝：組合 Portable、CLI-only ZIP 與 MSI 由 tag v1.0.0 的 commit `d0e875c` 建置，GUI 與 CLI 內嵌的 revision 都是這個 commit。建置時 Test-Notices 通過；基準比對結果與上面相同。
+- 英文 MSI（GitHub Actions `windows-latest`，映像 win25-vs2026 20261213.340.1，工作流程 `MSI acceptance` 第 50937375145 次執行，135 項檢查全部通過）：下載草稿 Release 的附件並核對 SHA-256 與 `SHA256SUMS.txt`，以無介面方式依序執行：
+  - 從 v0.9.0 升級：在 D 槽自訂目錄安裝已發布的 v0.9.0 MSI，再執行 1.0.0 MSI。保留原路徑，ProductCode 換成 1.0.0，舊版註冊已移除，「應用程式」顯示 1.0.0，程式檔版本 1.0.0.0（建置 commit `d0e875c`），開始功能表捷徑指向新版。安裝的 714 個檔案與組合 Portable 逐檔 SHA-256 相符。降回 v0.9.0 被擋下（1603），1.0.0 維持不變。解除安裝後沒有殘留檔案、HKLM 註冊與捷徑。
+  - 從 v0.5.0 升級：在另一個自訂目錄安裝已發布的 v0.5.0 MSI，再執行 1.0.0 MSI，檢查項目同上，全部通過。降回 v0.5.0 同樣被擋下。
+  - 全新安裝：不指定目錄，安裝到預設的 `C:\Program Files\Matrix Studio`，版本、捷徑與 714 個檔案的 SHA-256 都正確；再解除安裝一次，沒有殘留。
+  - 預先放入的偏好設定（含記住的匯出格式 `tex`）與兩個工作區檔（其中一個由已發布的 v0.8.0 GUI 存出，第 6 版）在每一步之後 SHA-256 都不變。十份安裝日誌都沒有 1321／2911。MSI 未簽署。
 
 ## v0.9.0
 
