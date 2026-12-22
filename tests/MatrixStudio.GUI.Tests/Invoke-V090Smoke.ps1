@@ -10,13 +10,25 @@ param(
     # Only these parts: fill, numbers, operations, notices, export, slow, workspace, languages, theme.
     [string[]]$Parts = @('fill', 'numbers','operations','notices', 'export', 'slow', 'workspace', 'languages', 'theme'),
     # Workspaces saved by released versions, named "v0.8.0-….matrixstudio": opened, calculated, and their bytes compared.
-    [string]$ReleasedWorkspaces = (Join-Path $PSScriptRoot 'workspaces')
+    [string]$ReleasedWorkspaces = (Join-Path $PSScriptRoot 'workspaces'),
+    # Start at this part, or at language-zh or language-ja inside "languages", after a run that passed everything before
+    # it with the same build: the parts skipped are noted as passed in that earlier run. Every part needs only the setup
+    # that always runs (English, exact mode, steps shown), not the state an earlier part leaves.
+    [ValidateSet('fill', 'numbers', 'operations', 'notices', 'export', 'slow', 'workspace', 'languages', 'language-zh', 'language-ja', 'theme')]
+    [string]$From
 )
 # v0.9.0 stage 6 check of the GUI: the parameter hint, the results by cases (blocks and tables), the factored determinant,
 # Use as A, Copy as LaTeX, the steps; notices and refusals; the heatmap and transform pages; version-7 workspaces and
 # those of released versions; the three languages; light and dark.
 # Uses send-input (real key events), so the app window must be able to take the foreground. The clipboard is restored.
 $ErrorActionPreference = 'Stop'
+$skipped = @()
+if ($From) {
+    $order = 'fill', 'numbers', 'operations', 'notices', 'export', 'slow', 'workspace', 'languages', 'theme'
+    $first = [array]::IndexOf($order, $(if ($From -like 'language-*') { 'languages' } else { $From }))
+    $skipped = @($Parts | Where-Object { [array]::IndexOf($order, $_) -lt $first })
+    $Parts = @($Parts | Where-Object { [array]::IndexOf($order, $_) -ge $first })
+}
 $null = New-Item -ItemType Directory -Force $EvidenceDirectory
 $EvidenceDirectory = [IO.Path]::GetFullPath($EvidenceDirectory)
 $script:Log = [Collections.Generic.List[string]]::new()
@@ -107,6 +119,8 @@ function Fill-Matrix([string]$Value, [bool]$ClickBox, [string]$Mark = 'A') {
     foreach ($cell in '1-1', '1-2', '2-1', '2-2') { Expect-Exact "$Mark-$cell" $Value }
 }
 
+foreach ($part in $skipped) { $script:Log.Add("[$part] skipped: passed in an earlier run (已於前次通過)") }
+if ($From -eq 'language-ja') { $script:Log.Add('[language-zh] skipped: passed in an earlier run (已於前次通過)') }
 Step 'language-english'
 Set-Language 'English'
 Select-Option exact-display 'Fractions'
@@ -439,11 +453,14 @@ if ('languages' -in $Parts) {
             @('繁體中文', 'zh', '精確分數', '矩陣秩', '反矩陣', '二次型與正定性', '特徵值與特徵向量'),
             @('日本語', 'ja', '厳密な分数', '階数', '逆行列', '二次形式と定値性', '固有値と固有ベクトル'))) {
         $id = $language[1]
+        if ($From -eq 'language-ja' -and $id -eq 'zh') { continue }
         Step "language-$id"
         Set-Language $language[0]
         $script:Modes = @{ exact = $language[2] }
         Send ctrl+1
         Set-Mode exact
+        # An opened workspace brings its own "Show steps" (the v0.9.0 samples have it off).
+        Set-Check show-steps $true
         Select-Option operation $language[4]
         Set-Matrix $circulant
         Calculate-Cases
